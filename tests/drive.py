@@ -176,6 +176,19 @@ def unattended():
     check("--s3-path-style" in a and "--acme-email" not in a, "path style on, no ACME with self-signed")
     check(SECRETS["admin"] not in p.stdout + p.stderr, "no secret in the output")
 
+    env = dict(os.environ, OXARIUM_DOMAIN="box.example.net", OXARIUM_TLS="self-signed",
+               OXARIUM_ADMIN_EMAIL="root@example.net", OXARIUM_ADMIN_NAME="Root Person",
+               OXARIUM_ADMIN_PASSWORD_FILE="/secrets/pw", OXARIUM_S3="local")
+    p = subprocess.run(["sh", "/src/install.sh", "--yes", "--from", "/rel"],
+                       env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True)
+    a = json.load(open("/out/record.json"))["args"]
+    check(p.returncode == 0 and "--local-s3" in a and not any(x.startswith("--s3-") for x in a),
+          "OXARIUM_S3=local asks for Garage and no bucket")
+    p = subprocess.run(["sh", "/src/install.sh", "--yes", "--from", "/rel"],
+                       env=dict(env, OXARIUM_S3_ENDPOINT="https://s3.example.net"),
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True)
+    check(p.returncode != 0 and "not both" in p.stderr, "OXARIUM_S3=local with an endpoint is refused")
+
     p = subprocess.run(["sh", "/src/install.sh", "--from", "/rel"], env=dict(os.environ),
                        stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True)
     check(p.returncode != 0 and "no terminal to ask on" in p.stderr, "without a terminal and without --yes it refuses")

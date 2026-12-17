@@ -46,7 +46,7 @@ use its own SMTP server for its sign-in mail, set in the console.
 | Certificates | 1. Let's Encrypt for the console, app and sign-in hosts (ports 80 and 443 reachable); a self-signed certificate serves until they are issued. 2. Your own wildcard certificate. 3. Self-signed only. | `OXARIUM_TLS` = `letsencrypt` (default), `files` or `self-signed`; `OXARIUM_ACME_EMAIL`; `OXARIUM_TLS_CERT`, `OXARIUM_TLS_KEY` |
 | Admin account | Email, name, password (at least 10 characters, typed twice, never shown) and the first workspace's name. This account owns the first workspace and runs the server. It sets up a second factor (TOTP) at first sign-in. | `OXARIUM_ADMIN_EMAIL`, `OXARIUM_ADMIN_NAME`, `OXARIUM_ADMIN_PASSWORD_FILE`, `OXARIUM_WORKSPACE_NAME` |
 | Mail (optional) | SMTP host, port (465 TLS or 587 STARTTLS), user, password, from address. Without it, sign-in codes and invitations are not sent, and the admin signs in by password. | `OXARIUM_SMTP_URL_FILE` (a file holding `smtp://user:pass@host:587` or `smtps://…:465`), `OXARIUM_MAIL_FROM` |
-| Object storage (optional) | Any S3-compatible bucket: Cloudflare R2, AWS S3, Backblaze B2, Wasabi, or your own S3 server. Holds database backups, the WAL archive for point-in-time restore, and logs. Without it, databases have **no backups off the server**. | `OXARIUM_S3_ENDPOINT`, `OXARIUM_S3_REGION` (default `auto`), `OXARIUM_S3_BUCKET`, `OXARIUM_S3_ACCESS_KEY_ID`, `OXARIUM_S3_SECRET_ACCESS_KEY_FILE`, `OXARIUM_S3_PREFIX`, `OXARIUM_S3_PATH_STYLE` |
+| Object storage (optional) | 1. Any S3-compatible bucket: Cloudflare R2, AWS S3, Backblaze B2, Wasabi, or your own S3 server. 2. Garage on this server ([below](#object-storage-on-this-server)). 3. Skip. Holds database backups, the WAL archive for point-in-time restore, and logs. Skipped, databases have **no backups**. | `OXARIUM_S3=local` for Garage, or `OXARIUM_S3_ENDPOINT`, `OXARIUM_S3_REGION` (default `auto`), `OXARIUM_S3_BUCKET`, `OXARIUM_S3_ACCESS_KEY_ID`, `OXARIUM_S3_SECRET_ACCESS_KEY_FILE`, `OXARIUM_S3_PREFIX`, `OXARIUM_S3_PATH_STYLE` |
 | Console sign-in with GitHub or Google (optional) | Create an OAuth app with the callback URL the installer shows (`https://console.<domain>/v1/auth/oauth/github/callback` or `…/google/callback`). | `OXARIUM_GITHUB_OAUTH_CLIENT_ID`, `OXARIUM_GITHUB_OAUTH_CLIENT_SECRET_FILE`, `OXARIUM_GOOGLE_OAUTH_CLIENT_ID`, `OXARIUM_GOOGLE_OAUTH_CLIENT_SECRET_FILE` |
 | Telegram alerts (optional) | A bot made with @BotFather: its token and username. | `OXARIUM_TELEGRAM_BOT_TOKEN_FILE`, `OXARIUM_TELEGRAM_BOT_USERNAME` |
 | Web analytics | **Embedded** (default): visitors, pages and referrers from hourly rollups inside the control plane, no raw events kept, a few MiB. **Full**: also the event explorer, funnels, retention, countries and devices, as one more service (about 50 MiB). **Off**. | `OXARIUM_ANALYTICS` = `embedded`, `full` or `off` |
@@ -87,11 +87,30 @@ sh install.sh uninstall --purge         # also removes them (asks you to type 'd
 
 `oxarium-install rollback` goes back one release.
 
+## Object storage on this server
+
+The second storage choice (`--local-s3` to `oxarium-install`) installs [Garage](https://garagehq.deuxfleurs.fr)
+next to the platform, so backups and point-in-time restore work without an account anywhere:
+
+- Garage 2.6.0, its static build, checked against a pinned SHA-256 before it is installed.
+- It runs as its own user `oxarium-garage` in a sandboxed systemd unit (`oxarium-garage.service`,
+  256 MiB memory limit), with its data in `/var/lib/oxarium/garage` and its configuration and
+  secrets in `/etc/oxarium-garage` (0600 files, apart from the platform's).
+- Its RPC and admin API listen on loopback only. Its S3 API listens on port 3900 and accepts only
+  the key the installer creates for the platform. That key goes straight into
+  `/etc/oxarium/backend.env` and is never shown.
+- `oxarium-install garage-dry-run --address <ip> --dir <dir>` downloads and checks Garage and
+  writes its configuration and unit into `<dir>` without starting anything, so you can read them
+  first.
+
+**A backup on the server it protects is lost together with it.** Copy the bucket somewhere else
+regularly, or move to a bucket at a provider later.
+
 ## Your own S3 server (optional)
 
 Backups belong off the server. A bucket at a provider is the simplest way to get that. If you run
-your own S3-compatible server instead, any of them works through the questions above (with path
-style).
+your own S3-compatible server elsewhere, any of them works through the first storage choice (with
+path style).
 
 Choosing a self-hosted S3 server in 2026:
 

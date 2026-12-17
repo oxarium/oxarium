@@ -297,7 +297,8 @@ questions() {
   outln ""; outln "-- Object storage (database backups, WAL archive, point-in-time restore) --"
   choose s3_choice "Where should backups go?" 1 \
     "An S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, Wasabi, ...)" \
-    "Skip: no backups off this server (add a bucket later)"
+    "On this server (Garage): backups work, but they are lost with this server's disk" \
+    "Skip: no backups (add a bucket later)"
   SUMMARY_S3=skipped
   if [ "$s3_choice" = 1 ]; then
     ask_required s3_endpoint "Endpoint URL (e.g. https://<account>.r2.cloudflarestorage.com)" "${OXARIUM_S3_ENDPOINT:-}"
@@ -311,6 +312,9 @@ questions() {
     [ -z "$s3_prefix" ] || arg --s3-prefix "$s3_prefix"
     if yes_no "Path-style addressing (MinIO, Garage, Ceph; not R2 or AWS)?" n; then arg --s3-path-style; fi
     SUMMARY_S3="$s3_bucket at $s3_endpoint"
+  elif [ "$s3_choice" = 2 ]; then
+    arg --local-s3
+    SUMMARY_S3="Garage on this server (copy backups off it, or move to a bucket elsewhere later)"
   else
     outln "  Without object storage your databases have no backups, WAL archive or restore."
   fi
@@ -392,7 +396,10 @@ answers_from_env() {
     secret_env OXARIUM_SMTP_URL_FILE "$WORK/smtp-url" "the SMTP URL"
     arg --smtp-url-file "$WORK/smtp-url" --mail-from "${OXARIUM_MAIL_FROM:?set OXARIUM_MAIL_FROM}"
   fi
-  if [ -n "${OXARIUM_S3_ENDPOINT:-}" ]; then
+  if [ "${OXARIUM_S3:-}" = local ]; then
+    [ -z "${OXARIUM_S3_ENDPOINT:-}" ] || die "OXARIUM_S3=local or OXARIUM_S3_ENDPOINT, not both"
+    arg --local-s3
+  elif [ -n "${OXARIUM_S3_ENDPOINT:-}" ]; then
     secret_env OXARIUM_S3_SECRET_ACCESS_KEY_FILE "$WORK/s3-secret" "the S3 secret key"
     arg --s3-endpoint "$OXARIUM_S3_ENDPOINT" --s3-region "${OXARIUM_S3_REGION:-auto}" \
       --s3-bucket "${OXARIUM_S3_BUCKET:?set OXARIUM_S3_BUCKET}" \
@@ -401,7 +408,7 @@ answers_from_env() {
     [ -z "${OXARIUM_S3_PREFIX:-}" ] || arg --s3-prefix "$OXARIUM_S3_PREFIX"
     case "${OXARIUM_S3_PATH_STYLE:-false}" in true | 1) arg --s3-path-style ;; esac
   else
-    say "No OXARIUM_S3_ENDPOINT: databases get no backups off this server."
+    say "No OXARIUM_S3_ENDPOINT (or OXARIUM_S3=local): databases get no backups."
   fi
   if [ -n "${OXARIUM_GITHUB_OAUTH_CLIENT_ID:-}" ]; then
     secret_env OXARIUM_GITHUB_OAUTH_CLIENT_SECRET_FILE "$WORK/github-secret" "the GitHub client secret"
