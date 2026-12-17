@@ -15,7 +15,7 @@ curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.s
 
 - **Small.** The whole platform runs on a server with 1 GB of memory. Its own services
   (control plane, its database, the node agent, the routers and the container runtime) take about
-  115 MB together; the rest is for your apps and databases ([benchmarks](docs/benchmarks.md)).
+  115 MiB together; the rest is for your apps and databases ([benchmarks](docs/benchmarks.md)).
 - **Databases that are private by default.** Every database sits behind a router with its own
   credentials; nothing is exposed to the internet unless you open it. There are no row-level
   policies to forget.
