@@ -96,10 +96,12 @@ next to the platform, so backups and point-in-time restore work without an accou
 - It runs as its own user `oxarium-garage` in a sandboxed systemd unit (`oxarium-garage.service`,
   256 MiB memory limit), with its data in `/var/lib/oxarium/garage` and its configuration and
   secrets in `/etc/oxarium-garage` (0600 files, apart from the platform's).
-- Its RPC and admin API listen on loopback only. Its S3 API listens on port 3900 and accepts only
-  the key the installer creates for the platform. That key goes straight into
+- Its RPC and admin API listen on loopback only. Its S3 API listens on port 3900 of the internal
+  bridge the databases run on, never on the server's public address. The node agent's firewall
+  lets only database containers (and the server itself) reach it, and it accepts only the key
+  the installer creates for the platform. That key goes straight into
   `/etc/oxarium/backend.env` and is never shown.
-- `oxarium-install garage-dry-run --address <ip> --dir <dir>` downloads and checks Garage and
+- `oxarium-install garage-dry-run --address <bridge ip> --dir <dir>` downloads and checks Garage and
   writes its configuration and unit into `<dir>` without starting anything, so you can read them
   first.
 
