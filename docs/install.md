@@ -1,0 +1,106 @@
+# Installing Oxarium
+
+```sh
+curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.sh | sudo sh
+```
+
+The script is attached to every release next to the release archive and its `SHA256SUMS`. To read
+it before running it:
+
+```sh
+curl -fsSLO https://github.com/oxarium/oxarium/releases/latest/download/install.sh
+less install.sh
+sudo sh install.sh
+```
+
+## What it does
+
+1. **Checks the server:**
+   - root, Linux on x86_64, systemd, Debian or Ubuntu (apt);
+   - at least 900 MiB of memory (a container's memory limit counts);
+   - Oxarium not already installed.
+2. **Asks the questions below**, then shows a summary and asks once more before changing anything.
+3. **Downloads the release** for your choice of version (`--version`, default the latest). It
+   checks the archive against the release's `SHA256SUMS` and installs nothing on a mismatch.
+4. **Runs the release's `oxarium-install`:**
+   - installs Postgres 18 from the PostgreSQL apt repository (its signing key is checked against a
+     pinned fingerprint), nftables and wireguard-tools;
+   - installs containerd, runc and the CNI plugins from pinned downloads with checksums;
+   - creates the control-plane database with fresh random secrets;
+   - starts the control plane and the node agent, and waits until the console answers through the
+     server's own HTTPS edge.
+5. **Creates your admin account and prints a health summary.**
+
+On a 1 GB server with a fast connection the whole run takes about three minutes (see
+[benchmarks](benchmarks.md)).
+
+## The questions
+
+Required: the domain and the admin account. Everything else can be skipped and set later in
+`/etc/oxarium/backend.env` ([usage](usage.md#settings-you-skipped-at-install)). A workspace can also
+use its own SMTP server for its sign-in mail, set in the console.
+
+| Question | Notes | `--yes` variable |
+| --- | --- | --- |
+| Domain | `console.<domain>`, `*.apps.<domain>` and `*.auth.<domain>` must point at the server. The installer looks the names up and tells you if they don't point here yet. | `OXARIUM_DOMAIN` |
+| Certificates | 1. Let's Encrypt for the console, app and sign-in hosts (ports 80 and 443 reachable); a self-signed certificate serves until they are issued. 2. Your own wildcard certificate. 3. Self-signed only. | `OXARIUM_TLS` = `letsencrypt` (default), `files` or `self-signed`; `OXARIUM_ACME_EMAIL`; `OXARIUM_TLS_CERT`, `OXARIUM_TLS_KEY` |
+| Admin account | Email, name, password (at least 10 characters, typed twice, never shown) and the first workspace's name. This account owns the first workspace and runs the server. It sets up a second factor (TOTP) at first sign-in. | `OXARIUM_ADMIN_EMAIL`, `OXARIUM_ADMIN_NAME`, `OXARIUM_ADMIN_PASSWORD_FILE`, `OXARIUM_WORKSPACE_NAME` |
+| Mail (optional) | SMTP host, port (465 TLS or 587 STARTTLS), user, password, from address. Without it, sign-in codes and invitations are not sent, and the admin signs in by password. | `OXARIUM_SMTP_URL_FILE` (a file holding `smtp://user:pass@host:587` or `smtps://…:465`), `OXARIUM_MAIL_FROM` |
+| Object storage (optional) | Any S3-compatible bucket: Cloudflare R2, AWS S3, Backblaze B2, Wasabi, or your own S3 server. Holds database backups, the WAL archive for point-in-time restore, and logs. Without it, databases have **no backups off the server**. | `OXARIUM_S3_ENDPOINT`, `OXARIUM_S3_REGION` (default `auto`), `OXARIUM_S3_BUCKET`, `OXARIUM_S3_ACCESS_KEY_ID`, `OXARIUM_S3_SECRET_ACCESS_KEY_FILE`, `OXARIUM_S3_PREFIX`, `OXARIUM_S3_PATH_STYLE` |
+| Console sign-in with GitHub or Google (optional) | Create an OAuth app with the callback URL the installer shows (`https://console.<domain>/v1/auth/oauth/github/callback` or `…/google/callback`). | `OXARIUM_GITHUB_OAUTH_CLIENT_ID`, `OXARIUM_GITHUB_OAUTH_CLIENT_SECRET_FILE`, `OXARIUM_GOOGLE_OAUTH_CLIENT_ID`, `OXARIUM_GOOGLE_OAUTH_CLIENT_SECRET_FILE` |
+| Telegram alerts (optional) | A bot made with @BotFather: its token and username. | `OXARIUM_TELEGRAM_BOT_TOKEN_FILE`, `OXARIUM_TELEGRAM_BOT_USERNAME` |
+| Web analytics | **Embedded** (default): visitors, pages and referrers from hourly rollups inside the control plane, no raw events kept, a few MiB. **Full**: also the event explorer, funnels, retention, countries and devices, as one more service (about 50 MiB). **Off**. | `OXARIUM_ANALYTICS` = `embedded`, `full` or `off` |
+
+## Unattended installs
+
+`--yes` takes every answer from the environment and asks nothing. Secrets are passed as **files**
+(the `…_FILE` variables), never as values:
+
+```sh
+install -m 0600 /dev/null /root/admin-password && printf '%s' 'a long password' > /root/admin-password
+OXARIUM_DOMAIN=example.com OXARIUM_ACME_EMAIL=ops@example.com \
+OXARIUM_ADMIN_EMAIL=me@example.com OXARIUM_ADMIN_NAME='Me' \
+OXARIUM_ADMIN_PASSWORD_FILE=/root/admin-password \
+  sh install.sh --yes
+```
+
+Without `OXARIUM_ADMIN_EMAIL`, the installer prints a one-time link to create the admin account
+in the browser instead. That link works once and is refused after the first account exists.
+
+Options after `--` go to the release's `oxarium-install` unchanged. For example,
+`--advertise-address <ip>` sets the address the node is reached on when the server has several,
+and `--sandbox runc` runs apps without the gVisor sandbox (gVisor is the default).
+
+## Offline
+
+`sh install.sh --from <directory>` installs from an unpacked release archive instead of
+downloading one.
+
+## Upgrade, status, uninstall
+
+```sh
+sh install.sh upgrade [--version <v>]   # zero-downtime: sockets stay open, rolls back if unhealthy
+sh install.sh status                    # services, health, memory per service
+sh install.sh uninstall                 # removes the platform; keeps the database, settings and data
+sh install.sh uninstall --purge         # also removes them (asks you to type 'delete everything')
+```
+
+`oxarium-install rollback` goes back one release.
+
+## Your own S3 server (optional)
+
+Backups belong off the server. A bucket at a provider is the simplest way to get that. If you run
+your own S3-compatible server instead, any of them works through the questions above (with path
+style).
+
+Choosing a self-hosted S3 server in 2026:
+
+| | MinIO (community edition) | Garage |
+| --- | --- | --- |
+| License | AGPL-3.0 | AGPL-3.0 |
+| State | No official binaries or images since October 2025. Maintenance mode from December 2025, archived in 2026: no more fixes, security ones included. Further releases are commercial (AIStor). | Actively maintained (v2.x), from a non-profit, single static binary |
+| Memory | hundreds of MiB | tens of MiB idle on a small single node; the project budgets 1 GB per node for real workloads |
+| S3 coverage | very broad | the common API: what backups, the WAL archive and logs use; no object versioning or object lock |
+
+We recommend **Garage** for a self-hosted bucket. Don't run it on the same disk as the platform if
+it holds your only backups: a backup on the server it protects is lost together with it.
