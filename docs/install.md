@@ -90,7 +90,7 @@ sh install.sh uninstall --purge         # also removes them (asks you to type 'd
 ## Object storage on this server
 
 The second storage choice (`--local-s3` to `oxarium-install`) installs [Garage](https://garagehq.deuxfleurs.fr)
-next to the platform, so backups and restores work without an account anywhere:
+next to the platform, so backups and point-in-time restore work without an account anywhere:
 
 - Garage 2.6.0, its static build, checked against a pinned SHA-256 before it is installed.
 - It runs as its own user `oxarium-garage` in a sandboxed systemd unit (`oxarium-garage.service`,

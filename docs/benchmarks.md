@@ -79,4 +79,5 @@ A free database with 1,000 rows, then more rows written after its backup:
 | Full backup on request | listed after 10 s, 4.5 MB in the bucket |
 | WAL archive | segments pushed as they fill or on a switch, none failed |
 | Restore of that backup into a new database | ready after 94 s, exactly the 1,000 rows of the backup |
-| Restore to a point in time (with a restore window set, as for paid databases) | ready after 6 s, exactly the rows written before that time |
+| Restore to a point in time (7-day window, every database) | ready after 43–61 s, exactly the rows written before that time |
+| Same, with external S3 and no manual WAL switch | the restore window reached the chosen time 301 s later (the archive interval is 300 s) |
