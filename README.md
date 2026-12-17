@@ -3,7 +3,7 @@
 Run your apps, their Postgres databases, sign-in, billing and analytics on one server you own.
 
 Oxarium is an open-source platform for people who build and sell software: deploy a service from an
-image or from source, give it a private Postgres database with backups and point-in-time restore,
+image or from source, give it a private Postgres database with daily backups and restore,
 add sign-in and payments for your users, and see who visits. Everything lives in one workspace you
 can run from the web console, the `oxa` command line, or an AI agent.
 

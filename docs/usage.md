@@ -60,8 +60,8 @@ Everything the installer asked as optional can be set later:
 
 ## Backups and restore
 
-With object storage configured, every database is backed up daily and its WAL is archived
-continuously, so you can restore to any point in time within the retention window. Restores run
+With object storage configured, every database is backed up daily (kept 7 days) and its WAL is
+archived continuously. You can restore any retained backup into a new database or in place. Restores run
 from the console or with `oxa db restore`. Without object storage there are no backups: add a bucket
 before you keep data you can't lose.
 
