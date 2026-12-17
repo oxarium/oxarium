@@ -33,9 +33,30 @@ owner's approval.
 
 Everything the installer asked as optional can be set later:
 
+- **From your terminal:** `oxa settings` signs in as the admin (password, then the code from your
+  authenticator app), changes one group, and signs out again. Each change is checked live before
+  it is stored: a test mail to you, a test object written and deleted, the OAuth app or bot
+  token checked with GitHub, Google or Telegram. Secrets come from a file or a hidden prompt and
+  are never shown again; they are stored encrypted. The server restarts itself in a few seconds
+  to apply the change.
+
+  ```sh
+  oxa settings                                   # each group: unset, set here, or from backend.env
+  oxa settings smtp --from 'Oxarium <login@example.com>' --url-file smtp-url.txt
+  oxa settings s3 --endpoint https://<account>.r2.cloudflarestorage.com --bucket backups \
+                  --access-key-id <id>             # asks for the secret key
+  oxa settings oauth --github-client-id <id>     # asks for the client secret
+  oxa settings telegram --bot-username my_alerts_bot
+  oxa settings analytics --mode off
+  oxa settings test smtp                         # check what the server runs with now
+  oxa settings show s3
+  oxa settings forget telegram
+  ```
+
 - **On the server:** in `/etc/oxarium/backend.env` (owner root, mode 0600). The file lists the
   optional settings commented out. After editing, run `systemctl restart oxarium-backend`;
-  requests wait during the restart instead of failing.
+  requests wait during the restart instead of failing. A group set there is read-only for
+  `oxa settings` until you remove its lines.
 
 ## Backups and restore
 

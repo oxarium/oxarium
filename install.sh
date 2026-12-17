@@ -224,7 +224,7 @@ secret_env() { # name-of-file-var target prompt-for-error
 questions() {
   say ""
   say "Oxarium setup. Required: a domain and the admin account. Everything else can be skipped"
-  say "and set later in /etc/oxarium/backend.env."
+  say "and set later with 'oxa settings' or in /etc/oxarium/backend.env."
 
   # Domain.
   outln ""; outln "-- Domain --"
