@@ -12,14 +12,16 @@ so the numbers add up. All processes of each service are counted.
 | Service | PSS (MiB) |
 | --- | --- |
 | Control plane (`oxarium-backend`: API, console, sign-in runtime, embedded analytics) | 20.2 |
-| Control-plane Postgres 18 (all its processes) | 44.0–48.5 |
+| Control-plane Postgres 18 (all its processes, Unix socket only) | 38.4–40.6 |
 | Node agent (`oxarium-node`) | 6.2 |
 | HTTP router (TLS, wakes sleeping apps) | 4.5 |
 | Postgres router | 3.6 |
 | containerd (container runtime) | 33.2 |
-| **Total** | **112–116** |
+| **Total** | **106–108** |
 
 With **full analytics** (`--analytics full`), its service adds 43.6–45.5 MiB.
+With **Garage on this server** as the backup storage (`--local-s3`), it adds about 37 MiB
+(31 MiB at its peak during backups and restores, measured from its cgroup).
 
 Not counted above: the operating system itself (systemd, journald, logind: about 22 MiB on
 this machine), and your apps and databases.
@@ -39,6 +41,7 @@ PSS, sum the `Pss:` line of `/proc/<pid>/smaps_rollup` over each service's proce
 | | Time |
 | --- | --- |
 | Fresh server, default answers, from the start of the download to a healthy console through HTTPS | 164–248 s |
+| The same with Garage on this server as the backup storage | 137 s |
 
 Most of the time goes to package downloads (Postgres, the container runtime), so it depends on
 the network.
@@ -66,3 +69,14 @@ On a test cluster (one edge server, two compute servers, a database server):
 | Postgres router replaced (new version beside the old one), a new connection every 100 ms | 0 of 573 connections failed; the new router took over after 1.2 s |
 | Sleeping app woken by its first HTTPS request (6 wakes) | p50 653 ms, p95 2.4 s (the machine was under heavy load from other work) |
 | Requests that arrive while an app is waking (48) | all answered 200, none 503 |
+
+## Backups through Garage on the same server
+
+A free database with 1,000 rows, then more rows written after its backup:
+
+| | Result |
+| --- | --- |
+| Full backup on request | listed after 10 s, 4.5 MB in the bucket |
+| WAL archive | segments pushed as they fill or on a switch, none failed |
+| Restore of that backup into a new database | ready after 94 s, exactly the 1,000 rows of the backup |
+| Restore to a point in time (with a restore window set, as for paid databases) | ready after 6 s, exactly the rows written before that time |
