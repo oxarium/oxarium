@@ -1,0 +1,524 @@
+#!/bin/sh
+# Answers are assigned by ask/choose through eval, which shellcheck cannot follow.
+# shellcheck disable=SC2154
+# Oxarium installer: the whole platform on one Linux server.
+#
+#   curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.sh | sudo sh
+#
+# Asks a few questions (domain and admin account required; mail, object storage, sign-in with
+# GitHub/Google, Telegram and analytics can be skipped and set later), then installs. The same
+# script upgrades, shows the status and uninstalls:
+#
+#   sh install.sh [install] [--version V | --from DIR] [--yes] [-- <oxarium-install options>]
+#   sh install.sh upgrade   [--version V | --from DIR]
+#   sh install.sh status
+#   sh install.sh uninstall [--purge] [--yes]
+#
+# --yes answers from the environment instead of asking (docs/install.md lists the variables:
+# OXARIUM_DOMAIN, OXARIUM_ADMIN_EMAIL, OXARIUM_ADMIN_PASSWORD_FILE, ...). Secrets are read
+# without echo, kept in 0600 files on a private tmpfs directory only while the install runs,
+# and never put on a command line or printed.
+#
+# Licensed under the Apache License, Version 2.0.
+
+set -eu
+
+RELEASES=${OXARIUM_RELEASES_URL:-https://github.com/oxarium/oxarium/releases}
+
+# Everything runs from main(), at the end: a download cut short runs nothing.
+
+die() { printf 'oxarium: %s\n' "$*" >&2; exit 1; }
+say() { printf '%s\n' "$*" >&2; }
+step() { printf '\n==> %s\n' "$*" >&2; }
+
+WORK=""
+TTY_STATE=""
+cleanup() {
+  if [ -n "$TTY_STATE" ]; then stty "$TTY_STATE" <&3 2>/dev/null || true; fi
+  if [ -n "$WORK" ]; then rm -rf "$WORK"; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
+# A private working directory on tmpfs (secrets never touch the disk when /run is tmpfs).
+workdir() {
+  [ -z "$WORK" ] || return 0
+  umask 077
+  WORK=$(mktemp -d /run/oxarium-setup.XXXXXX 2>/dev/null || mktemp -d)
+  chmod 0700 "$WORK"
+}
+
+fetch() { # url dest
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1" || die "download failed: $1"
+}
+
+# --- the release ----------------------------------------------------------------
+
+latest_version() {
+  # The "latest" page redirects to .../tag/v<version>: no API, no rate limit.
+  url=$(curl -fsSIL --proto '=https' --tlsv1.2 -o /dev/null -w '%{url_effective}' "$RELEASES/latest") ||
+    die "cannot reach $RELEASES"
+  v=${url##*/tag/v}
+  if [ "$v" = "$url" ] || ! valid_version "$v"; then die "cannot tell the latest release from $url"; fi
+  printf '%s' "$v"
+}
+valid_version() { case "$1" in "" | *[!0-9A-Za-z.+_-]*) return 1 ;; esac; }
+
+# Prints the directory of the unpacked, checked release.
+get_release() { # version from
+  if [ -n "$2" ]; then
+    [ -f "$2/selfhost/oxarium-install" ] || die "$2 is not an Oxarium release (no selfhost/oxarium-install)"
+    (cd "$2" && pwd)
+    return
+  fi
+  v=$1
+  [ -n "$v" ] || v=$(latest_version)
+  valid_version "$v" || die "bad version: $v"
+  workdir
+  name="oxarium-$v-linux-amd64.tar.gz"
+  say "Downloading Oxarium $v"
+  fetch "$RELEASES/download/v$v/SHA256SUMS" "$WORK/SHA256SUMS"
+  fetch "$RELEASES/download/v$v/$name" "$WORK/$name"
+  line=$(grep " $name\$" "$WORK/SHA256SUMS" | head -n 1) || true
+  [ -n "$line" ] || die "SHA256SUMS of $v does not list $name"
+  (cd "$WORK" && printf '%s\n' "$line" | sha256sum -c --quiet -) >/dev/null 2>&1 ||
+    die "checksum mismatch for $name: not installed"
+  mkdir "$WORK/release"
+  tar -C "$WORK/release" -xzf "$WORK/$name" --strip-components=1 --no-same-owner
+  printf '%s' "$WORK/release"
+}
+
+# --- questions --------------------------------------------------------------------
+
+INTERACTIVE=true
+tty_open() {
+  if [ "$INTERACTIVE" = true ]; then
+    # Under `curl | sh` stdin is the script: questions go to the terminal itself.
+    if [ -r /dev/tty ] && [ -w /dev/tty ] && (exec 3</dev/tty) 2>/dev/null; then
+      exec 3</dev/tty 4>/dev/tty
+    else
+      die "no terminal to ask on: run it from a terminal, or answer with --yes and the OXARIUM_* variables (docs/install.md)"
+    fi
+  fi
+}
+out() { printf '%s' "$*" >&4; }
+outln() { printf '%s\n' "$*" >&4; }
+
+ask() { # var prompt default
+  while :; do
+    if [ -n "$3" ]; then out "$2 [$3]: "; else out "$2: "; fi
+    IFS= read -r a <&3 || die "no answer (input closed)"
+    [ -n "$a" ] || a=$3
+    case "$a" in *[[:cntrl:]]*) outln "  One line, please." ; continue ;; esac
+    eval "$1=\$a"
+    return 0
+  done
+}
+ask_required() { # var prompt default
+  while :; do
+    ask "$1" "$2" "$3"
+    eval "[ -n \"\$$1\" ]" && return 0
+    outln "  This one is required."
+  done
+}
+yes_no() { # prompt default(y|n)
+  while :; do
+    if [ "$2" = y ]; then out "$1 [Y/n]: "; else out "$1 [y/N]: "; fi
+    IFS= read -r a <&3 || die "no answer (input closed)"
+    [ -n "$a" ] || a=$2
+    case "$a" in [Yy] | [Yy][Ee][Ss]) return 0 ;; [Nn] | [Nn][Oo]) return 1 ;; esac
+  done
+}
+choose() { # var prompt default options... (numbered)
+  var=$1 prompt=$2 def=$3; shift 3
+  while :; do
+    outln "$prompt"
+    i=1; for o in "$@"; do outln "  $i) $o"; i=$((i + 1)); done
+    out "Choose [${def}]: "
+    IFS= read -r a <&3 || die "no answer (input closed)"
+    [ -n "$a" ] || a=$def
+    case "$a" in *[!0-9]* | "") continue ;; esac
+    if [ "$a" -ge 1 ] && [ "$a" -le $# ]; then eval "$var=\$a"; return 0; fi
+  done
+}
+# Reads a secret without echo straight into a 0600 file; never into a variable that is printed.
+ask_secret() { # file prompt [confirm]
+  while :; do
+    # Echo goes off before the prompt shows: an answer typed or pasted early is not echoed.
+    TTY_STATE=$(stty -g <&3); stty -echo <&3
+    out "$2: "
+    IFS= read -r s <&3 || s=""
+    stty "$TTY_STATE" <&3; TTY_STATE=""; outln ""
+    [ -n "$s" ] || { outln "  This one is required."; continue; }
+    case "$s" in *[[:cntrl:]]*) outln "  No control characters, please."; continue ;; esac
+    if [ "${3:-}" = confirm ]; then
+      TTY_STATE=$(stty -g <&3); stty -echo <&3
+      out "Again: "
+      IFS= read -r s2 <&3 || s2=""
+      stty "$TTY_STATE" <&3; TTY_STATE=""; outln ""
+      [ "$s" = "$s2" ] || { outln "  They differ; once more."; s2=""; continue; }
+      s2=""
+    fi
+    (umask 077; printf '%s\n' "$s" > "$1")
+    s=""
+    return 0
+  done
+}
+
+valid_domain() { printf '%s' "$1" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'; }
+valid_email() { printf '%s' "$1" | grep -Eq '^[^@[:space:],]+@[^@[:space:],]+\.[^@[:space:],]+$'; }
+
+# Percent-encodes a value for a URL's user or password part.
+urlencode() {
+  LC_ALL=C
+  s=$1 r=""
+  while [ -n "$s" ]; do
+    c=${s%"${s#?}"}; s=${s#?}
+    case "$c" in
+      [A-Za-z0-9._~-]) r="$r$c" ;;
+      *) r="$r$(printf '%%%02X' "'$c")" ;;
+    esac
+  done
+  printf '%s' "$r"
+}
+
+# Which addresses the server's names point at, against this server's own addresses.
+dns_check() { # domain
+  own=$(ip -o addr show scope global 2>/dev/null | awk '{sub("/.*", "", $4); print $4}' | tr '\n' ' ')
+  probe=check-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+  bad=0
+  for h in "console.$1" "$probe.apps.$1" "$probe.auth.$1"; do
+    got=$(getent ahosts "$h" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ')
+    shown=$(printf '%s' "$h" | sed "s/^$probe\./*./")
+    if [ -z "$got" ]; then
+      outln "  $shown: no DNS record"; bad=1
+    else
+      match=no
+      for a in $got; do case " $own " in *" $a "*) match=yes ;; esac; done
+      outln "  $shown -> $got$([ $match = yes ] && echo '(this server)')"
+      [ $match = yes ] || bad=2
+    fi
+  done
+  if [ $bad = 1 ]; then
+    outln "  Add DNS records for console.$1, *.apps.$1 and *.auth.$1 pointing at this server."
+    outln "  You can install now; certificates are issued once the names resolve."
+  elif [ $bad = 2 ]; then
+    outln "  These addresses are not this server's own ($own). Fine behind NAT or a load balancer"
+    outln "  that forwards 80 and 443 here; otherwise fix the records."
+  fi
+}
+
+# --- install ------------------------------------------------------------------------
+
+# Answers become oxarium-install options; secrets become files in $WORK.
+ARGS_FILE=""
+arg() { for x in "$@"; do printf '%s\n' "$x" >> "$ARGS_FILE"; done; }
+
+secret_env() { # name-of-file-var target prompt-for-error
+  eval "f=\${$1:-}"
+  [ -n "$f" ] || die "$3: set $1 (a file holding it)"
+  [ -r "$f" ] || die "$1: cannot read $f"
+  cp "$f" "$2" && chmod 0600 "$2"
+}
+
+questions() {
+  say ""
+  say "Oxarium setup. Required: a domain and the admin account. Everything else can be skipped"
+  say "and set later in /etc/oxarium/backend.env."
+
+  # Domain.
+  outln ""; outln "-- Domain --"
+  outln "The console is served at console.<domain>, apps at <name>.apps.<domain>,"
+  outln "sign-in pages at <workspace>.auth.<domain>."
+  while :; do
+    ask_required domain "Domain (e.g. example.com)" "${OXARIUM_DOMAIN:-}"
+    domain=$(printf '%s' "$domain" | tr '[:upper:]' '[:lower:]')
+    valid_domain "$domain" && break
+    outln "  That is not a DNS name."
+  done
+  dns_check "$domain"
+
+  # Certificates.
+  outln ""; outln "-- HTTPS certificates --"
+  choose tls_choice "How should the console and apps get certificates?" 1 \
+    "Let's Encrypt (ports 80 and 443 reachable from the internet; you accept its terms)" \
+    "My own certificate (a wildcard for console, *.apps and *.auth)" \
+    "Self-signed only (testing, private networks)"
+  case "$tls_choice" in
+    1) arg --tls self-signed
+       while :; do ask_required acme "Email for Let's Encrypt notices" "${OXARIUM_ACME_EMAIL:-}"; valid_email "$acme" && break; outln "  Not an email address."; done
+       arg --acme-email "$acme" ;;
+    2) while :; do ask_required cert "Certificate chain file (PEM)" "${OXARIUM_TLS_CERT:-}"; [ -r "$cert" ] && break; outln "  Cannot read $cert."; done
+       while :; do ask_required key "Private key file (PEM)" "${OXARIUM_TLS_KEY:-}"; [ -r "$key" ] && break; outln "  Cannot read $key."; done
+       arg --tls-cert "$cert" --tls-key "$key"
+       if yes_no "Get Let's Encrypt certificates for your apps' custom domains?" y; then
+         while :; do ask_required acme "Email for Let's Encrypt notices" "${OXARIUM_ACME_EMAIL:-}"; valid_email "$acme" && break; outln "  Not an email address."; done
+         arg --acme-email "$acme"
+       fi ;;
+    3) arg --tls self-signed ;;
+  esac
+
+  # Admin.
+  outln ""; outln "-- Admin account (owner of the first workspace and of this server) --"
+  while :; do ask_required admin_email "Email" "${OXARIUM_ADMIN_EMAIL:-}"; valid_email "$admin_email" && break; outln "  Not an email address."; done
+  ask_required admin_name "Your name" "${OXARIUM_ADMIN_NAME:-}"
+  while :; do
+    ask_secret "$WORK/admin-password" "Password (at least 10 characters; not shown)" confirm
+    [ "$(head -n 1 "$WORK/admin-password" | tr -d '\n' | wc -m)" -ge 10 ] && break
+    outln "  At least 10 characters, please."
+  done
+  def_ws="$admin_name's workspace"
+  ask_required workspace "Name of the first workspace" "${OXARIUM_WORKSPACE_NAME:-$def_ws}"
+  arg --admin-email "$admin_email" --admin-name "$admin_name" --admin-password-file "$WORK/admin-password" --workspace-name "$workspace"
+  SUMMARY_ADMIN=$admin_email
+
+  # Mail.
+  outln ""; outln "-- Mail (sign-in codes, invitations, alerts) --"
+  SUMMARY_MAIL=skipped
+  if yes_no "Set up an SMTP server now?" n; then
+    ask_required smtp_host "SMTP host" "${OXARIUM_SMTP_HOST:-}"
+    while :; do ask_required smtp_port "Port (465 = TLS, 587 = STARTTLS)" "${OXARIUM_SMTP_PORT:-587}"; case "$smtp_port" in *[!0-9]*) ;; *) break ;; esac; done
+    ask smtp_user "User (empty: none)" "${OXARIUM_SMTP_USER:-}"
+    userinfo=""
+    if [ -n "$smtp_user" ]; then
+      ask_secret "$WORK/smtp-password" "Password (not shown)"
+      userinfo="$(urlencode "$smtp_user"):$(urlencode "$(head -n 1 "$WORK/smtp-password")")@"
+      rm -f "$WORK/smtp-password"
+    fi
+    scheme=smtp; [ "$smtp_port" = 465 ] && scheme=smtps
+    (umask 077; printf '%s://%s%s:%s\n' "$scheme" "$userinfo" "$smtp_host" "$smtp_port" > "$WORK/smtp-url")
+    userinfo=""
+    while :; do ask_required mail_from "From address (e.g. Oxarium <no-reply@$domain>)" "${OXARIUM_MAIL_FROM:-Oxarium <no-reply@$domain>}"; printf '%s' "$mail_from" | grep -q '@' && break; done
+    arg --smtp-url-file "$WORK/smtp-url" --mail-from "$mail_from"
+    SUMMARY_MAIL="$smtp_host:$smtp_port"
+  fi
+
+  # Object storage.
+  outln ""; outln "-- Object storage (database backups, WAL archive, point-in-time restore) --"
+  choose s3_choice "Where should backups go?" 1 \
+    "An S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, Wasabi, ...)" \
+    "Skip: no backups off this server (add a bucket later)"
+  SUMMARY_S3=skipped
+  if [ "$s3_choice" = 1 ]; then
+    ask_required s3_endpoint "Endpoint URL (e.g. https://<account>.r2.cloudflarestorage.com)" "${OXARIUM_S3_ENDPOINT:-}"
+    ask_required s3_region "Region" "${OXARIUM_S3_REGION:-auto}"
+    ask_required s3_bucket "Bucket" "${OXARIUM_S3_BUCKET:-}"
+    ask_required s3_key "Access key id" "${OXARIUM_S3_ACCESS_KEY_ID:-}"
+    ask_secret "$WORK/s3-secret" "Secret access key (not shown)"
+    ask s3_prefix "Prefix inside the bucket (empty: none; e.g. oxarium/)" "${OXARIUM_S3_PREFIX:-}"
+    arg --s3-endpoint "$s3_endpoint" --s3-region "$s3_region" --s3-bucket "$s3_bucket" \
+      --s3-access-key-id "$s3_key" --s3-secret-access-key-file "$WORK/s3-secret"
+    [ -z "$s3_prefix" ] || arg --s3-prefix "$s3_prefix"
+    if yes_no "Path-style addressing (MinIO, Garage, Ceph; not R2 or AWS)?" n; then arg --s3-path-style; fi
+    SUMMARY_S3="$s3_bucket at $s3_endpoint"
+  else
+    outln "  Without object storage your databases have no backups, WAL archive or restore."
+  fi
+
+  # Optional extras.
+  outln ""; outln "-- Optional --"
+  SUMMARY_OAUTH=skipped
+  if yes_no "Let people sign in to the console with GitHub or Google?" n; then
+    SUMMARY_OAUTH=""
+    if yes_no "  GitHub (create an OAuth app; callback https://console.$domain/v1/auth/oauth/github/callback)?" n; then
+      ask_required gh_id "  GitHub client id" "${OXARIUM_GITHUB_OAUTH_CLIENT_ID:-}"
+      ask_secret "$WORK/github-secret" "  GitHub client secret (not shown)"
+      arg --github-oauth-client-id "$gh_id" --github-oauth-client-secret-file "$WORK/github-secret"
+      SUMMARY_OAUTH="GitHub"
+    fi
+    if yes_no "  Google (OAuth client; redirect https://console.$domain/v1/auth/oauth/google/callback)?" n; then
+      ask_required google_id "  Google client id" "${OXARIUM_GOOGLE_OAUTH_CLIENT_ID:-}"
+      ask_secret "$WORK/google-secret" "  Google client secret (not shown)"
+      arg --google-oauth-client-id "$google_id" --google-oauth-client-secret-file "$WORK/google-secret"
+      SUMMARY_OAUTH="${SUMMARY_OAUTH:+$SUMMARY_OAUTH, }Google"
+    fi
+    [ -n "$SUMMARY_OAUTH" ] || SUMMARY_OAUTH=skipped
+  fi
+  SUMMARY_TG=skipped
+  if yes_no "Send alerts by Telegram (a bot you made with @BotFather)?" n; then
+    while :; do
+      ask_secret "$WORK/telegram-token" "  Bot token (not shown)"
+      head -n 1 "$WORK/telegram-token" | grep -Eq '^[0-9]+:[A-Za-z0-9_-]+$' && break
+      outln "  That does not look like a bot token (digits:letters)."
+    done
+    ask_required tg_user "  Bot username (without @)" "${OXARIUM_TELEGRAM_BOT_USERNAME:-}"
+    arg --telegram-bot-token-file "$WORK/telegram-token" --telegram-bot-username "${tg_user#@}"
+    SUMMARY_TG="@${tg_user#@}"
+  fi
+  choose an_choice "Web analytics for your apps:" 1 \
+    "Embedded: visitors, pages, referrers; no raw events kept (inside the backend, a few MiB)" \
+    "Full: also explorer, funnels, retention, countries and devices (one more service, ~50 MiB)" \
+    "Off"
+  case "$an_choice" in 1) analytics=embedded ;; 2) analytics=full ;; 3) analytics=off ;; esac
+  arg --analytics "$analytics"
+
+  # Summary.
+  outln ""; outln "-- Summary --"
+  outln "  Console:    https://console.$domain"
+  outln "  Apps:       https://<name>.apps.$domain"
+  case "$tls_choice" in 1) tls_text="Let's Encrypt" ;; 2) tls_text="your certificate" ;; *) tls_text=self-signed ;; esac
+  outln "  TLS:        $tls_text"
+  outln "  Admin:      $SUMMARY_ADMIN (password set)"
+  outln "  Mail:       $SUMMARY_MAIL"
+  outln "  Backups:    $SUMMARY_S3"
+  outln "  Sign-in:    $SUMMARY_OAUTH"
+  outln "  Telegram:   $SUMMARY_TG"
+  outln "  Analytics:  $analytics"
+  yes_no "Install now?" y || die "nothing installed"
+}
+
+# --yes: the same answers from the environment.
+answers_from_env() {
+  domain=$(printf '%s' "${OXARIUM_DOMAIN:-}" | tr '[:upper:]' '[:lower:]')
+  valid_domain "$domain" || die "set OXARIUM_DOMAIN to your domain (e.g. example.com)"
+  case "${OXARIUM_TLS:-letsencrypt}" in
+    letsencrypt) valid_email "${OXARIUM_ACME_EMAIL:-}" || die "Let's Encrypt needs OXARIUM_ACME_EMAIL (or OXARIUM_TLS=self-signed|files)"
+                 arg --tls self-signed --acme-email "$OXARIUM_ACME_EMAIL" ;;
+    files) arg --tls-cert "${OXARIUM_TLS_CERT:?set OXARIUM_TLS_CERT}" --tls-key "${OXARIUM_TLS_KEY:?set OXARIUM_TLS_KEY}"
+           [ -z "${OXARIUM_ACME_EMAIL:-}" ] || arg --acme-email "$OXARIUM_ACME_EMAIL" ;;
+    self-signed) arg --tls self-signed ;;
+    *) die "OXARIUM_TLS is letsencrypt, files or self-signed" ;;
+  esac
+  if [ -n "${OXARIUM_ADMIN_EMAIL:-}" ]; then
+    valid_email "$OXARIUM_ADMIN_EMAIL" || die "OXARIUM_ADMIN_EMAIL is not an email address"
+    secret_env OXARIUM_ADMIN_PASSWORD_FILE "$WORK/admin-password" "the admin password"
+    arg --admin-email "$OXARIUM_ADMIN_EMAIL" --admin-name "${OXARIUM_ADMIN_NAME:?set OXARIUM_ADMIN_NAME}" \
+      --admin-password-file "$WORK/admin-password"
+    [ -z "${OXARIUM_WORKSPACE_NAME:-}" ] || arg --workspace-name "$OXARIUM_WORKSPACE_NAME"
+  else
+    say "No OXARIUM_ADMIN_EMAIL: the install prints a one-time setup link for the admin account."
+  fi
+  if [ -n "${OXARIUM_SMTP_URL_FILE:-}" ]; then
+    secret_env OXARIUM_SMTP_URL_FILE "$WORK/smtp-url" "the SMTP URL"
+    arg --smtp-url-file "$WORK/smtp-url" --mail-from "${OXARIUM_MAIL_FROM:?set OXARIUM_MAIL_FROM}"
+  fi
+  if [ -n "${OXARIUM_S3_ENDPOINT:-}" ]; then
+    secret_env OXARIUM_S3_SECRET_ACCESS_KEY_FILE "$WORK/s3-secret" "the S3 secret key"
+    arg --s3-endpoint "$OXARIUM_S3_ENDPOINT" --s3-region "${OXARIUM_S3_REGION:-auto}" \
+      --s3-bucket "${OXARIUM_S3_BUCKET:?set OXARIUM_S3_BUCKET}" \
+      --s3-access-key-id "${OXARIUM_S3_ACCESS_KEY_ID:?set OXARIUM_S3_ACCESS_KEY_ID}" \
+      --s3-secret-access-key-file "$WORK/s3-secret"
+    [ -z "${OXARIUM_S3_PREFIX:-}" ] || arg --s3-prefix "$OXARIUM_S3_PREFIX"
+    case "${OXARIUM_S3_PATH_STYLE:-false}" in true | 1) arg --s3-path-style ;; esac
+  else
+    say "No OXARIUM_S3_ENDPOINT: databases get no backups off this server."
+  fi
+  if [ -n "${OXARIUM_GITHUB_OAUTH_CLIENT_ID:-}" ]; then
+    secret_env OXARIUM_GITHUB_OAUTH_CLIENT_SECRET_FILE "$WORK/github-secret" "the GitHub client secret"
+    arg --github-oauth-client-id "$OXARIUM_GITHUB_OAUTH_CLIENT_ID" --github-oauth-client-secret-file "$WORK/github-secret"
+  fi
+  if [ -n "${OXARIUM_GOOGLE_OAUTH_CLIENT_ID:-}" ]; then
+    secret_env OXARIUM_GOOGLE_OAUTH_CLIENT_SECRET_FILE "$WORK/google-secret" "the Google client secret"
+    arg --google-oauth-client-id "$OXARIUM_GOOGLE_OAUTH_CLIENT_ID" --google-oauth-client-secret-file "$WORK/google-secret"
+  fi
+  if [ -n "${OXARIUM_TELEGRAM_BOT_TOKEN_FILE:-}" ]; then
+    secret_env OXARIUM_TELEGRAM_BOT_TOKEN_FILE "$WORK/telegram-token" "the Telegram bot token"
+    arg --telegram-bot-token-file "$WORK/telegram-token" \
+      --telegram-bot-username "${OXARIUM_TELEGRAM_BOT_USERNAME:?set OXARIUM_TELEGRAM_BOT_USERNAME}"
+  fi
+  arg --analytics "${OXARIUM_ANALYTICS:-embedded}"
+}
+
+# Quick checks before any question (oxarium-install checks everything again).
+precheck() {
+  [ "$(id -u)" = 0 ] || die "run as root: curl -fsSL .../install.sh | sudo sh"
+  [ "$(uname -s)" = Linux ] || die "Linux only"
+  [ "$(uname -m)" = x86_64 ] || die "x86_64 only for now"
+  [ -d /run/systemd/system ] || die "systemd is required"
+  command -v apt-get >/dev/null || die "Debian or Ubuntu is required (apt-get)"
+  for c in curl tar sha256sum bash; do command -v "$c" >/dev/null || die "$c is required"; done
+  mem=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+  [ "$mem" -ge 900 ] || die "at least 900 MiB of memory is required ($mem MiB here)"
+  [ ! -e /opt/oxarium/current ] || die "Oxarium is already installed here: use 'sh install.sh upgrade'"
+}
+
+cmd_install() {
+  version="" from=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --version) version=${2:?--version needs a value}; shift 2 ;;
+      --from) from=${2:?--from needs a value}; shift 2 ;;
+      --yes | -y) INTERACTIVE=false; shift ;;
+      --) shift; break ;;
+      *) die "unknown option: $1 (oxarium-install options go after --)" ;;
+    esac
+  done
+  precheck
+  workdir
+  ARGS_FILE="$WORK/args"; : > "$ARGS_FILE"
+  tty_open
+  if [ "$INTERACTIVE" = true ]; then questions; else answers_from_env; fi
+  step "Getting the release"
+  rel=$(get_release "$version" "$from")
+  arg --domain "$domain" --from "$rel"
+  for x in "$@"; do arg "$x"; done
+  step "Installing (a few minutes: packages, container runtime, database, edge)"
+  start=$(date +%s)
+  # One argument per line: values with spaces stay whole, nothing goes through eval.
+  set --
+  while IFS= read -r x; do set -- "$@" "$x"; done < "$ARGS_FILE"
+  bash "$rel/selfhost/oxarium-install" install "$@"
+  say ""
+  say "Installed in $(( $(date +%s) - start )) s. Health:"
+  /usr/local/sbin/oxarium-install status >&2 || true
+}
+
+cmd_upgrade() {
+  version="" from=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --version) version=${2:?--version needs a value}; shift 2 ;;
+      --from) from=${2:?--from needs a value}; shift 2 ;;
+      *) die "unknown option: $1" ;;
+    esac
+  done
+  [ "$(id -u)" = 0 ] || die "run as root"
+  [ -e /opt/oxarium/current ] || die "Oxarium is not installed here (sh install.sh installs it)"
+  workdir
+  rel=$(get_release "$version" "$from")
+  # The new release's own installer: it knows what the new release needs.
+  bash "$rel/selfhost/oxarium-install" upgrade --from "$rel"
+}
+
+cmd_uninstall() {
+  purge=false
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --purge) purge=true; shift ;;
+      --yes | -y) INTERACTIVE=false; shift ;;
+      *) die "unknown option: $1" ;;
+    esac
+  done
+  [ "$(id -u)" = 0 ] || die "run as root"
+  [ -x /usr/local/sbin/oxarium-install ] || die "Oxarium is not installed here"
+  tty_open
+  if [ "$INTERACTIVE" = true ]; then
+    if $purge; then
+      outln "This removes Oxarium AND its data: the control-plane database, settings and secrets,"
+      outln "every app and database on this server. Object storage is not touched."
+      ask confirm "Type 'delete everything' to go on" ""
+      [ "$confirm" = "delete everything" ] || die "nothing removed"
+    else
+      outln "This removes Oxarium and stops every app and database on this server."
+      outln "Kept: the control-plane database, /etc/oxarium and data directories (uninstall --purge removes them)."
+      yes_no "Uninstall?" n || die "nothing removed"
+    fi
+  fi
+  if $purge; then /usr/local/sbin/oxarium-install uninstall --purge; else /usr/local/sbin/oxarium-install uninstall; fi
+}
+
+main() {
+  cmd=install
+  case "${1:-}" in
+    install | upgrade | status | uninstall) cmd=$1; shift ;;
+    -h | --help) sed -n '4,22p' "$0" 2>/dev/null || say "See https://github.com/oxarium/oxarium"; exit 0 ;;
+  esac
+  case "$cmd" in
+    install) cmd_install "$@" ;;
+    upgrade) cmd_upgrade "$@" ;;
+    status) [ -x /usr/local/sbin/oxarium-install ] || die "Oxarium is not installed here"; /usr/local/sbin/oxarium-install status ;;
+    uninstall) cmd_uninstall "$@" ;;
+  esac
+}
+
+main "$@"
