@@ -1,6 +1,11 @@
 # Oxarium
 
+[![ci](https://github.com/oxarium/oxarium/actions/workflows/ci.yml/badge.svg)](https://github.com/oxarium/oxarium/actions/workflows/ci.yml)
+
 Run your apps, their Postgres databases, sign-in, billing and analytics on one server you own.
+
+**Status:** early development, version 0.1, with no release yet. APIs, configuration and the
+self-host layout may still change before 1.0.
 
 Oxarium is an open-source platform for people who build and sell software: deploy a service from an
 image or from source, give it a private Postgres database with backups and point-in-time restore,
