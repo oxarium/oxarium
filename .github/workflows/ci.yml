@@ -1,0 +1,35 @@
+# Every push and pull request: shellcheck of the installer and its test runner, then the
+# installer's questions, unattended mode and uninstall confirmation in a throwaway Debian
+# container against a stub release (tests/run.sh; nothing is really installed).
+# Actions are pinned by commit SHA; only GITHUB_TOKEN is used, read-only.
+name: ci
+
+on:
+  push:
+    branches: [main, "ci/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: shellcheck
+        run: shellcheck -S warning install.sh tests/run.sh
+
+  installer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Installer questions, unattended mode, uninstall
+        run: sh tests/run.sh
