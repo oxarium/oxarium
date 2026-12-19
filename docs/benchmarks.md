@@ -4,20 +4,29 @@ Real measurements, with how to repeat them. Numbers are from December 2026 build
 
 ## Memory: the platform's own services on a 1 GB server
 
-A fresh install (default answers: embedded analytics, self-signed certificates) on Debian 13 with
-systemd, in a machine limited to 1 GiB of memory with no swap. Measured five minutes after the
-install finished, idle, as **PSS**: shared pages are split between the processes that share them,
-so the numbers add up. All processes of each service are counted.
+A fresh install with `install.sh --yes` and the default answers (embedded analytics, self-signed
+certificates, backups to S3) on Debian 13 with systemd, in a machine limited to 1 GiB of memory
+with no swap. Then a small workload: the admin account, one app, one database, an end-user sign-up
+and sign-in. Measured as **PSS**: shared pages are split between the processes that share them,
+so the numbers add up. All processes of each service are counted. Two runs; ranges are over both.
 
-| Service | PSS (MiB) |
-| --- | --- |
-| Control plane (`oxarium-backend`: API, console, sign-in runtime, embedded analytics) | 20.2 |
-| Control-plane Postgres 18 (all its processes, Unix socket only) | 38.4–40.6 |
-| Node agent (`oxarium-node`) | 6.2 |
-| HTTP router (TLS, wakes sleeping apps) | 4.5 |
-| Postgres router | 3.6 |
-| containerd (container runtime) | 33.2 |
-| **Total** | **106–108** |
+| Service | Idle, 5 and 10 min after the workload (MiB) | Under load, peak (MiB) |
+| --- | ---: | ---: |
+| Control plane (`oxarium-backend`: API, console, sign-in runtime, embedded analytics) | 30.0–30.7 | 30.6 |
+| Control-plane Postgres 18 (all its processes, Unix socket only) | 53.9–58.2 | 67.1–68.7 |
+| containerd (container runtime) | 37.6–38.0 | 38.5 |
+| Node agent (`oxarium-node`) | 7.0–7.1 | 7.2 |
+| HTTP router (TLS, wakes sleeping apps) | 4.5–4.6 | 4.7 |
+| Postgres router | 3.9 | 3.9 |
+| **Total** | **138–141** | **151.5** |
+
+The load: for three minutes, four clients in a loop, each waiting for its answer: the console's
+public settings (`/v1/meta`), a signed-in API call, the app through the server's HTTPS edge, and a
+new database connection with a query through the Postgres router. 3,200–3,700 requests per run,
+none failed.
+
+The largest share is the control-plane database: the control plane keeps up to five connections
+open, and each is a Postgres process of 8–10 MiB.
 
 With **full analytics** (`--analytics full`), its service adds 43.6–45.5 MiB.
 With **Garage on this server** as the backup storage (`--local-s3`), it adds about 37 MiB
@@ -34,7 +43,9 @@ Why it is small:
   plane by default instead of running a separate event store.
 
 To measure on your own server: `sh install.sh status` shows the resident memory per service. For
-PSS, sum the `Pss:` line of `/proc/<pid>/smaps_rollup` over each service's processes (as root).
+PSS, sum the `Pss:` line of `/proc/<pid>/smaps_rollup` over each service's processes (as root);
+for Postgres, over the processes in its cgroup
+(`/sys/fs/cgroup$(systemctl show -p ControlGroup --value postgresql@18-main)/cgroup.procs`).
 
 ## Installing
 
