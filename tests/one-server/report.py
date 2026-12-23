@@ -250,7 +250,7 @@ def main():
     lines += [
         "",
         "Parts (release dry runs on `main`): "
-        + ", ".join(f"[{r} {v['commit'][:7]}]({v['run']})" for r, v in result["parts"].items()),
+        + ", ".join(f"[{r} {v['commit'][:7]}]({v['run']})" for r, v in result["parts"].items() if "commit" in v),
         "",
         "Images built in this run from those parts and pulled by the machine from the run's own registry: "
         + ", ".join(f"`{k}` `{v.split('@')[-1]}`" for k, v in images.items()),
