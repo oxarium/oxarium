@@ -125,7 +125,8 @@ def main():
     shown = [p for p in PHASES if p in per_phase]
     head = " | ".join(f"{p} mean | {p} max" for p in shown)
     lines = [
-        "## One server, 1 GiB: memory per service (PSS, MiB)",
+        f"## One server, {os.environ.get('MEMORY_MB') or 1024} MiB, {os.environ.get('CPUS') or 2} vCPU: "
+        "memory per service (PSS, MiB)",
         "",
         (
             "**Measured.**"

@@ -7,8 +7,9 @@ uses while a small site runs on it. It is also the fresh-install gate of a relea
 
 ## The machine
 
-- A real virtual machine, not a container: QEMU with KVM on the GitHub runner, `-m 1024`, 2 vCPU,
-  a 20 GB disk, no swap (`vm.sh`).
+- A real virtual machine, not a container: QEMU with KVM on the GitHub runner, 1024 MiB, 2 vCPU,
+  a 20 GB disk, no swap (`vm.sh`). The inputs `memory_mb` and `cpus` change the size; the target
+  is a server with 1024 MiB.
 - The official Debian 13 cloud image from a dated folder of `cloud.debian.org`, checked against
   its SHA-512 before it boots.
 - A NoCloud seed adds a throwaway SSH key for this run and nothing else.

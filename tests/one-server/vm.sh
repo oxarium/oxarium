@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Boots the measured machine: a real virtual machine with 1 GiB of memory and 2 vCPUs on the
-# runner's KVM, from the official Debian 13 cloud image (pinned by its dated folder and SHA-512),
+# Boots the measured machine: a real virtual machine with 1 GiB of memory and 2 vCPUs (MEMORY_MB,
+# CPUS) on the runner's KVM, from the official Debian 13 cloud image (pinned by its dated folder and SHA-512),
 # with a 20 GB disk and no swap. A NoCloud seed adds a throwaway SSH key and nothing else.
 #
 #   tests/one-server/vm.sh WORKDIR
@@ -52,7 +52,7 @@ genisoimage -quiet -output seed.iso -volid cidata -joliet -rock user-data meta-d
 
 # The edge keeps its own port numbers (443, 80) on the runner's loopback.
 sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
-qemu-system-x86_64 -name one-server -machine q35,accel=kvm -cpu host -smp 2 -m 1024 \
+qemu-system-x86_64 -name one-server -machine q35,accel=kvm -cpu host -smp "${CPUS:-2}" -m "${MEMORY_MB:-1024}" \
   -drive file=disk.qcow2,if=virtio,cache=unsafe -drive file=seed.iso,if=virtio,media=cdrom \
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:443-:443,hostfwd=tcp:127.0.0.1:80-:80 \
   -device virtio-net-pci,netdev=n0 -display none -serial file:console.log -monitor none \
