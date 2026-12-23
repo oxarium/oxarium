@@ -23,6 +23,8 @@ echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
   sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
 sudo udevadm control --reload-rules
 sudo udevadm trigger --name-match=kvm
+# The rule is applied a moment after the trigger returns.
+for _ in $(seq 1 40); do [ -w /dev/kvm ] && break; sleep 0.25; done
 [ -w /dev/kvm ] || { echo "no usable /dev/kvm on this runner" >&2; exit 1; }
 
 sudo apt-get update -qq
