@@ -38,6 +38,7 @@ def read(path):
 
 
 PARTS = {"Pss:": "pss", "Pss_Anon:": "anon", "Pss_File:": "file", "Pss_Shmem:": "shmem"}
+PART_NAMES = ("anon", "file", "shmem")
 
 
 def pss_kib(pid):
@@ -121,8 +122,20 @@ def meminfo():
     return out
 
 
+def postgres_role(pid):
+    """What a process of the control-plane Postgres does, from its title: `checkpointer`,
+    `walwriter`, ...; every connection of a client is `connection`; the parent is `postmaster`."""
+    title = (read(f"/proc/{pid}/cmdline") or "").replace("\0", " ").strip()
+    if not title.startswith("postgres: "):
+        return "postmaster"
+    words = title.removeprefix("postgres: ").strip()
+    known = ("checkpointer", "background writer", "walwriter", "autovacuum launcher", "autovacuum worker",
+             "logical replication launcher", "io worker", "archiver")
+    return next((k for k in known if k in words), "connection")
+
+
 def sample(me):
-    groups, parts, counts = {}, {}, {}
+    groups, parts, counts, pg = {}, {}, {}, []
     for name in os.listdir("/proc"):
         if not name.isdigit():
             continue
@@ -132,11 +145,14 @@ def sample(me):
             continue
         g = group(pid, me)
         groups[g] = groups.get(g, 0) + kib["pss"]
-        p = parts.setdefault(g, {"anon": 0, "file": 0, "shmem": 0})
+        p = parts.setdefault(g, dict.fromkeys(PART_NAMES, 0))
         for k in p:
             p[k] += kib.get(k, 0)
         counts[g] = counts.get(g, 0) + 1
-    return {"t": time.time(), "kib": groups, "parts_kib": parts, "processes": counts, "mem": meminfo()}
+        if g == "postgres":
+            pg.append({"role": postgres_role(pid), **{k: kib.get(k, 0) for k in PART_NAMES}})
+    return {"t": time.time(), "kib": groups, "parts_kib": parts, "processes": counts, "postgres": pg,
+            "mem": meminfo()}
 
 
 def main():

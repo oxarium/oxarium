@@ -113,6 +113,9 @@ A second table splits each service's PSS in `normal` into its parts from `smaps_
 - `Pss_File`: program code and other mapped files, which the kernel can drop and read again;
 - `Pss_Shmem`: shared memory, such as Postgres' shared buffers.
 
+Another one splits the control-plane Postgres by what its processes do: its own (checkpointer,
+walwriter, ...) and the connections of the control plane.
+
 A third table times the first visits of `wake`, from the runner's request to the whole answer.
 With the idle stop of containerd on, a visit waits until containerd is stopped too, so its time
 includes the start of containerd; the node agent's own time for that start is listed below.

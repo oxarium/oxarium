@@ -117,12 +117,21 @@ def main():
                 for k in acc:
                     acc[k] += kib.get(k, 0) / 1024 / len(inside)
         pg = [s["processes"].get("postgres", 0) for s in inside]
+        # The control-plane Postgres by what its processes do: how many, and their PSS together.
+        roles = {}
+        for s in inside:
+            for process in s.get("postgres", []):
+                acc = roles.setdefault(process["role"], {"count": 0.0, "anon": 0.0, "file": 0.0, "shmem": 0.0})
+                acc["count"] += 1 / len(inside)
+                for k in ("anon", "file", "shmem"):
+                    acc[k] += process[k] / 1024 / len(inside)
         per_phase[name] = {
             "samples": len(rows),
             "seconds": round(p["end"] - p["start"]),
             "mib": {g: {k: round(v, 1) for k, v in st.items()} for g, st in stats.items()},
             "parts_mean_mib": {g: {k: round(v, 1) for k, v in acc.items()} for g, acc in parts.items()},
             "postgres_processes": {"mean": round(sum(pg) / len(pg), 1), "max": max(pg)},
+            "postgres_roles": {r: {k: round(v, 1) for k, v in acc.items()} for r, acc in roles.items()},
             "requests": p["requests"],
             "mem_available_min_mib": round(min(m.get("MemAvailable", 0) for m in machine) / 1024, 1),
             "oom_kills": max(m.get("oom_kill", 0) for m in machine) - min(m.get("oom_kill", 0) for m in machine),
@@ -214,6 +223,17 @@ def main():
             if g in made:
                 m = made[g]
                 lines.append(f"| {label} | {m['anon']:.1f} | {m['file']:.1f} | {m['shmem']:.1f} |")
+        roles = per_phase["normal"]["postgres_roles"]
+        if roles:
+            lines += [
+                "",
+                "The control-plane Postgres in `normal`, by what its processes do (mean MiB of all of a kind):",
+                "",
+                "| Process | how many | anon | file | shmem |",
+                "| --- | ---: | ---: | ---: | ---: |",
+            ]
+            for role, r in sorted(roles.items(), key=lambda item: -item[1]["anon"]):
+                lines.append(f"| {role} | {r['count']:.1f} | {r['anon']:.1f} | {r['file']:.1f} | {r['shmem']:.1f} |")
     lines += ["", "Listed apart, not in the total:", "", f"| | {head} |", "| --- |" + " ---: |" * (2 * len(shown))]
     for g, label in APART:
         if any(g in per_phase[p]["mib"] for p in shown):
