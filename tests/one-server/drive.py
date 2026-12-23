@@ -234,10 +234,11 @@ class Tally:
 
 
 def timed(tally, kind, fn):
+    """Calls `fn` and counts it, with the seconds it took, or those that it returns."""
     start = time.monotonic()
     try:
-        fn()
-        tally.add(kind, True, time.monotonic() - start)
+        own = fn()
+        tally.add(kind, True, own if isinstance(own, float) else time.monotonic() - start)
     except Exception as error:  # noqa: BLE001 - counted, the phase goes on
         # The first ones say why; the summary has their number.
         if tally.add(kind, False, time.monotonic() - start) <= 3:
@@ -317,17 +318,23 @@ def newest_code(address, after_ms):
 
 
 def end_user_sign_in(state, opener, email):
-    """An end user signs in with an emailed code through the project's API host."""
+    """An end user signs in with an emailed code through the project's API host. The session, and the
+    seconds the two calls took: how the code gets from the machine to here is no part of a sign-in."""
+    took = 0.0
 
     def post(path, body):
+        nonlocal took
         req = urllib.request.Request(
             state["api_host"] + path,
             data=json.dumps(body).encode(),
             method="POST",
             headers={"apikey": state["ref"], "Content-Type": "application/json", "User-Agent": BROWSER},
         )
+        start = time.monotonic()
         with opener.open(req, timeout=30) as resp:
-            return json.loads(resp.read() or b"{}")
+            answer = resp.read()
+        took += time.monotonic() - start
+        return json.loads(answer or b"{}")
 
     asked = mailed_since()
     post("/auth/v1/otp", {"email": email, "create_user": True})
@@ -335,6 +342,7 @@ def end_user_sign_in(state, opener, email):
     session = post("/auth/v1/verify", {"email": email, "token": code, "type": "email"})
     if not session.get("access_token"):
         raise RuntimeError("no session")
+    return session, took
 
 
 def api_call(state):
@@ -446,7 +454,7 @@ def phase(kind, state_path, seconds, phases_path):
             if what == "sign_in":
                 email = state["visitors"][turn % len(state["visitors"])]
                 turn += 1
-                name, fn = "end_user_sign_in", lambda email=email: end_user_sign_in(state, opener, email)
+                name, fn = "end_user_sign_in", lambda email=email: end_user_sign_in(state, opener, email)[1]
             else:
                 name, fn = work[what]
             thread = threading.Thread(target=timed, args=(tally, name, fn))
