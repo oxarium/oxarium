@@ -150,6 +150,35 @@ The artifact `one-server-<run id>` holds:
 - what the control-plane Postgres' connections hold (`pg-memory.json`);
 - the installer's output.
 
+## Comparing by speed
+
+With the input `compare` the run measures no memory phases. It compares variants of the installed
+server by speed (`speed.sh`, `speed.py`): other builds of the control plane, other settings of it and
+of its Postgres. The variants take turns on the same machine, round after round, so a slow minute of
+the runner meets all of them. For each kind of request and 10, 60 and 600 clients the report has:
+
+- answers per second, with the range of the rounds;
+- the median, 95th and 99th percentile of the latency;
+- the CPU time that one answer costs in each service, which says the most on a shared runner;
+- what is slower than the first variant: by more than 3 % in the median of the rounds (10 % for the
+  99th percentile), and worse than the first variant's own worst round.
+
+The requests come over a second network card between the runner and the machine: the forwarded ports
+above go through QEMU's own TCP, and with 600 connections that is what would be measured. The
+Postgres router is measured with `pgbench` on the machine itself, as the app's own login.
+
+For example, the installed build against the one for larger servers, and ten connections to the
+control plane's Postgres instead of five:
+
+```json
+{"rounds": 3, "seconds": 12, "clients": [10, 60, 600], "workloads": ["api", "user"],
+ "variants": [{"name": "as installed"},
+              {"name": "release build", "profile": "release"},
+              {"name": "ten connections", "env": {"DB_MAX_CONNECTIONS": "10"}}]}
+```
+
+A variant may name another dry run of the control plane, too (`"backend_run": "<run id>"`).
+
 ## Not covered
 
 A real server pulls the three images from GHCR without a login. That can be tried only once the

@@ -64,7 +64,7 @@ if [ -n "${SPEED_NET:-}" ]; then
   sudo ip addr add 10.9.0.1/24 dev oxa-speed
   sudo ip link set oxa-speed up
   second=(-netdev "tap,id=n1,ifname=oxa-speed,script=no,downscript=no,vhost=$vhost"
-    -device virtio-net-pci,netdev=n1,mac=52:54:00:09:00:02)
+    -device "virtio-net-pci,netdev=n1,mac=52:54:00:09:00:02")
   echo "a second network card, vhost $vhost"
 fi
 qemu-system-x86_64 -name one-server -machine q35,accel=kvm -cpu host -smp "${CPUS:-2}" -m "${MEMORY_MB:-1024}" \
