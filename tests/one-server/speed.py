@@ -14,13 +14,16 @@ COMPARE.json (every key but `variants` has a default):
                 {"name": "more buffers", "postgres": {"shared_buffers": "32MB"}},
                 {"name": "CPU shared, not capped", "cpu_caps": false},
                 {"name": "edge not tracked", "track_edge": false},
-                {"name": "a larger table", "sysctl": {"net.netfilter.nf_conntrack_max": 65536}}]}
+                {"name": "a larger table", "sysctl": {"net.netfilter.nf_conntrack_max": 65536}},
+                {"name": "a cache of 2 GiB", "db_memory_mb": 2048}]}
 The first variant is the one the others are compared with. `env` goes to the control plane, `postgres`
 to the control plane's own Postgres. `cpu_caps: false` takes the CPU caps off the agent's containers
 (both routers, the databases, the app) and gives the routers more weight. `track_edge: false` keeps
 the connections to ports 80 and 443 out of the firewall's table of connections. `sysctl` sets the
-machine's kernel; another variant gets the machine's own values back. A variant may name its own
-`workloads`.
+machine's kernel; another variant gets the machine's own values back. `db_memory_mb` is the memory limit
+of the user databases, their cache of the disk included. A variant may name its own `workloads`.
+`database_scale` (beside `rounds`, default 2) is the size of `database`'s tables, 15 MB each: 45 is a
+database larger than the memory a small one gets.
 
 The workloads, each with as many clients as `clients` says, all in a loop with one request at a time:
   api        an API call with a token: the control plane and its own Postgres, through the edge
@@ -149,6 +152,22 @@ done
 """)
 
 
+def db_memory(mb):
+    """The user databases' memory limit in MiB (None: the one the agent gave them). What a database
+    does not need for itself is its cache of the disk, so this is how much of a large one is in memory."""
+    machine(f"""set -eu
+mkdir -p /run/one-server-memory
+for dir in /sys/fs/cgroup/oxarium/*/; do
+  first=$(head -n 1 "$dir/cgroup.procs")
+  [ -n "$first" ] && [ "$(cat "/proc/$first/comm")" = postgres ] || continue
+  saved=/run/one-server-memory/$(basename "$dir")
+  [ -e "$saved" ] || cat "$dir/memory.max" > "$saved"
+  {f'echo {int(mb) << 20}' if mb else 'cat "$saved"'} > "$dir/memory.max"
+  echo "$(basename "$dir"): memory.max $(cat "$dir/memory.max")"
+done
+""")
+
+
 def switch(variant):
     """The machine runs this variant from here on: its binary, its settings, its Postgres."""
     env = "".join(f"{k}={v}\n" for k, v in variant.get("env", {}).items())
@@ -177,6 +196,7 @@ systemctl start oxarium-backend
             return False
 
     cpu_caps(variant.get("cpu_caps", True))
+    db_memory(variant.get("db_memory_mb"))
     track_edge(variant.get("track_edge", True))
     sysctls(variant.get("sysctl", {}))
     drive.wait(f"the control plane as {variant['name']}", healthy, seconds=120, every=1)
@@ -234,7 +254,7 @@ class Bench:
 
     PGBENCH = "PGPASSFILE=/root/one-server/pgpass $(ls -d /usr/lib/postgresql/*/bin | tail -n 1)/pgbench"
 
-    def __init__(self, state):
+    def __init__(self, state, scale):
         owner = drive.sign_in(os.environ["ADMIN_EMAIL"], open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip(),
                               state["totp_secret"])
         logins = {
@@ -248,8 +268,10 @@ class Bench:
         self.host = heard[0].rsplit(":", 1)[0]
         entries = "".join(f"{self.host}:5432:main:{one['user']}:{one['password']}\n" for one in logins.values())
         machine(f"umask 077; cat > /root/one-server/pgpass <<'PASS'\n{entries}PASS\n")
-        # 200,000 accounts, ~30 MB: more than a small database's shared buffers, all of it in memory.
-        machine(f"{self.PGBENCH} -h {self.host} -U {logins['migration']['user']} -i -q -s 2 main 2>&1", timeout=600)
+        # Scale 2 is 200,000 accounts, ~30 MB: more than a small database's shared buffers, all of it in memory.
+        # A large one is written without WAL, which would need as much disk again.
+        machine(f"{self.PGBENCH} -h {self.host} -U {logins['migration']['user']} -i -q -s {int(scale)} "
+                f"{'--unlogged-tables' if scale > 10 else ''} main 2>&1", timeout=1200)
 
     def run(self, clients, seconds):
         done = machine(f"""rm -rf /run/one-server-pgbench; mkdir -p /run/one-server-pgbench; ulimit -n 8192
@@ -278,7 +300,8 @@ def run(state_path, compare_path, out_path):
     state, c = json.load(open(state_path)), comparison(compare_path)
     wanted = {w for v in c["variants"] for w in v.get("workloads", c["workloads"])}
     person = EndUser(state) if "user" in wanted else None
-    bench = Bench(state) if "database" in wanted else None
+    scale = int(c.get("database_scale", 2))
+    bench = Bench(state, scale) if "database" in wanted else None
 
     def measured(workload, clients, seconds, token):
         if workload == "database":
@@ -301,7 +324,8 @@ def run(state_path, compare_path, out_path):
                 switch(variant)
                 token = person.fresh() if person else None
                 for workload in variant.get("workloads", c["workloads"]):
-                    measured(workload, 10, 3, token)  # connections open, caches filled
+                    # Connections open, caches filled: a large database's takes a while.
+                    measured(workload, 10, 45 if workload == "database" and scale > 10 else 3, token)
                     for clients in c["clients"]:
                         before = cpu()
                         result = measured(workload, clients, c["seconds"], token)

@@ -71,8 +71,11 @@ if [ -n "${SPEED_NET:-}" ]; then
     -device "virtio-net-pci,netdev=n1,mac=52:54:00:09:00:02")
   echo "a second network card, vhost $vhost"
 fi
+# A comparison with a database larger than its memory reads the disk: then the runner must not keep it in its own.
+cache=unsafe
+if jq -e '(.database_scale // 0) > 10' <<<"${COMPARE:-null}" >/dev/null 2>&1; then cache=none; fi
 qemu-system-x86_64 -name one-server -machine q35,accel=kvm -cpu host -smp "${CPUS:-2}" -m "${MEMORY_MB:-1024}" \
-  -drive file=disk.qcow2,if=virtio,cache=unsafe -drive file=seed.iso,if=virtio,media=cdrom \
+  -drive "file=disk.qcow2,if=virtio,cache=$cache" -drive file=seed.iso,if=virtio,media=cdrom \
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:443-:443,hostfwd=tcp:127.0.0.1:80-:80 \
   -device virtio-net-pci,netdev=n0 "${second[@]}" -display none -serial file:console.log -monitor none \
   -daemonize -pidfile qemu.pid
