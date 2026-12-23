@@ -25,7 +25,7 @@ vm 'sudo sh -s' <<'LEFT' > left.txt
 ps -eo comm=,args= | grep -E "oxarium|containerd|runsc|runc|garage|postgres:" | grep -v -E "one-server|grep" | sed "s/^/process: /"
 systemctl list-unit-files --no-legend "oxarium*" "containerd*" | sed "s/^/unit: /"
 for path in /opt/oxarium /etc/oxarium /etc/oxarium-node /etc/containerd /var/lib/oxarium /var/lib/oxarium-node \
-  /var/lib/containerd /var/log/oxarium-node /run/oxarium-node /usr/local/bin/containerd /usr/local/bin/oxarium-node \
+  /var/lib/containerd /var/log/oxarium-node /run/oxarium-node /run/containerd /usr/local/bin/containerd /usr/local/bin/oxarium-node \
   /usr/local/sbin/oxarium-install /etc/postgresql/18/main/conf.d/oxarium.conf; do
   [ ! -e "$path" ] || echo "path: $path"
 done
