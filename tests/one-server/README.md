@@ -22,7 +22,8 @@ uses while a small site runs on it. It is also the fresh-install gate of a relea
 The parts come from the `release` workflows of the component repositories, run by hand on their
 `main` branch (`parts.sh`). Those dry runs publish nothing and keep their files as workflow
 artifacts. By default the newest successful dry run of each repository is used; the inputs of
-the workflow take run ids instead. Every file is checked against its `SHA256SUMS`.
+the workflow take run ids instead, also of a dry run on a `ci/` branch to try a change before it
+is on `main` (the report then names the branch). Every file is checked against its `SHA256SUMS`.
 
 | Part | From |
 | --- | --- |

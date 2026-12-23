@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Gathers the parts of one release from the `release` workflows of the component repositories,
-# run by hand (workflow_dispatch) on their main branch. Those dry runs publish nothing: they keep
-# the binaries and the console as workflow artifacts. The three images a tag would push to GHCR
+# run by hand (workflow_dispatch) on their main branch, or on a `ci/` branch when its run id is
+# given (the report then names the branch). Those dry runs publish nothing: they keep the
+# binaries and the console as workflow artifacts. The three images a tag would push to GHCR
 # are built here from the same bytes:
 # - router and http-router: the last stage of the repository's own Dockerfile at the dry run's
 #   commit (`FROM scratch` and the binary), with the dry run's binary in place of the build stage;
@@ -28,21 +29,22 @@ run_of() { # repo given-run-id
 }
 echo '{}' > parts.json
 fetch() { # repo given-run-id
-  local repo=$1 id sha
+  local repo=$1 id sha branch
   id=$(run_of "$repo" "$2")
   [ -n "$id" ] || { echo "no successful release dry run of oxarium/$repo on main" >&2; exit 1; }
-  sha=$(gh run view "$id" -R "oxarium/$repo" --json headSha,headBranch,event,conclusion \
-    --jq 'if .headBranch == "main" and .event == "workflow_dispatch" and .conclusion == "success" then .headSha else "" end')
-  [ -n "$sha" ] || { echo "oxarium/$repo run $id is not a successful dry run on main" >&2; exit 1; }
+  read -r sha branch < <(gh run view "$id" -R "oxarium/$repo" --json headSha,headBranch,event,conclusion \
+    --jq 'if (.headBranch == "main" or (.headBranch | test("^ci/[a-z0-9-]+$"))) and .event == "workflow_dispatch"
+          and .conclusion == "success" then "\(.headSha) \(.headBranch)" else "- -" end')
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "oxarium/$repo run $id is not a successful dry run on main or ci/*" >&2; exit 1; }
   gh run download "$id" -R "oxarium/$repo" -D "parts/$repo"
   # Every file an artifact lists in its sums must be there and match.
   while IFS= read -r sums; do
     (cd "$(dirname "$sums")" && sha256sum -c --quiet "$(basename "$sums")")
   done < <(find "parts/$repo" -name 'SHA256SUMS*' -type f)
-  jq --arg r "$repo" --arg id "$id" --arg sha "$sha" \
-    '.[$r] = {run: ("https://github.com/oxarium/\($r)/actions/runs/\($id)"), commit: $sha}' \
+  jq --arg r "$repo" --arg id "$id" --arg sha "$sha" --arg branch "$branch" \
+    '.[$r] = {run: ("https://github.com/oxarium/\($r)/actions/runs/\($id)"), commit: $sha, branch: $branch}' \
     parts.json > parts.json.new && mv parts.json.new parts.json
-  echo "oxarium/$repo: run $id, commit $sha"
+  echo "oxarium/$repo: run $id, commit $sha of $branch"
 }
 fetch backend "${RUN_BACKEND:-}"
 fetch node "${RUN_NODE:-}"
