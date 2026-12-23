@@ -11,9 +11,12 @@ COMPARE.json (every key but `variants` has a default):
    "variants": [{"name": "main"},
                 {"name": "another build", "backend": "<directory under BACKENDS>"},
                 {"name": "more connections", "env": {"DB_MAX_CONNECTIONS": "10"}},
-                {"name": "more buffers", "postgres": {"shared_buffers": "32MB"}}]}
+                {"name": "more buffers", "postgres": {"shared_buffers": "32MB"}},
+                {"name": "CPU shared, not capped", "cpu_caps": false}]}
 The first variant is the one the others are compared with. `env` goes to the control plane, `postgres`
-to the control plane's own Postgres. A variant may name its own `workloads`.
+to the control plane's own Postgres. `cpu_caps: false` takes the CPU caps off the agent's containers
+(both routers, the databases, the app) and gives the routers more weight. A variant may name its own
+`workloads`.
 
 The workloads, each with as many clients as `clients` says, all in a loop with one request at a time:
   api        an API call with a token: the control plane and its own Postgres, through the edge
@@ -78,7 +81,30 @@ def comparison(path):
                 raise SystemExit(f"{v['name']}: postgres {name}")
         if not re.fullmatch(r"[a-z0-9-]*", v.get("backend", "")):
             raise SystemExit(f"{v['name']}: backend")
+        if not isinstance(v.get("cpu_caps", True), bool):
+            raise SystemExit(f"{v['name']}: cpu_caps")
     return c
+
+
+def cpu_caps(on):
+    """The agent's containers with the CPU caps the agent gave them (remembered when they are first
+    seen), or without any: then their weights share a busy machine, the routers' above the others'."""
+    machine(f"""set -eu
+mkdir -p /run/one-server-caps
+for dir in /sys/fs/cgroup/oxarium/*/; do
+  saved=/run/one-server-caps/$(basename "$dir")
+  [ -e "$saved" ] || cat "$dir/cpu.max" "$dir/cpu.weight" > "$saved"
+  cap=$(sed -n 1p "$saved") weight=$(sed -n 2p "$saved")
+  if [ {'yes' if on else 'no'} = no ]; then
+    cap=max weight=100
+    for pid in $(cat "$dir/cgroup.procs"); do
+      case "$(readlink "/proc/$pid/exe" || true)" in */oxarium-router|*/oxarium-http-router) weight=2000;; esac
+    done
+  fi
+  echo "$cap" > "$dir/cpu.max"
+  echo "$weight" > "$dir/cpu.weight"
+done
+""")
 
 
 def switch(variant):
@@ -108,6 +134,7 @@ systemctl start oxarium-backend
         except OSError:
             return False
 
+    cpu_caps(variant.get("cpu_caps", True))
     drive.wait(f"the control plane as {variant['name']}", healthy, seconds=120, every=1)
     for name, value in variant.get("postgres", {}).items():
         said = machine(f"runuser -u postgres -- psql -XqAt -c 'SHOW {name}' </dev/null").stdout.strip()
@@ -247,6 +274,21 @@ def middle(values):
     return statistics.median(values) if values else None
 
 
+def held_back(runs):
+    """What stood in the way during these runs: CPU caps that were used up, lost packets."""
+    said = []
+    for g, label in SERVICES:
+        share = middle([x["cpu_us"].get(f"throttled_{g}", 0) / 1e6 / x["seconds"] for x in runs])
+        if share and share >= 0.01:
+            said.append(f"the CPU cap of the {label} held its threads {share:.2f} s back every second")
+    for key, label in (("tcp_TCPTimeouts", "TCP timeouts"), ("tcp_ListenDrops", "connections dropped at a listener"),
+                       ("tcp_TCPMemoryPressures", "times under TCP memory pressure")):
+        count = sum(x["cpu_us"].get(key, 0) for x in runs)
+        if count:
+            said.append(f"{count} {label}")
+    return "; ".join(said)
+
+
 def report(compare_path, out_path):
     c = comparison(compare_path)
     lines = [json.loads(x) for x in open(out_path) if x.strip()]
@@ -272,6 +314,7 @@ def report(compare_path, out_path):
                     "error": next((x["error"] for x in runs if x.get("error")), None),
                     "cpu": {g: middle([x["cpu_us"].get(g, 0) / x["ok"] if x["ok"] else None for x in runs]) for g, _ in SERVICES},
                     "machine": middle([x["cpu_us"].get("machine_busy", 0) / x["ok"] if x["ok"] else None for x in runs]),
+                    "held": held_back(runs),
                 }
             if not rows:
                 continue
@@ -301,7 +344,8 @@ def report(compare_path, out_path):
                         slower.append(f"{name}: `{workload}` with {clients} clients answers {against('rate').strip(' ()')} requests")
                     if r["p99"] and first["p99"] and r["p99"] > 1.1 * first["p99"] and r["p99"] > first["p99_high"]:
                         slower.append(f"{name}: `{workload}` with {clients} clients has a p99 of {against('p99').strip(' ()')}")
-            print()
+            notes = [f"- {name}: {r['held']}" for name, r in rows.items() if r["held"]]
+            print("\n" + "\n".join(notes) + "\n" if notes else "")
     memory = {}
     for x in lines:
         if "memory_kib" in x:

@@ -160,6 +160,7 @@ the runner meets all of them. For each kind of request and 10, 60 and 600 client
 - answers per second, with the range of the rounds;
 - the median, 95th and 99th percentile of the latency;
 - the CPU time that one answer costs in each service, which says the most on a shared runner;
+- what stood in the way: threads that a used-up CPU cap held back, TCP timeouts, dropped connections;
 - what is slower than the first variant: by more than 3 % in the median of the rounds (10 % for the
   99th percentile), and worse than the first variant's own worst round.
 
@@ -177,7 +178,8 @@ control plane's Postgres instead of five:
               {"name": "ten connections", "env": {"DB_MAX_CONNECTIONS": "10"}}]}
 ```
 
-A variant may name another dry run of the control plane, too (`"backend_run": "<run id>"`).
+A variant may name another dry run of the control plane, too (`"backend_run": "<run id>"`), and
+`"cpu_caps": false` takes the CPU caps off both routers, the databases and the app.
 
 ## Not covered
 
