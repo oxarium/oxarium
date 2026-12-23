@@ -303,6 +303,13 @@ def on_machine(*command):
     ).stdout.strip()
 
 
+def mailed_since():
+    """The moment from which a mail counts as new. The machine names its mails by its own clock, which
+    may be some milliseconds behind this one; one address gets at most one mail a minute, so five
+    seconds of slack never find an older code."""
+    return int(time.time() * 1000) - 5000
+
+
 def newest_code(address, after_ms):
     """The sign-in code mailed to `address` after `after_ms`, read over SSH (never printed)."""
     out = on_machine("python3", "-I", "-B", "-c", READ_CODE, os.environ["MAIL_DIR"], address, str(after_ms))
@@ -322,7 +329,7 @@ def end_user_sign_in(state, opener, email):
         with opener.open(req, timeout=30) as resp:
             return json.loads(resp.read() or b"{}")
 
-    asked = int(time.time() * 1000) - 1
+    asked = mailed_since()
     post("/auth/v1/otp", {"email": email, "create_user": True})
     code = wait("sign-in code", lambda: newest_code(email, asked), seconds=60, every=1)
     session = post("/auth/v1/verify", {"email": email, "token": code, "type": "email"})
