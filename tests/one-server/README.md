@@ -179,7 +179,8 @@ control plane's Postgres instead of five:
 ```
 
 A variant may name another dry run of the control plane, too (`"backend_run": "<run id>"`), and
-`"cpu_caps": false` takes the CPU caps off both routers, the databases and the app.
+`"cpu_caps": false` takes the CPU caps off both routers, the databases and the app, and
+`"track_edge": false` keeps connections to the edge out of the firewall's table of connections.
 
 ## Not covered
 

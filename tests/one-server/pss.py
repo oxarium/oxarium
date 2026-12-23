@@ -202,6 +202,13 @@ def tcp_counters():
             if kind in wanted:
                 found = dict(zip(names.split()[1:], values.split()[1:]))
                 out.update({f"tcp_{name}": int(found[name]) for name in wanted[kind] if name in found})
+    # The firewall's table of connections: what it had no room for. One line per CPU, in hex.
+    lines = (read("/proc/net/stat/nf_conntrack") or "").splitlines()
+    if lines:
+        names = lines[0].split()
+        for name in ("insert_failed", "drop", "early_drop"):
+            if name in names:
+                out[f"conntrack_{name}"] = sum(int(line.split()[names.index(name)], 16) for line in lines[1:])
     return out
 
 

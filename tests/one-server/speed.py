@@ -12,17 +12,21 @@ COMPARE.json (every key but `variants` has a default):
                 {"name": "another build", "backend": "<directory under BACKENDS>"},
                 {"name": "more connections", "env": {"DB_MAX_CONNECTIONS": "10"}},
                 {"name": "more buffers", "postgres": {"shared_buffers": "32MB"}},
-                {"name": "CPU shared, not capped", "cpu_caps": false}]}
+                {"name": "CPU shared, not capped", "cpu_caps": false},
+                {"name": "edge not tracked", "track_edge": false}]}
 The first variant is the one the others are compared with. `env` goes to the control plane, `postgres`
 to the control plane's own Postgres. `cpu_caps: false` takes the CPU caps off the agent's containers
-(both routers, the databases, the app) and gives the routers more weight. A variant may name its own
-`workloads`.
+(both routers, the databases, the app) and gives the routers more weight. `track_edge: false` keeps
+the connections to ports 80 and 443 out of the firewall's table of connections. A variant may name its
+own `workloads`.
 
 The workloads, each with as many clients as `clients` says, all in a loop with one request at a time:
   api        an API call with a token: the control plane and its own Postgres, through the edge
   user       a signed-in end user asks who they are: the control plane, the Postgres router and the
              Workspace DB, through the edge
   meta       the console's public settings: the edge and the control plane, no database
+  connect    the same, and every request opens a connection of its own (TLS included; the latency
+             begins when the connection is open)
   database   pgbench's select on the app's database as the app's own login, through the Postgres
              router (on the machine itself: nobody outside reaches that router)
 
@@ -81,9 +85,21 @@ def comparison(path):
                 raise SystemExit(f"{v['name']}: postgres {name}")
         if not re.fullmatch(r"[a-z0-9-]*", v.get("backend", "")):
             raise SystemExit(f"{v['name']}: backend")
-        if not isinstance(v.get("cpu_caps", True), bool):
-            raise SystemExit(f"{v['name']}: cpu_caps")
+        for key in ("cpu_caps", "track_edge"):
+            if not isinstance(v.get(key, True), bool):
+                raise SystemExit(f"{v['name']}: {key}")
     return c
+
+
+def track_edge(on):
+    """Whether the firewall keeps an entry for every connection to the edge (the kernel's table is
+    small on a small machine, and an entry stays for two minutes after its connection)."""
+    rules = "" if on else """table inet one_server_speed {
+  chain in { type filter hook prerouting priority raw; policy accept; tcp dport { 80, 443 } fib daddr type local notrack; }
+  chain out { type filter hook output priority raw; policy accept; tcp sport { 80, 443 } fib saddr type local notrack; }
+}
+"""
+    machine(f"nft -f - <<'RULES'\ntable inet one_server_speed\ndelete table inet one_server_speed\n{rules}RULES\n")
 
 
 def cpu_caps(on):
@@ -135,6 +151,7 @@ systemctl start oxarium-backend
             return False
 
     cpu_caps(variant.get("cpu_caps", True))
+    track_edge(variant.get("track_edge", True))
     drive.wait(f"the control plane as {variant['name']}", healthy, seconds=120, every=1)
     for name, value in variant.get("postgres", {}).items():
         said = machine(f"runuser -u postgres -- psql -XqAt -c 'SHOW {name}' </dev/null").stdout.strip()
@@ -243,6 +260,7 @@ def run(state_path, compare_path, out_path):
             "api": (f"{drive.CONSOLE}/v1/projects/{state['project']}", {"Authorization": f"Bearer {state['token']}"}),
             "user": (f"{state['api_host']}/auth/v1/user", {"apikey": state["ref"], "Authorization": f"Bearer {token}"}),
             "meta": (f"{drive.CONSOLE}/v1/meta", {}),
+            "connect": (f"{drive.CONSOLE}/v1/meta", {"Connection": "close"}),
         }[workload]
         return wrk(url, headers, clients, seconds)
 
@@ -282,7 +300,9 @@ def held_back(runs):
         if share and share >= 0.01:
             said.append(f"the CPU cap of the {label} held its threads {share:.2f} s back every second")
     for key, label in (("tcp_TCPTimeouts", "TCP timeouts"), ("tcp_ListenDrops", "connections dropped at a listener"),
-                       ("tcp_TCPMemoryPressures", "times under TCP memory pressure")):
+                       ("tcp_TCPMemoryPressures", "times under TCP memory pressure"),
+                       ("conntrack_drop", "packets dropped because the firewall's table of connections was full"),
+                       ("conntrack_early_drop", "connections thrown out of the firewall's full table")):
         count = sum(x["cpu_us"].get(key, 0) for x in runs)
         if count:
             said.append(f"{count} {label}")
