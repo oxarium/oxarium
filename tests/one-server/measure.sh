@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# After the install: the small site, then the three phases with the sampler running on the machine.
+# After the install: the small site (site.sh), then the three phases with the sampler running on the
+# machine.
 #
 #   tests/one-server/measure.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, QUIET_SECONDS, NORMAL_SECONDS, LOAD_SECONDS, AFTER_SECONDS,
@@ -14,31 +15,10 @@ ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/
 # shellcheck disable=SC2029
 vm() { ssh "${ssh_opts[@]}" debian@127.0.0.1 "$@"; }
 
-# The site's web app, built here and pulled by the machine from the run's registry by digest.
-docker build -q -t 127.0.0.1:5000/one-server/site:run "$here/site" >/dev/null
-docker push -q 127.0.0.1:5000/one-server/site:run >/dev/null
-digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' 127.0.0.1:5000/one-server/site:run |
-  sed -n 's|^127.0.0.1:5000/one-server/site@||p')
-digest=${digest%%$'\n'*}
-[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for the site's image" >&2; exit 1; }
-export APP_IMAGE="10.0.2.2:5000/one-server/site@$digest"
-echo "site $APP_IMAGE" >> images.txt
-
-# The runner reaches the machine's names on its own loopback (forwarded to the machine).
-echo "127.0.0.1 console.$DOMAIN" | sudo tee -a /etc/hosts >/dev/null
+"$here/site.sh" "$work" "$repo"
 export CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-password"
 CONTAINERD_IDLE_STOP=$(cat idle-stop.txt)   # what the machine is set to (gate.sh)
 export CONTAINERD_IDLE_STOP
-python3 -I -B "$here/drive.py" setup state.json
-ref=$(jq -r .ref state.json)
-printf '127.0.0.1 web-%s.apps.%s\n127.0.0.1 %s.apps.%s\n' "$ref" "$DOMAIN" "$ref" "$DOMAIN" | sudo tee -a /etc/hosts >/dev/null
-
-# A site that does not work measures nothing: the run ends here, with what the machine says about it.
-if ! python3 -I -B "$here/drive.py" check state.json; then
-  vm 'sudo sh -c "tail -n 40 /var/log/oxarium-node/*.log; journalctl --no-pager -n 120 -u oxarium-node;
-    journalctl --no-pager -n 80 -u oxarium-backend; nft list ruleset"' > services.log 2>&1 || true
-  exit 1
-fi
 
 # The sampler runs as its own transient unit on the machine; it stops on SIGTERM.
 scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \

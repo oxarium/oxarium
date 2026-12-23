@@ -15,6 +15,7 @@
 # Writes WORKDIR/release (the directory install.sh --from takes) and WORKDIR/parts.json.
 set -euo pipefail
 work=${1:?usage: parts.sh WORKDIR}
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 mkdir -p "$work/parts"
 cd "$work"
 
@@ -29,18 +30,11 @@ run_of() { # repo given-run-id
 }
 echo '{}' > parts.json
 fetch() { # repo given-run-id
-  local repo=$1 id sha branch
+  local repo=$1 id sha branch from
   id=$(run_of "$repo" "$2")
   [ -n "$id" ] || { echo "no successful release dry run of oxarium/$repo on main" >&2; exit 1; }
-  read -r sha branch < <(gh run view "$id" -R "oxarium/$repo" --json headSha,headBranch,event,conclusion \
-    --jq 'if (.headBranch == "main" or (.headBranch | test("^ci/[a-z0-9-]+$"))) and .event == "workflow_dispatch"
-          and .conclusion == "success" then "\(.headSha) \(.headBranch)" else "- -" end')
-  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "oxarium/$repo run $id is not a successful dry run on main or ci/*" >&2; exit 1; }
-  gh run download "$id" -R "oxarium/$repo" -D "parts/$repo"
-  # Every file an artifact lists in its sums must be there and match.
-  while IFS= read -r sums; do
-    (cd "$(dirname "$sums")" && sha256sum -c --quiet "$(basename "$sums")")
-  done < <(find "parts/$repo" -name 'SHA256SUMS*' -type f)
+  from=$("$here/dryrun.sh" "$repo" "$id" "parts/$repo")
+  read -r sha branch <<<"$from"
   jq --arg r "$repo" --arg id "$id" --arg sha "$sha" --arg branch "$branch" \
     '.[$r] = {run: ("https://github.com/oxarium/\($r)/actions/runs/\($id)"), commit: $sha, branch: $branch}' \
     parts.json > parts.json.new && mv parts.json.new parts.json
