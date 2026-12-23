@@ -58,6 +58,12 @@ The admin account comes from `OXARIUM_ADMIN_*`, with a random password kept only
 The registry is passed with `--insecure-registry 10.0.2.2:5000`, so only those pulls use plain
 HTTP.
 
+Before the real install the same command runs once with a `docker.service` on the machine: it must
+refuse, and nothing may have changed.
+
+At the very end `install.sh uninstall --purge` runs (`uninstall.sh`), while containerd rests. No
+process, unit, file, mount, network link, firewall table or user of Oxarium may be left.
+
 **One setting differs from an install by hand:** mail is written to files on the machine
 (`MAIL_DIR`, the control plane's own option for tests) instead of being sent. The sign-in phase
 reads its codes from there over SSH. Nothing else is switched off or loosened for the
@@ -155,8 +161,8 @@ Run the workflow from the Actions tab. It needs no secrets: the parts are downlo
 run's own read-only token.
 
 - To compare two builds, pass their dry-run ids as inputs.
-- To measure the node agent stopping an idle containerd, set `containerd_idle_stop` to a number
-  of seconds; it is off by default.
+- The installer lets the node agent stop an idle containerd after 60 s. To measure another time,
+  set `containerd_idle_stop` to a number of seconds, or to 0 for never.
 - To see how much of its program code each service needs in memory, set `drop_code` to 1: after the
   phases the code is dropped once (`pss.py --page-out`) and the normal traffic runs again. With 2 the
   kernel then maps only the pages that run, not the 64 KiB around them: the code that is really used,

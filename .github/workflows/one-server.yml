@@ -23,9 +23,8 @@ on:
         description: Run id of oxarium/dashboard's release dry run (empty = newest successful on main)
         required: false
       containerd_idle_stop:
-        description: Seconds before the node agent stops an idle containerd (0 = off, the default)
+        description: "Seconds before the node agent stops an idle containerd (0 = never, empty = the installer's choice)"
         required: false
-        default: "0"
       phase_seconds:
         description: "Seconds of the phases: quiet, normal, load, after (shorter only to try the workflow)"
         required: false
@@ -72,7 +71,7 @@ jobs:
       DOMAIN: one-server.test
       ADMIN_EMAIL: owner@one-server.test
       MAIL_DIR: /run/oxarium-backend/mail
-      CONTAINERD_IDLE_STOP: ${{ inputs.containerd_idle_stop || '0' }}
+      CONTAINERD_IDLE_STOP: ${{ inputs.containerd_idle_stop }}
       PHASE_SECONDS: ${{ inputs.phase_seconds || '600 900 180 300' }}
       WAKE_VISITS: ${{ inputs.wake_visits || '10' }}
       MEMORY_MB: ${{ inputs.memory_mb || '1024' }}
@@ -92,7 +91,7 @@ jobs:
           RUNS: ${{ inputs.backend_run }} ${{ inputs.node_run }} ${{ inputs.router_run }} ${{ inputs.http_router_run }} ${{ inputs.dashboard_run }}
         run: |
           for id in $RUNS; do [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::not a run id: $id"; exit 1; }; done
-          [[ "$CONTAINERD_IDLE_STOP" =~ ^[0-9]+$ ]] || { echo "::error::containerd_idle_stop is not a number"; exit 1; }
+          [[ "$CONTAINERD_IDLE_STOP" =~ ^[0-9]*$ ]] || { echo "::error::containerd_idle_stop is not a number"; exit 1; }
           [[ "$PHASE_SECONDS" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]] || { echo "::error::phase_seconds is not four numbers"; exit 1; }
           [[ "$WAKE_VISITS" =~ ^[0-9]{1,2}$ ]] || { echo "::error::wake_visits is not a number under 100"; exit 1; }
           [[ "$MEMORY_MB" =~ ^[0-9]+$ ]] || { echo "::error::memory_mb is not a number"; exit 1; }
@@ -164,3 +163,7 @@ jobs:
             jq -r '.verdict.reasons[] | "::error::" + .' "$WORK/result.json"
             exit 1
           }
+
+      # Last, because it takes the machine apart.
+      - name: Uninstall leaves nothing behind
+        run: tests/one-server/uninstall.sh "$WORK"
