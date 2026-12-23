@@ -13,6 +13,7 @@ use. Each group is all the processes of one service, found by their cgroup and e
             spec: Postgres is a database, the user's app, anything else), the runtime shims, the
             system (systemd, journald, sshd, ...) and this sampler itself
 """
+import ctypes
 import json
 import os
 import signal
@@ -155,9 +156,39 @@ def sample(me):
             "mem": meminfo()}
 
 
+def page_out(me):
+    """Drops the program code of the platform's single-process services from memory: what their work
+    needs comes back from the disk, what only their start needed stays away. Postgres' processes
+    share their code, and the kernel leaves shared pages alone. Data is never dropped."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    process_madvise, madv_pageout = 440, 21
+
+    class Range(ctypes.Structure):
+        _fields_ = [("base", ctypes.c_void_p), ("length", ctypes.c_size_t)]
+
+    for name in filter(str.isdigit, os.listdir("/proc")):
+        pid = int(name)
+        g = group(pid, me)
+        if g not in ("backend", "containerd", "node", "http_router", "router"):
+            continue
+        before, refused, fd = pss_kib(pid), 0, os.pidfd_open(pid)
+        for line in (read(f"/proc/{pid}/maps") or "").splitlines():
+            where, mode, _, _, inode = line.split(None, 5)[:5]
+            if inode == "0" or "w" in mode:
+                continue
+            start, end = (int(x, 16) for x in where.split("-"))
+            piece = Range(start, end - start)
+            done = libc.syscall(process_madvise, fd, ctypes.byref(piece), ctypes.c_size_t(1), madv_pageout, 0)
+            refused += done < 0
+        os.close(fd)
+        print(json.dumps({"service": g, "before_kib": before, "after_kib": pss_kib(pid), "ranges_refused": refused}))
+
+
 def main():
-    signal.signal(signal.SIGTERM, stop)
     me = os.getpid()
+    if sys.argv[1:] == ["--page-out"]:
+        return page_out(me)
+    signal.signal(signal.SIGTERM, stop)
     with open(sys.argv[1], "a", buffering=1) as out:
         next_at = time.monotonic()
         while running:

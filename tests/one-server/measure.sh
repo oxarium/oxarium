@@ -3,7 +3,7 @@
 #
 #   tests/one-server/measure.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, QUIET_SECONDS, NORMAL_SECONDS, LOAD_SECONDS, AFTER_SECONDS,
-#        WAKE_VISITS, CONTAINERD_IDLE_STOP
+#        WAKE_VISITS, CONTAINERD_IDLE_STOP, DROP_CODE
 set -euo pipefail
 work=${1:?usage: measure.sh WORKDIR REPO_ROOT}
 repo=${2:?usage: measure.sh WORKDIR REPO_ROOT}
@@ -71,6 +71,12 @@ PG
 sed '/^== log$/,$d' pg-memory.raw > pg-activity.jsonl
 sed '1,/^== log$/d' pg-memory.raw > pg-memory.log
 python3 -I -B "$here/pg_memory.py" pg-memory.log pg-activity.jsonl > pg-memory.json || rm -f pg-memory.json
+
+# How much of a service's program code does its work need? Dropped once, then the same traffic again.
+if [ "${DROP_CODE:-0}" = 1 ]; then
+  vm 'sudo python3 -I -B /root/one-server/pss.py --page-out' | tee page-out.jsonl
+  python3 -I -B "$here/drive.py" normal state.json "${NORMAL_SECONDS:-900}" phases.jsonl
+fi
 
 if [ "${WAKE_VISITS:-0}" -gt 0 ]; then
   python3 -I -B "$here/drive.py" wake state.json "$WAKE_VISITS" phases.jsonl

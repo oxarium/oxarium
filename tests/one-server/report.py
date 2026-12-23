@@ -34,7 +34,7 @@ APART = [
     ("system", "The system (systemd, journald, sshd, ...)"),
     ("sampler", "This measurement's sampler"),
 ]
-PHASES = ["quiet", "normal", "load", "after"]
+PHASES = ["quiet", "normal", "load", "after", "dropped"]
 FIRST_VISITS = [
     ("wake_app", "The app alone (a page that needs no database)"),
     ("wake_app_and_database", "The app and its database"),
@@ -96,7 +96,8 @@ def main():
 
     per_phase = {}
     for p in phases:
-        name = "after" if p["phase"] == "quiet" and any(q["phase"] == "load" for q in phases if q["start"] < p["start"]) else p["phase"]
+        late = any(q["phase"] == "load" for q in phases if q["start"] < p["start"])
+        name = {"quiet": "after", "normal": "dropped"}.get(p["phase"], p["phase"]) if late else p["phase"]
         rows = [grouped(s) for s in samples if p["start"] <= s["t"] <= p["end"]]
         if not rows:
             continue
@@ -230,6 +231,19 @@ def main():
             if g in made:
                 m = made[g]
                 lines.append(f"| {label} | {m['anon']:.1f} | {m['file']:.1f} | {m['shmem']:.1f} |")
+        if "dropped" in per_phase:
+            again = per_phase["dropped"]["parts_mean_mib"]
+            lines += [
+                "",
+                "`dropped` is `normal` once more, after the program code of the five single-process services was "
+                "dropped from memory. What came back is what this traffic needs (*file*, mean MiB):",
+                "",
+                "| Service | file in `normal` | file in `dropped` |",
+                "| --- | ---: | ---: |",
+            ]
+            for g, label, _ in PLATFORM:
+                if g in made and g in again:
+                    lines.append(f"| {label} | {made[g]['file']:.1f} | {again[g]['file']:.1f} |")
         roles = per_phase["normal"]["postgres_roles"]
         if roles:
             lines += [
