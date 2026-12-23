@@ -1,0 +1,118 @@
+# One server with 1 GiB: a fresh install from the parts of release dry runs, then the memory of
+# every platform service through quiet, normal traffic and load. It is the fresh-install gate of a
+# release (a failed install fails the run) and a measurement (the limits fail nothing).
+# How it works and how to repeat it: tests/one-server/README.md.
+name: one-server
+
+on:
+  workflow_dispatch:
+    inputs:
+      backend_run:
+        description: Run id of oxarium/backend's release dry run (empty = newest successful on main)
+        required: false
+      node_run:
+        description: Run id of oxarium/node's release dry run (empty = newest successful on main)
+        required: false
+      router_run:
+        description: Run id of oxarium/router's release dry run (empty = newest successful on main)
+        required: false
+      http_router_run:
+        description: Run id of oxarium/http-router's release dry run (empty = newest successful on main)
+        required: false
+      dashboard_run:
+        description: Run id of oxarium/dashboard's release dry run (empty = newest successful on main)
+        required: false
+      containerd_idle_stop:
+        description: Seconds before the node agent stops an idle containerd (0 = off, the default)
+        required: false
+        default: "0"
+      phase_seconds:
+        description: "Seconds of the phases: quiet, normal, load, after (shorter only to try the workflow)"
+        required: false
+        default: "600 900 180 300"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  one-server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DOMAIN: one-server.test
+      ADMIN_EMAIL: owner@one-server.test
+      MAIL_DIR: /run/oxarium-backend/mail
+      CONTAINERD_IDLE_STOP: ${{ inputs.containerd_idle_stop || '0' }}
+      PHASE_SECONDS: ${{ inputs.phase_seconds || '600 900 180 300' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check the inputs and name the work directory
+        env:
+          RUNS: ${{ inputs.backend_run }} ${{ inputs.node_run }} ${{ inputs.router_run }} ${{ inputs.http_router_run }} ${{ inputs.dashboard_run }}
+        run: |
+          for id in $RUNS; do [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::not a run id: $id"; exit 1; }; done
+          [[ "$CONTAINERD_IDLE_STOP" =~ ^[0-9]+$ ]] || { echo "::error::containerd_idle_stop is not a number"; exit 1; }
+          [[ "$PHASE_SECONDS" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]] || { echo "::error::phase_seconds is not four numbers"; exit 1; }
+          read -r quiet normal load after <<< "$PHASE_SECONDS"
+          {
+            echo "WORK=$RUNNER_TEMP/one-server"
+            echo "QUIET_SECONDS=$quiet"
+            echo "NORMAL_SECONDS=$normal"
+            echo "LOAD_SECONDS=$load"
+            echo "AFTER_SECONDS=$after"
+          } >> "$GITHUB_ENV"
+
+      - name: Boot the machine (1 GiB, 2 vCPU, KVM)
+        run: tests/one-server/vm.sh "$WORK"
+
+      - name: Gather the parts from the release dry runs
+        env:
+          RUN_BACKEND: ${{ inputs.backend_run }}
+          RUN_NODE: ${{ inputs.node_run }}
+          RUN_ROUTER: ${{ inputs.router_run }}
+          RUN_HTTP_ROUTER: ${{ inputs.http_router_run }}
+          RUN_DASHBOARD: ${{ inputs.dashboard_run }}
+        run: tests/one-server/parts.sh "$WORK"
+
+      - name: Install (the gate)
+        run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: Measure (site, then quiet, normal, load and quiet again)
+        run: tests/one-server/measure.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: Report
+        run: python3 -I -B tests/one-server/report.py "$WORK" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: one-server-${{ github.run_id }}
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/one-server/result.json
+            ${{ runner.temp }}/one-server/summary.md
+            ${{ runner.temp }}/one-server/pss.jsonl
+            ${{ runner.temp }}/one-server/phases.jsonl
+            ${{ runner.temp }}/one-server/parts.json
+            ${{ runner.temp }}/one-server/images.txt
+            ${{ runner.temp }}/one-server/machine.txt
+            ${{ runner.temp }}/one-server/machine-after.txt
+            ${{ runner.temp }}/one-server/install.log
+            ${{ runner.temp }}/one-server/install-seconds.txt
+            ${{ runner.temp }}/one-server/console.log
+
+      # After the report and the upload, so that the numbers are kept: a phase whose traffic
+      # failed (under 95 % ok in normal) or one in which the kernel killed something for memory is
+      # no measurement, and the run ends red. The memory targets fail nothing.
+      - name: Judge the measurement
+        run: |
+          jq -e '.verdict.measured' "$WORK/result.json" >/dev/null || {
+            jq -r '.verdict.reasons[] | "::error::" + .' "$WORK/result.json"
+            exit 1
+          }
