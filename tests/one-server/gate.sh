@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# The fresh-install gate: install.sh with --yes and the default answers, timed, on the fresh
+# machine. A failed install fails the run and prints the installer's output and the services'
+# journals.
+#
+#   tests/one-server/gate.sh WORKDIR REPO_ROOT
+#
+# The answers --yes cannot default: the domain (this machine has no public name, so the
+# certificates are the installer's own self-signed ones; Let's Encrypt needs a reachable name),
+# the admin (instead of a one-time setup link), and storage for backups. With no secrets in this
+# run, backups go to Garage on the same machine (--local-s3), which is counted apart. The images
+# come from this run's registry (--insecure-registry: plain HTTP for those pulls only).
+set -euo pipefail
+work=${1:?usage: gate.sh WORKDIR REPO_ROOT}
+repo=${2:?usage: gate.sh WORKDIR REPO_ROOT}
+cd "$work"
+ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+# The commands are written here and run on the machine: expanding them on this side is meant.
+# shellcheck disable=SC2029
+vm() { ssh "${ssh_opts[@]}" debian@127.0.0.1 "$@"; }
+
+# The admin's password exists only on the runner and in the machine.
+umask 077
+head -c 24 /dev/urandom | base64 | tr -d '/+=' > admin-password
+tar -C release -czf release.tgz .
+scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+  release.tgz "$repo/install.sh" admin-password debian@127.0.0.1:/tmp/
+vm 'sudo install -d -m 0700 /root/one-server && sudo mkdir -p /root/one-server/release &&
+    sudo tar -C /root/one-server/release -xzf /tmp/release.tgz &&
+    sudo install -m 0600 /tmp/admin-password /root/one-server/admin-password &&
+    sudo install -m 0755 /tmp/install.sh /root/one-server/install.sh && rm -f /tmp/admin-password /tmp/release.tgz'
+
+start=$(date +%s)
+set +e
+vm "sudo env OXARIUM_DOMAIN=$DOMAIN OXARIUM_TLS=self-signed OXARIUM_S3=local \
+  OXARIUM_ADMIN_EMAIL=$ADMIN_EMAIL OXARIUM_ADMIN_NAME='Site Owner' OXARIUM_WORKSPACE_NAME='Site' \
+  OXARIUM_ADMIN_PASSWORD_FILE=/root/one-server/admin-password \
+  sh /root/one-server/install.sh --from /root/one-server/release --yes -- --insecure-registry 10.0.2.2:5000" \
+  > install.log 2>&1
+status=$?
+set -e
+seconds=$(( $(date +%s) - start ))
+echo "$seconds" > install-seconds.txt
+if [ "$status" -ne 0 ]; then
+  echo "::error::the install failed after ${seconds} s (exit $status)"
+  cat install.log
+  vm 'sudo journalctl --no-pager -n 200 -u "oxarium-*" -u containerd -u "postgresql@*"' || true
+  exit 1
+fi
+tail -20 install.log
+echo "installed in ${seconds} s"
+# The console through HTTPS, with the installer's own CA.
+vm 'sudo cat /etc/oxarium/tls/ca.pem' > ca.pem
+curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null
+echo "the console answers through the edge"
+
+# The one setting that differs from an install by hand: mail is written to files on the machine
+# (MAIL_DIR, the backend's own option for tests) instead of sent, so the sign-in phase can read
+# its codes without a mail server. The backend's sandbox lets it write only its runtime
+# directory, so the files go there; it makes the directory itself (mode 0700).
+vm "sudo sh -c 'grep -q ^MAIL_DIR= /etc/oxarium/backend.env ||
+  printf \"MAIL_DIR=%s\nMAIL_FROM=no-reply@%s\n\" \"$MAIL_DIR\" \"$DOMAIN\" >> /etc/oxarium/backend.env' &&
+  sudo systemctl restart oxarium-backend"
+for _ in $(seq 1 60); do
+  curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null 2>&1 && break
+  sleep 2
+done
+curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null
+echo "mail goes to files on the machine"
+
+# containerd idle stop (node agent, off by default): on only when this run asks for it.
+if [ "${CONTAINERD_IDLE_STOP:-0}" != 0 ]; then
+  vm "sudo install -d -m 0755 /etc/oxarium-node &&
+    echo 'containerd_idle_stop_seconds = $CONTAINERD_IDLE_STOP' | sudo tee -a /etc/oxarium-node/config.toml >/dev/null &&
+    sudo systemctl restart oxarium-node"
+  echo "containerd stops after ${CONTAINERD_IDLE_STOP} s idle"
+fi
