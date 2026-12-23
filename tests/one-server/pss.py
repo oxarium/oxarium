@@ -156,10 +156,16 @@ def sample(me):
             "mem": meminfo()}
 
 
-def page_out(me):
+def page_out(me, exact):
     """Drops the program code of the platform's single-process services from memory: what their work
     needs comes back from the disk, what only their start needed stays away. Postgres' processes
-    share their code, and the kernel leaves shared pages alone. Data is never dropped."""
+    share their code, and the kernel leaves shared pages alone. Data is never dropped.
+
+    `exact`: from then on the kernel maps only the page that was needed, not the 15 around it, so
+    that what comes back is the code that really runs (a machine's own setting is 64 KiB)."""
+    if exact:
+        with open("/sys/kernel/debug/fault_around_bytes", "w") as f:
+            f.write("4096")
     libc = ctypes.CDLL(None, use_errno=True)
     process_madvise, madv_pageout = 440, 21
 
@@ -186,8 +192,8 @@ def page_out(me):
 
 def main():
     me = os.getpid()
-    if sys.argv[1:] == ["--page-out"]:
-        return page_out(me)
+    if sys.argv[1:2] == ["--page-out"]:
+        return page_out(me, exact=sys.argv[2:] == ["--exact"])
     signal.signal(signal.SIGTERM, stop)
     with open(sys.argv[1], "a", buffering=1) as out:
         next_at = time.monotonic()

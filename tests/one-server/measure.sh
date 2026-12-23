@@ -73,8 +73,10 @@ sed '1,/^== log$/d' pg-memory.raw > pg-memory.log
 python3 -I -B "$here/pg_memory.py" pg-memory.log pg-activity.jsonl > pg-memory.json || rm -f pg-memory.json
 
 # How much of a service's program code does its work need? Dropped once, then the same traffic again.
-if [ "${DROP_CODE:-0}" = 1 ]; then
-  vm 'sudo python3 -I -B /root/one-server/pss.py --page-out' | tee page-out.jsonl
+# 2: and from then on only the pages that were needed are mapped, not those around them.
+if [ "${DROP_CODE:-0}" != 0 ]; then
+  exact=$([ "$DROP_CODE" = 2 ] && echo --exact || true)
+  vm "sudo python3 -I -B /root/one-server/pss.py --page-out $exact" | tee page-out.jsonl
   python3 -I -B "$here/drive.py" normal state.json "${NORMAL_SECONDS:-900}" phases.jsonl
 fi
 

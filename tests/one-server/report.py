@@ -148,6 +148,7 @@ def main():
         "wake": wakes(phases, text(os.path.join(work, "wakes.log"))),
         "statement_cache": os.environ.get("STATEMENT_CACHE") or None,
         "db_connections": os.environ.get("DB_CONNECTIONS") or None,
+        "exact_code": os.environ.get("DROP_CODE") == "2",
         "postgres_connections": json.loads(text(os.path.join(work, "pg-memory.json"), "[]") or "[]"),
     }
     # A phase whose traffic failed is no measurement, and neither is one in which the kernel killed
@@ -242,7 +243,8 @@ def main():
             lines += [
                 "",
                 "`dropped` is `normal` once more, after the program code of the five single-process services was "
-                "dropped from memory. What came back is what this traffic needs (*file*, mean MiB):",
+                "dropped from memory. What came back is what this traffic needs (*file*, mean MiB)"
+                + (", counted by the page that ran, not with the 64 KiB around it:" if result["exact_code"] else ":"),
                 "",
                 "| Service | file in `normal` | file in `dropped` |",
                 "| --- | ---: | ---: |",

@@ -158,7 +158,9 @@ run's own read-only token.
 - To measure the node agent stopping an idle containerd, set `containerd_idle_stop` to a number
   of seconds; it is off by default.
 - To see how much of its program code each service needs in memory, set `drop_code` to 1: after the
-  phases the code is dropped once (`pss.py --page-out`) and the normal traffic runs again.
+  phases the code is dropped once (`pss.py --page-out`) and the normal traffic runs again. With 2 the
+  kernel then maps only the pages that run, not the 64 KiB around them: the code that is really used,
+  which a better order of the functions could come near to.
 - To see what the prepared statements of the control plane's connections cost, set
   `statement_cache` to the number that each may keep (the default is the backend's own). What the
   connections themselves cost shows with `db_connections`, the most that it may open.
