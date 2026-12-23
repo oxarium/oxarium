@@ -57,8 +57,12 @@ sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
 # network goes through QEMU's own TCP, and with 600 connections that is what would be measured.
 second=()
 if [ -n "${SPEED_NET:-}" ]; then
+  # A rule as for kvm: a mode set by hand is lost when udev handles the module's device after it.
+  echo 'KERNEL=="vhost-net", MODE="0666"' | sudo tee /etc/udev/rules.d/99-vhost-net.rules >/dev/null
+  sudo udevadm control --reload-rules
   sudo modprobe vhost_net 2>/dev/null || true
-  [ ! -e /dev/vhost-net ] || sudo chmod 0666 /dev/vhost-net
+  sudo udevadm trigger --name-match=vhost-net 2>/dev/null || true
+  sudo udevadm settle --timeout=10 || true
   vhost=$([ -w /dev/vhost-net ] && echo on || echo off)
   sudo ip tuntap add dev oxa-speed mode tap user "$(id -un)"
   sudo ip addr add 10.9.0.1/24 dev oxa-speed
