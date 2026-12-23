@@ -115,7 +115,9 @@ A second table splits each service's PSS in `normal` into its parts from `smaps_
 - `Pss_Shmem`: shared memory, such as Postgres' shared buffers.
 
 Another one splits the control-plane Postgres by what its processes do: its own (checkpointer,
-walwriter, ...) and the connections of the control plane.
+walwriter, ...) and the connections of the control plane. After the phases each connection also
+writes to Postgres' log what its memory is for (`pg_log_backend_memory_contexts`); `pg_memory.py`
+adds that up by kind: the catalog cache, prepared statements, the session's own.
 
 A third table times the first visits of `wake`, from the runner's request to the whole answer.
 With the idle stop of containerd on, a visit waits until containerd is stopped too, so its time
@@ -139,6 +141,7 @@ The artifact `one-server-<run id>` holds:
 - `result.json`: every number, the commit and run of every part, and the image digests;
 - the raw samples (`pss.jsonl`) and the phases with their request counts (`phases.jsonl`);
 - the node agent's log lines about sleeping and waking (`wakes.log`);
+- what the control-plane Postgres' connections hold (`pg-memory.json`);
 - the installer's output.
 
 ## Not covered
@@ -154,5 +157,7 @@ run's own read-only token.
 - To compare two builds, pass their dry-run ids as inputs.
 - To measure the node agent stopping an idle containerd, set `containerd_idle_stop` to a number
   of seconds; it is off by default.
+- To see what the prepared statements of the control plane's connections cost, set
+  `statement_cache` to the number that each may keep (the default is the backend's own).
 - To try a change of the workflow, shorten the phases with `phase_seconds`, for example
   `60 180 30 60`, and set `wake_visits` to 2 (or 0 for none). A short run is no measurement.

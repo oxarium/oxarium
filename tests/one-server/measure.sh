@@ -49,6 +49,29 @@ python3 -I -B "$here/drive.py" quiet state.json "${QUIET_SECONDS:-600}" phases.j
 python3 -I -B "$here/drive.py" normal state.json "${NORMAL_SECONDS:-900}" phases.jsonl
 python3 -I -B "$here/drive.py" load state.json "${LOAD_SECONDS:-180}" phases.jsonl
 python3 -I -B "$here/drive.py" quiet state.json "${AFTER_SECONDS:-300}" phases.jsonl
+# What the connections of the control-plane Postgres hold, by kind of memory, after all that traffic:
+# Postgres writes it to its own log on request (pg_log_backend_memory_contexts). A report without it
+# is still a report.
+vm 'sudo sh -s' > pg-memory.raw <<'PG' || true
+log=$(ls -t /var/log/postgresql/*.log | head -n 1)
+from=$(($(wc -c < "$log") + 1))
+ask() { runuser -u postgres -- psql -XqAt -d oxarium -c "$1"; }
+who="FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()"
+ask "SELECT json_build_object('pid', pid, 'role', usename, 'listens', query ILIKE 'LISTEN%', 'age_s', extract(epoch FROM now() - backend_start)::int) $who" |
+  while read -r row; do
+    pid=$(printf '%s' "$row" | sed -E 's/.*"pid" : ([0-9]+).*/\1/')
+    anon=$(awk '/^Pss_Anon:/ {print $2}' "/proc/$pid/smaps_rollup")
+    printf '%s\n' "$row" | sed -E "s/\}$/, \"anon_kib\" : ${anon:-0}}/"
+  done
+echo "== log"
+ask "SELECT count(pg_log_backend_memory_contexts(pid)) $who" >/dev/null
+sleep 2
+tail -c "+$from" "$log"
+PG
+sed '/^== log$/,$d' pg-memory.raw > pg-activity.jsonl
+sed '1,/^== log$/d' pg-memory.raw > pg-memory.log
+python3 -I -B "$here/pg_memory.py" pg-memory.log pg-activity.jsonl > pg-memory.json || rm -f pg-memory.json
+
 if [ "${WAKE_VISITS:-0}" -gt 0 ]; then
   python3 -I -B "$here/drive.py" wake state.json "$WAKE_VISITS" phases.jsonl
   # What the node agent did, with its own times.

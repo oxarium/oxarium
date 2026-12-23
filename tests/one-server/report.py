@@ -145,6 +145,8 @@ def main():
         "containerd_idle_stop_seconds": int(os.environ.get("CONTAINERD_IDLE_STOP", "0") or 0),
         "phases": per_phase,
         "wake": wakes(phases, text(os.path.join(work, "wakes.log"))),
+        "statement_cache": os.environ.get("STATEMENT_CACHE") or None,
+        "postgres_connections": json.loads(text(os.path.join(work, "pg-memory.json"), "[]") or "[]"),
     }
     # A phase whose traffic failed is no measurement, and neither is one in which the kernel killed
     # something for memory: the run ends red on either (after the report). The targets fail nothing.
@@ -189,7 +191,12 @@ def main():
         "",
         f"Install: {result['install_seconds']} s. containerd idle stop: "
         + (f"after {result['containerd_idle_stop_seconds']} s" if result["containerd_idle_stop_seconds"] else "off (default)")
-        + ".",
+        + "."
+        + (
+            f" A control-plane connection keeps {result['statement_cache']} prepared statements (not the default)."
+            if result["statement_cache"]
+            else ""
+        ),
         "",
         f"| Service | {head} | Target |",
         "| --- |" + " ---: |" * (2 * len(shown)) + " ---: |",
@@ -234,6 +241,22 @@ def main():
             ]
             for role, r in sorted(roles.items(), key=lambda item: -item[1]["anon"]):
                 lines.append(f"| {role} | {r['count']:.1f} | {r['anon']:.1f} | {r['file']:.1f} | {r['shmem']:.1f} |")
+    held = result["postgres_connections"]
+    if held:
+        kinds = sorted({k for c in held for k in c["kinds_kib"]}, key=lambda k: -sum(c["kinds_kib"].get(k, 0) for c in held))
+        lines += [
+            "",
+            "What each connection of the control-plane Postgres holds after the phases (KiB). *anon* is what the "
+            "kernel counts; the kinds are Postgres' own account of its heap (`pg_memory.py` says what it leaves out):",
+            "",
+            "| Connection | age (s) | anon | statements named | " + " | ".join(kinds) + " |",
+            "| --- | ---: | ---: | ---: |" + " ---: |" * len(kinds),
+        ]
+        for c in held:
+            lines.append(
+                f"| {c['role']}{' (listens)' if c['listens'] else ''} | {c['age_s']} | {c['anon_kib']} | {c['statements']} | "
+                + " | ".join(str(c["kinds_kib"].get(k, 0)) for k in kinds) + " |"
+            )
     lines += ["", "Listed apart, not in the total:", "", f"| | {head} |", "| --- |" + " ---: |" * (2 * len(shown))]
     for g, label in APART:
         if any(g in per_phase[p]["mib"] for p in shown):

@@ -60,6 +60,10 @@ echo "the console answers through the edge"
 # directory, so the files go there; it makes the directory itself (mode 0700).
 vm "sudo sh -c 'grep -q ^MAIL_DIR= /etc/oxarium/backend.env ||
   printf \"MAIL_DIR=%s\nMAIL_FROM=no-reply@%s\n\" \"$MAIL_DIR\" \"$DOMAIN\" >> /etc/oxarium/backend.env' &&
+  if [ -n '${STATEMENT_CACHE:-}' ]; then
+    sudo sed -i -E '/^DATABASE_URL=/s/\$/\&statement-cache-capacity=${STATEMENT_CACHE:-}/' /etc/oxarium/backend.env &&
+      sudo grep -c '^DATABASE_URL=.*[?].*&statement-cache-capacity=' /etc/oxarium/backend.env >/dev/null
+  fi &&
   sudo systemctl restart oxarium-backend"
 for _ in $(seq 1 60); do
   curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null 2>&1 && break
@@ -67,6 +71,7 @@ for _ in $(seq 1 60); do
 done
 curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null
 echo "mail goes to files on the machine"
+[ -z "${STATEMENT_CACHE:-}" ] || echo "a control-plane connection keeps $STATEMENT_CACHE prepared statements"
 
 # containerd idle stop (node agent, off by default): on only when this run asks for it.
 if [ "${CONTAINERD_IDLE_STOP:-0}" != 0 ]; then
