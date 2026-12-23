@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Turns the samples into the run's result: a Markdown table for the job summary and a JSON file.
+
+  report.py WORKDIR
+reads WORKDIR/pss.jsonl (the sampler), phases.jsonl (the driver), parts.json, images.txt,
+install-seconds.txt, machine.txt, and writes
+WORKDIR/result.json and WORKDIR/summary.md.
+
+The targets are shown beside the numbers and fail nothing: all platform services together
+under 100 MB, the control plane under 10 MB, every other Rust service under 10 MB.
+"""
+import json
+import os
+import sys
+
+MB = 1_000_000 / 1_048_576  # 1 MB in MiB
+PLATFORM = [
+    ("backend", "Control plane (`oxarium-backend`: API, console, sign-in, embedded analytics)", 10),
+    ("postgres", "Control-plane Postgres (all its processes)", None),
+    ("containerd", "containerd (container runtime)", None),
+    ("node", "Node agent (`oxarium-node`)", 10),
+    ("http_router", "HTTP router", 10),
+    ("router", "Postgres router", 10),
+]
+APART = [
+    ("garage", "Garage (backups on this machine, `--local-s3`)"),
+    ("user_app", "The user's app (its container)"),
+    ("user_database", "Databases (the app's, and the Workspace DB of sign-in)"),
+    ("other_container", "Other containers"),
+    ("shims", "Runtime shims"),
+    ("analytics_full", "Full analytics service"),
+    ("system", "The system (systemd, journald, sshd, ...)"),
+    ("sampler", "This measurement's sampler"),
+]
+PHASES = ["quiet", "normal", "load", "after"]
+
+
+def load_lines(path):
+    with open(path) as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def text(path, default=""):
+    try:
+        return open(path).read().strip()
+    except OSError:
+        return default
+
+
+def main():
+    work = sys.argv[1]
+    samples = load_lines(os.path.join(work, "pss.jsonl"))
+    phases = load_lines(os.path.join(work, "phases.jsonl"))
+    images = dict(line.split(" ", 1) for line in text(os.path.join(work, "images.txt")).splitlines() if " " in line)
+    def grouped(sample):
+        out = {}
+        for g, kib in sample["kib"].items():
+            out[g] = out.get(g, 0) + kib / 1024
+        return out
+
+    per_phase = {}
+    for p in phases:
+        name = "after" if p["phase"] == "quiet" and any(q["phase"] == "load" for q in phases if q["start"] < p["start"]) else p["phase"]
+        rows = [grouped(s) for s in samples if p["start"] <= s["t"] <= p["end"]]
+        if not rows:
+            continue
+        stats = {}
+        for g in {k for r in rows for k in r}:
+            values = [r.get(g, 0.0) for r in rows]
+            stats[g] = {"mean": sum(values) / len(values), "max": max(values)}
+        totals = [sum(r.get(g, 0.0) for g, _, _ in PLATFORM) for r in rows]
+        stats["total"] = {"mean": sum(totals) / len(totals), "max": max(totals)}
+        inside = [s for s in samples if p["start"] <= s["t"] <= p["end"]]
+        machine = [s["mem"] for s in inside]
+        # What the PSS is made of: anon (heap, stacks: stays), file (program code and other mapped
+        # files: the kernel can drop it and read it again), shmem (Postgres' shared buffers).
+        parts = {}
+        for s in inside:
+            for g, kib in s.get("parts_kib", {}).items():
+                acc = parts.setdefault(g, {"anon": 0.0, "file": 0.0, "shmem": 0.0})
+                for k in acc:
+                    acc[k] += kib.get(k, 0) / 1024 / len(inside)
+        pg = [s["processes"].get("postgres", 0) for s in inside]
+        per_phase[name] = {
+            "samples": len(rows),
+            "seconds": round(p["end"] - p["start"]),
+            "mib": {g: {k: round(v, 1) for k, v in st.items()} for g, st in stats.items()},
+            "parts_mean_mib": {g: {k: round(v, 1) for k, v in acc.items()} for g, acc in parts.items()},
+            "postgres_processes": {"mean": round(sum(pg) / len(pg), 1), "max": max(pg)},
+            "requests": p["requests"],
+            "mem_available_min_mib": round(min(m.get("MemAvailable", 0) for m in machine) / 1024, 1),
+            "oom_kills": max(m.get("oom_kill", 0) for m in machine) - min(m.get("oom_kill", 0) for m in machine),
+        }
+
+    result = {
+        "machine": text(os.path.join(work, "machine.txt")),
+        "install_seconds": int(text(os.path.join(work, "install-seconds.txt"), "0") or 0),
+        "parts": json.loads(text(os.path.join(work, "parts.json"), "{}")),
+        "images": images,
+        "containerd_idle_stop_seconds": int(os.environ.get("CONTAINERD_IDLE_STOP", "0") or 0),
+        "phases": per_phase,
+    }
+    # A phase whose traffic failed is no measurement, and neither is one in which the kernel killed
+    # something for memory: the run ends red on either (after the report). The targets fail nothing.
+    reasons = []
+    normal = per_phase.get("normal")
+    if not normal:
+        reasons.append("no normal phase was measured")
+    else:
+        for kind, r in sorted(normal["requests"].items()):
+            total = r["ok"] + r["failed"]
+            if total and r["ok"] / total < 0.95:
+                reasons.append(f"normal: only {r['ok']} of {total} {kind} requests were ok")
+    for name, ph in per_phase.items():
+        if ph["oom_kills"]:
+            reasons.append(f"{name}: the kernel killed {ph['oom_kills']} process(es) for memory")
+    if samples:
+        whole = samples[-1]["mem"].get("oom_kill", 0) - samples[0]["mem"].get("oom_kill", 0)
+        if whole and not any(ph["oom_kills"] for ph in per_phase.values()):
+            reasons.append(f"between phases: the kernel killed {whole} process(es) for memory")
+    result["verdict"] = {"measured": not reasons, "reasons": reasons}
+    with open(os.path.join(work, "result.json"), "w") as f:
+        json.dump(result, f, indent=2)
+
+    shown = [p for p in PHASES if p in per_phase]
+    head = " | ".join(f"{p} mean | {p} max" for p in shown)
+    lines = [
+        "## One server, 1 GiB: memory per service (PSS, MiB)",
+        "",
+        (
+            "**Measured.**"
+            if result["verdict"]["measured"]
+            else "**Not a measurement:** " + "; ".join(result["verdict"]["reasons"]) + "."
+        ),
+        "",
+        f"Install: {result['install_seconds']} s. containerd idle stop: "
+        + (f"after {result['containerd_idle_stop_seconds']} s" if result["containerd_idle_stop_seconds"] else "off (default)")
+        + ".",
+        "",
+        f"| Service | {head} | Target |",
+        "| --- |" + " ---: |" * (2 * len(shown)) + " ---: |",
+    ]
+
+    def cells(g):
+        return " | ".join(
+            f"{per_phase[p]['mib'].get(g, {}).get('mean', 0):.1f} | {per_phase[p]['mib'].get(g, {}).get('max', 0):.1f}"
+            for p in shown
+        )
+
+    for g, label, limit in PLATFORM:
+        lines.append(f"| {label} | {cells(g)} | {f'{limit} MB ({limit * MB:.1f} MiB)' if limit else ''} |")
+    lines.append(f"| **Platform total** | {cells('total')} | 100 MB ({100 * MB:.1f} MiB) |")
+    procs = " | ".join(
+        f"{per_phase[p]['postgres_processes']['mean']:.1f} | {per_phase[p]['postgres_processes']['max']}" for p in shown
+    )
+    lines.append(f"| Control-plane Postgres: processes (count, not MiB) | {procs} | |")
+    if "normal" in per_phase:
+        lines += [
+            "",
+            "What the PSS is made of in `normal` (mean MiB): *anon* is heap and stacks, which stay; *file* is "
+            "program code and other mapped files, which the kernel can drop and read again; *shmem* is shared "
+            "memory (Postgres' shared buffers).",
+            "",
+            "| Service | anon | file | shmem |",
+            "| --- | ---: | ---: | ---: |",
+        ]
+        made = per_phase["normal"]["parts_mean_mib"]
+        for g, label in [(g, label) for g, label, _ in PLATFORM] + APART:
+            if g in made:
+                m = made[g]
+                lines.append(f"| {label} | {m['anon']:.1f} | {m['file']:.1f} | {m['shmem']:.1f} |")
+    lines += ["", "Listed apart, not in the total:", "", f"| | {head} |", "| --- |" + " ---: |" * (2 * len(shown))]
+    for g, label in APART:
+        if any(g in per_phase[p]["mib"] for p in shown):
+            lines.append(f"| {label} | {cells(g)} |")
+    lines += ["", "| Phase | seconds | requests (ok / failed, p50 / p95 ms) | lowest MemAvailable (MiB) | OOM kills |", "| --- | ---: | --- | ---: | ---: |"]
+    for p in shown:
+        ph = per_phase[p]
+        reqs = "; ".join(
+            f"{k}: {v['ok']} / {v['failed']}, {v['p50_ms']:.0f} / {v['p95_ms']:.0f}" for k, v in sorted(ph["requests"].items())
+        ) or "none"
+        lines.append(f"| {p} | {ph['seconds']} | {reqs} | {ph['mem_available_min_mib']} | {ph['oom_kills']} |")
+    lines += [
+        "",
+        "Parts (release dry runs on `main`): "
+        + ", ".join(f"[{r} {v['commit'][:7]}]({v['run']})" for r, v in result["parts"].items()),
+        "",
+        "Images built in this run from those parts and pulled by the machine from the run's own registry: "
+        + ", ".join(f"`{k}` `{v.split('@')[-1]}`" for k, v in images.items()),
+        "",
+        "**Not covered:** a real server pulls these three images from GHCR without a login; that can only be "
+        "tried once the packages are public. **One setting differs from an install by hand:** mail is written to "
+        "files on the machine (`MAIL_DIR`) instead of sent, for the sign-in codes.",
+    ]
+    with open(os.path.join(work, "summary.md"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+
+
+if __name__ == "__main__":
+    main()
