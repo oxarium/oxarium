@@ -53,7 +53,7 @@ sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
 qemu-system-x86_64 -name one-server -machine q35,accel=kvm -cpu host -smp 2 -m 1024 \
   -drive file=disk.qcow2,if=virtio,cache=unsafe -drive file=seed.iso,if=virtio,media=cdrom \
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:443-:443,hostfwd=tcp:127.0.0.1:80-:80 \
-  -device virtio-net-pci,netdev=n0 -nographic -serial file:console.log -monitor none \
+  -device virtio-net-pci,netdev=n0 -display none -serial file:console.log -monitor none \
   -daemonize -pidfile qemu.pid
 
 ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5)
