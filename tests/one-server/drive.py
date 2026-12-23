@@ -80,7 +80,7 @@ class Client:
         except urllib.error.HTTPError as error:
             status, raw = error.code, error.read()
         if status not in expect:
-            raise RuntimeError(f"{method} {path}: {status} {raw[:300]!r}")
+            raise RuntimeError(f"{method} {path}: {status} {raw[:2000]!r}")
         return json.loads(raw) if raw else None
 
 
@@ -146,6 +146,8 @@ def setup(state_path):
             "source": {
                 "type": "images",
                 "images": {"web": os.environ["APP_IMAGE"]},
+                # A project has no service until its file names one.
+                "config": '[services.web]\nkind = "web"\nport = 8080\n',
                 "migrations": [{"name": "0001_site.sql", "sql": migration}],
             }
         },
