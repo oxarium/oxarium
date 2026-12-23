@@ -160,6 +160,7 @@ run's own read-only token.
 - To see how much of its program code each service needs in memory, set `drop_code` to 1: after the
   phases the code is dropped once (`pss.py --page-out`) and the normal traffic runs again.
 - To see what the prepared statements of the control plane's connections cost, set
-  `statement_cache` to the number that each may keep (the default is the backend's own).
+  `statement_cache` to the number that each may keep (the default is the backend's own). What the
+  connections themselves cost shows with `db_connections`, the most that it may open.
 - To try a change of the workflow, shorten the phases with `phase_seconds`, for example
   `60 180 30 60`, and set `wake_visits` to 2 (or 0 for none). A short run is no measurement.

@@ -147,6 +147,7 @@ def main():
         "phases": per_phase,
         "wake": wakes(phases, text(os.path.join(work, "wakes.log"))),
         "statement_cache": os.environ.get("STATEMENT_CACHE") or None,
+        "db_connections": os.environ.get("DB_CONNECTIONS") or None,
         "postgres_connections": json.loads(text(os.path.join(work, "pg-memory.json"), "[]") or "[]"),
     }
     # A phase whose traffic failed is no measurement, and neither is one in which the kernel killed
@@ -196,6 +197,11 @@ def main():
         + (
             f" A control-plane connection keeps {result['statement_cache']} prepared statements (not the default)."
             if result["statement_cache"]
+            else ""
+        )
+        + (
+            f" The control plane opens {result['db_connections']} database connections at most (not the default)."
+            if result["db_connections"]
             else ""
         ),
         "",

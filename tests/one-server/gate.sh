@@ -64,6 +64,10 @@ vm "sudo sh -c 'grep -q ^MAIL_DIR= /etc/oxarium/backend.env ||
     sudo sed -i -E '/^DATABASE_URL=/s/\$/\&statement-cache-capacity=${STATEMENT_CACHE:-}/' /etc/oxarium/backend.env &&
       sudo grep -c '^DATABASE_URL=.*[?].*&statement-cache-capacity=' /etc/oxarium/backend.env >/dev/null
   fi &&
+  if [ -n '${DB_CONNECTIONS:-}' ]; then
+    sudo sed -i -E 's/^DB_MAX_CONNECTIONS=.*/DB_MAX_CONNECTIONS=${DB_CONNECTIONS:-}/' /etc/oxarium/backend.env &&
+      sudo grep -cx 'DB_MAX_CONNECTIONS=${DB_CONNECTIONS:-}' /etc/oxarium/backend.env >/dev/null
+  fi &&
   sudo systemctl restart oxarium-backend"
 for _ in $(seq 1 60); do
   curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null 2>&1 && break
@@ -72,6 +76,7 @@ done
 curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null
 echo "mail goes to files on the machine"
 [ -z "${STATEMENT_CACHE:-}" ] || echo "a control-plane connection keeps $STATEMENT_CACHE prepared statements"
+[ -z "${DB_CONNECTIONS:-}" ] || echo "the control plane opens $DB_CONNECTIONS database connections at most"
 
 # containerd idle stop (node agent, off by default): on only when this run asks for it.
 if [ "${CONTAINERD_IDLE_STOP:-0}" != 0 ]; then

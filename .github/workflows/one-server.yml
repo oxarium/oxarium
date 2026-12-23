@@ -45,6 +45,9 @@ on:
       statement_cache:
         description: "Prepared statements a control-plane connection keeps (empty = the backend's default)"
         required: false
+      db_connections:
+        description: "Database connections the control plane opens at most (empty = the installer's choice)"
+        required: false
       drop_code:
         description: "1 = after the phases, drop the services' program code from memory and measure normal again"
         required: false
@@ -70,6 +73,7 @@ jobs:
       CPUS: ${{ inputs.cpus || '2' }}
       STATEMENT_CACHE: ${{ inputs.statement_cache }}
       DROP_CODE: ${{ inputs.drop_code || '0' }}
+      DB_CONNECTIONS: ${{ inputs.db_connections }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -86,6 +90,7 @@ jobs:
           [[ "$MEMORY_MB" =~ ^[0-9]+$ ]] || { echo "::error::memory_mb is not a number"; exit 1; }
           [[ "$CPUS" =~ ^[12]$ ]] || { echo "::error::cpus is not 1 or 2"; exit 1; }
           [[ "$DROP_CODE" =~ ^[01]$ ]] || { echo "::error::drop_code is not 0 or 1"; exit 1; }
+          [[ "$DB_CONNECTIONS" =~ ^([2-9]|1[0-4])?$ ]] || { echo "::error::db_connections is not 2 to 14"; exit 1; }
           [[ "$STATEMENT_CACHE" =~ ^[0-9]{0,4}$ ]] || { echo "::error::statement_cache is not a number under 10000"; exit 1; }
           read -r quiet normal load after <<< "$PHASE_SECONDS"
           {
