@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Samples the memory of every process on the machine every 5 seconds, grouped by service.
+
+Runs inside the measured machine as root and writes one JSON line per sample:
+  python3 pss.py OUT.jsonl
+Stops on SIGTERM. The measure is PSS (`Pss:` of /proc/<pid>/smaps_rollup): a page shared by
+several processes is split between them, so the numbers of all groups add up to the machine's
+use. Each group is all the processes of one service, found by their cgroup and executable:
+
+  platform: control plane, its Postgres, containerd, node agent, HTTP router, Postgres router
+  apart:    Garage (backups on this machine), the containers the agent runs (each in the cgroup
+            /oxarium/<container id>, its gVisor sandbox too; named by the program of its OCI
+            spec: Postgres is a database, the user's app, anything else), the runtime shims, the
+            system (systemd, journald, sshd, ...) and this sampler itself
+"""
+import json
+import os
+import signal
+import sys
+import time
+
+INTERVAL = 5.0
+PLATFORM = ["backend", "postgres", "containerd", "node", "http_router", "router"]
+running = True
+
+
+def stop(*_):
+    global running
+    running = False
+
+
+def read(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+
+
+PARTS = {"Pss:": "pss", "Pss_Anon:": "anon", "Pss_File:": "file", "Pss_Shmem:": "shmem"}
+
+
+def pss_kib(pid):
+    """PSS and its three parts (KiB): anon is heap and stacks (the kernel cannot drop it without
+    swap), file is mapped files, mostly program code (it can be dropped and read again), shmem
+    is shared memory (Postgres' shared buffers)."""
+    text = read(f"/proc/{pid}/smaps_rollup")
+    if not text:
+        return None
+    out = {}
+    for line in text.splitlines():
+        key = line.split(" ", 1)[0]
+        if key in PARTS:
+            out[PARTS[key]] = int(line.split()[1])
+    return out if "pss" in out else None
+
+
+def group(pid, me):
+    if pid == me:
+        return "sampler"
+    cgroup = (read(f"/proc/{pid}/cgroup") or "").strip().split("::", 1)[-1]
+    try:
+        exe = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+    except OSError:
+        exe = ""
+    # The routers run directly on runc in the agent's own cgroups: known by their binary.
+    if exe == "oxarium-http-router":
+        return "http_router"
+    if exe == "oxarium-router":
+        return "router"
+    if cgroup.endswith("/oxarium-backend.service"):
+        return "backend"
+    if "/postgresql@" in cgroup:
+        return "postgres"
+    if cgroup.endswith("/containerd.service") and exe == "containerd":
+        return "containerd"
+    if cgroup.endswith("/oxarium-node.service") and exe.startswith("oxarium-node"):
+        return "node"
+    if cgroup.endswith("/oxarium-garage.service"):
+        return "garage"
+    if cgroup.endswith("/oxarium-analytics.service"):
+        return "analytics_full"
+    # The agent puts each container in /oxarium/<container id> (its sandbox too, with gVisor).
+    if cgroup.startswith("/oxarium/"):
+        return container_kind(cgroup.split("/")[2])
+    if exe.startswith("containerd-shim") or exe.startswith("runsc") or exe == "runc":
+        return "shims"
+    return "system"
+
+
+KINDS = {}
+
+
+def container_kind(cid):
+    """What a container runs, from the program in its OCI spec (containerd's bundle)."""
+    if cid not in KINDS:
+        spec = read(f"/run/containerd/io.containerd.runtime.v2.task/oxarium/{cid}/config.json")
+        try:
+            args = json.loads(spec)["process"]["args"] if spec else []
+        except (ValueError, KeyError, TypeError):
+            args = []
+        program = os.path.basename(args[0]) if args else ""
+        if program in ("oxarium-pg-entry", "postgres"):
+            KINDS[cid] = "user_database"
+        elif "/app/app.py" in args:
+            KINDS[cid] = "user_app"
+        else:
+            KINDS[cid] = "other_container"
+    return KINDS[cid]
+
+
+def meminfo():
+    out = {}
+    for line in (read("/proc/meminfo") or "").splitlines():
+        key, _, rest = line.partition(":")
+        if key in ("MemTotal", "MemAvailable", "MemFree", "Cached", "SwapTotal"):
+            out[key] = int(rest.split()[0])
+    for line in (read("/proc/vmstat") or "").splitlines():
+        if line.startswith("oom_kill "):
+            out["oom_kill"] = int(line.split()[1])
+    return out
+
+
+def sample(me):
+    groups, parts, counts = {}, {}, {}
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        kib = pss_kib(pid)
+        if kib is None:  # kernel threads, or gone meanwhile
+            continue
+        g = group(pid, me)
+        groups[g] = groups.get(g, 0) + kib["pss"]
+        p = parts.setdefault(g, {"anon": 0, "file": 0, "shmem": 0})
+        for k in p:
+            p[k] += kib.get(k, 0)
+        counts[g] = counts.get(g, 0) + 1
+    return {"t": time.time(), "kib": groups, "parts_kib": parts, "processes": counts, "mem": meminfo()}
+
+
+def main():
+    signal.signal(signal.SIGTERM, stop)
+    me = os.getpid()
+    with open(sys.argv[1], "a", buffering=1) as out:
+        next_at = time.monotonic()
+        while running:
+            out.write(json.dumps(sample(me)) + "\n")
+            next_at += INTERVAL
+            time.sleep(max(0.0, next_at - time.monotonic()))
+
+
+if __name__ == "__main__":
+    main()
