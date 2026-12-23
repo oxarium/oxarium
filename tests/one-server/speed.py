@@ -335,6 +335,10 @@ def held_back(runs):
         count = sum(x["cpu_us"].get(key, 0) for x in runs)
         if count:
             said.append(f"{count} {label}")
+    # The routers open connections to what is behind them: few, as they keep them.
+    opened = middle([x["cpu_us"].get("tcp_ActiveOpens", 0) / max(x["ok"], 1) * 1000 for x in runs])
+    if opened and opened >= 1:
+        said.append(f"{opened:.0f} connections opened on the machine for 1 000 answers")
     return "; ".join(said)
 
 

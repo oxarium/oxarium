@@ -194,7 +194,7 @@ def page_out(me, exact):
 def tcp_counters():
     """What says that packets were lost or connections had to wait, since the machine started."""
     out = {}
-    for path, wanted in (("/proc/net/snmp", {"Tcp": ("RetransSegs", "OutSegs")}),
+    for path, wanted in (("/proc/net/snmp", {"Tcp": ("RetransSegs", "OutSegs", "ActiveOpens")}),
                          ("/proc/net/netstat", {"TcpExt": ("TCPTimeouts", "ListenDrops", "TCPMemoryPressures")})):
         lines = (read(path) or "").splitlines()
         for names, values in zip(lines[::2], lines[1::2]):
