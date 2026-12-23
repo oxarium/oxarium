@@ -3,7 +3,7 @@
 
 Runs inside the measured machine as root and writes one JSON line per sample:
   python3 pss.py OUT.jsonl
-Stops on SIGTERM. The measure is PSS (`Pss:` of /proc/<pid>/smaps_rollup): a page shared by
+Stops on SIGTERM. (`--once` prints one sample, `--cpu` the CPU time that each service has used.) The measure is PSS (`Pss:` of /proc/<pid>/smaps_rollup): a page shared by
 several processes is split between them, so the numbers of all groups add up to the machine's
 use. Each group is all the processes of one service, found by their cgroup and executable:
 
@@ -190,10 +190,36 @@ def page_out(me, exact):
         print(json.dumps({"service": g, "before_kib": before, "after_kib": pss_kib(pid), "ranges_refused": refused}))
 
 
+def cpu(me):
+    """The CPU time each group has used so far, in microseconds, from the counters of its cgroups:
+    they keep what processes that are gone have used (a closed Postgres connection)."""
+    groups = {}
+    for name in filter(str.isdigit, os.listdir("/proc")):
+        g = group(int(name), me)
+        path = (read(f"/proc/{name}/cgroup") or "").strip().split("::", 1)[-1]
+        if path and g not in ("system", "sampler"):
+            groups.setdefault(g, set()).add(path)
+    used = {}
+    for g, paths in groups.items():
+        for path in paths:
+            stat = read(f"/sys/fs/cgroup{path}/cpu.stat") or ""
+            used[g] = used.get(g, 0) + sum(int(line.split()[1]) for line in stat.splitlines() if line.startswith("usage_usec "))
+    # All CPUs of the machine, the kernel's work for the network included.
+    ticks = [int(x) for x in (read("/proc/stat") or "cpu 0 0 0 0 0").splitlines()[0].split()[1:9]]
+    tick = 1_000_000 // os.sysconf("SC_CLK_TCK")
+    used["machine_busy"] = (sum(ticks) - ticks[3] - ticks[4]) * tick
+    used["machine_steal"] = ticks[7] * tick if len(ticks) > 7 else 0
+    print(json.dumps(used))
+
+
 def main():
     me = os.getpid()
     if sys.argv[1:2] == ["--page-out"]:
         return page_out(me, exact=sys.argv[2:] == ["--exact"])
+    if sys.argv[1:] == ["--cpu"]:
+        return cpu(me)
+    if sys.argv[1:] == ["--once"]:
+        return print(json.dumps(sample(me)))
     signal.signal(signal.SIGTERM, stop)
     with open(sys.argv[1], "a", buffering=1) as out:
         next_at = time.monotonic()

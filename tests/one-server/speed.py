@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Compares variants of the installed server by speed: throughput, latency and the CPU time that a
+request costs in each service. The variants take turns on one machine, round after round, so that a
+slow minute of the runner meets all of them.
+
+  speed.py run STATE.json COMPARE.json OUT.jsonl
+  speed.py report COMPARE.json OUT.jsonl          the result as Markdown
+
+COMPARE.json (every key but `variants` has a default):
+  {"rounds": 3, "seconds": 12, "clients": [10, 60, 600], "workloads": ["api", "user", "database"],
+   "variants": [{"name": "main"},
+                {"name": "another build", "backend": "<directory under BACKENDS>"},
+                {"name": "more connections", "env": {"DB_MAX_CONNECTIONS": "10"}},
+                {"name": "more buffers", "postgres": {"shared_buffers": "32MB"}}]}
+The first variant is the one the others are compared with. `env` goes to the control plane, `postgres`
+to the control plane's own Postgres. A variant may name its own `workloads`.
+
+The workloads, each with as many clients as `clients` says, all in a loop with one request at a time:
+  api        an API call with a token: the control plane and its own Postgres, through the edge
+  user       a signed-in end user asks who they are: the control plane, the Postgres router and the
+             Workspace DB, through the edge
+  meta       the console's public settings: the edge and the control plane, no database
+  database   pgbench's select on the app's database as the app's own login, through the Postgres
+             router (on the machine itself: nobody outside reaches that router)
+
+env: as drive.py, and BACKENDS (the directory with the variants' binaries on the machine).
+"""
+import importlib.util
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location("drive", os.path.join(HERE, "drive.py"))
+drive = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(drive)
+
+BACKENDS = os.environ.get("BACKENDS", "/opt/oxarium-speed")
+DEFAULTS = {"rounds": 3, "seconds": 12, "clients": [10, 60, 600], "workloads": ["api", "user", "database"]}
+SERVICES = [
+    ("backend", "control plane"),
+    ("postgres", "its Postgres"),
+    ("http_router", "HTTP router"),
+    ("router", "Postgres router"),
+    ("user_database", "user databases"),
+]
+ON_VM = ["ssh", "-i", os.environ.get("SSH_KEY", "key"), "-p", "2222", "-o", "StrictHostKeyChecking=no",
+         "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "ControlMaster=auto",
+         "-o", "ControlPath=/tmp/one-server-%C", "-o", "ControlPersist=900", "debian@127.0.0.1"]
+
+
+def machine(script, check=True, timeout=300):
+    """Runs a shell script on the machine as root; what it printed."""
+    done = subprocess.run([*ON_VM, "sudo sh -s"], input=script, capture_output=True, text=True, timeout=timeout)
+    if check and done.returncode:
+        raise RuntimeError(f"on the machine: exit {done.returncode}: {done.stderr[-1500:]}")
+    return done
+
+
+def comparison(path):
+    c = {**DEFAULTS, **json.load(open(path))}
+    names = [v["name"] for v in c["variants"]]
+    if len(set(names)) != len(names):
+        raise SystemExit("two variants have the same name")
+    for v in c["variants"]:
+        # They become files that a root shell writes: names and plain values only.
+        for name, value in v.get("env", {}).items():
+            if not re.fullmatch(r"[A-Z][A-Z0-9_]*", name) or not re.fullmatch(r"[A-Za-z0-9_.:/@-]*", str(value)):
+                raise SystemExit(f"{v['name']}: env {name}")
+        for name, value in v.get("postgres", {}).items():
+            if not re.fullmatch(r"[a-z_]+", name) or not re.fullmatch(r"[A-Za-z0-9_.]+", str(value)):
+                raise SystemExit(f"{v['name']}: postgres {name}")
+        if not re.fullmatch(r"[a-z0-9-]*", v.get("backend", "")):
+            raise SystemExit(f"{v['name']}: backend")
+    return c
+
+
+def switch(variant):
+    """The machine runs this variant from here on: its binary, its settings, its Postgres."""
+    env = "".join(f"{k}={v}\n" for k, v in variant.get("env", {}).items())
+    settings = "".join(f"{k} = {v}\n" for k, v in variant.get("postgres", {}).items())
+    binary = f"{BACKENDS}/{variant['backend']}/oxarium-backend" if variant.get("backend") else "/opt/oxarium/current/oxarium-backend"
+    machine(f"""set -eu
+install -d /etc/systemd/system/oxarium-backend.service.d
+printf '%s' '{env}' > /etc/oxarium/speed.env
+printf '[Service]\\nEnvironmentFile=/etc/oxarium/speed.env\\nExecStart=\\nExecStart={binary} serve\\n' \\
+  > /etc/systemd/system/oxarium-backend.service.d/zz-speed.conf
+cluster=$(ls -d /etc/postgresql/*/main)
+printf '%s' '{settings}' > "$cluster/conf.d/zz-speed.conf"
+chmod 0644 "$cluster/conf.d/zz-speed.conf"
+systemctl daemon-reload
+systemctl stop oxarium-backend
+systemctl restart "postgresql@$(basename "$(dirname "$cluster")")-main" </dev/null
+systemctl start oxarium-backend
+""")
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=drive.tls()))
+
+    def healthy():
+        try:
+            with opener.open(f"{drive.CONSOLE}/healthz", timeout=5) as resp:
+                return resp.status == 200
+        except OSError:
+            return False
+
+    drive.wait(f"the control plane as {variant['name']}", healthy, seconds=120, every=1)
+    for name, value in variant.get("postgres", {}).items():
+        said = machine(f"runuser -u postgres -- psql -XqAt -c 'SHOW {name}' </dev/null").stdout.strip()
+        if said != str(value):
+            raise RuntimeError(f"{variant['name']}: {name} is {said}, not {value}")
+
+
+class EndUser:
+    """One signed-in end user of the app. Its access token lives ten minutes: `fresh` gets the next."""
+
+    def __init__(self, state):
+        self.state = state
+        self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=drive.tls()))
+        self.session, _ = drive.end_user_sign_in(state, self.opener, state["visitors"][0])
+
+    def fresh(self):
+        req = urllib.request.Request(
+            self.state["api_host"] + "/auth/v1/token?grant_type=refresh_token",
+            data=json.dumps({"refresh_token": self.session["refresh_token"]}).encode(),
+            method="POST",
+            headers={"apikey": self.state["ref"], "Content-Type": "application/json", "User-Agent": drive.BROWSER},
+        )
+        with self.opener.open(req, timeout=30) as resp:
+            self.session = json.loads(resp.read())
+        return self.session["access_token"]
+
+
+def cpu():
+    return json.loads(machine("python3 -I -B /root/one-server/pss.py --cpu").stdout)
+
+
+def wrk(url, headers, clients, seconds):
+    with tempfile.NamedTemporaryFile("w", suffix=".headers") as f:  # 0600
+        f.write("".join(f"{k}: {v}\n" for k, v in headers.items()))
+        f.flush()
+        done = subprocess.run(
+            ["wrk", "-t", "2", "-c", str(clients), "-d", f"{seconds}s", "--timeout", "10s",
+             "-s", os.path.join(HERE, "speed.lua"), url],
+            env={**os.environ, "WRK_HEADERS": f.name}, capture_output=True, text=True, timeout=seconds + 60,
+        )
+    line = next((x for x in done.stdout.splitlines() if x.startswith("RESULT ")), None)
+    if line is None:
+        raise RuntimeError(f"wrk: {done.stdout[-500:]} {done.stderr[-500:]}")
+    r = json.loads(line.removeprefix("RESULT "))
+    return {
+        "ok": r["requests"] - r["refused"], "refused": r["refused"], "broken": r["broken"], "seconds": r["seconds"],
+        **{f"{p}_ms": r[p] / 1000 for p in ("p50", "p95", "p99", "max")},
+    }
+
+
+class Bench:
+    """pgbench on the machine, through the Postgres router, as the app's own login."""
+
+    PGBENCH = "PGPASSFILE=/root/one-server/pgpass $(ls -d /usr/lib/postgresql/*/bin | tail -n 1)/pgbench"
+
+    def __init__(self, state):
+        owner = drive.sign_in(os.environ["ADMIN_EMAIL"], open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip(),
+                              state["totp_secret"])
+        logins = {
+            role: owner.call("POST", f"/v1/databases/{state['database']}/connection/reveal", {"role": role})
+            for role in ("app", "migration")
+        }
+        self.user = logins["app"]["user"]
+        heard = machine("ss -ltnpH | grep oxarium-router | awk '{print $4}' | grep ':5432$'").stdout.split()
+        if len(heard) != 1:
+            raise RuntimeError(f"the Postgres router listens on {heard}")
+        self.host = heard[0].rsplit(":", 1)[0]
+        entries = "".join(f"{self.host}:5432:main:{one['user']}:{one['password']}\n" for one in logins.values())
+        machine(f"umask 077; cat > /root/one-server/pgpass <<'PASS'\n{entries}PASS\n")
+        # 200,000 accounts, ~30 MB: more than a small database's shared buffers, all of it in memory.
+        machine(f"{self.PGBENCH} -h {self.host} -U {logins['migration']['user']} -i -q -s 2 main 2>&1", timeout=600)
+
+    def run(self, clients, seconds):
+        done = machine(f"""rm -rf /run/one-server-pgbench; mkdir -p /run/one-server-pgbench; ulimit -n 8192
+{self.PGBENCH} -h {self.host} -U {self.user} -n -S -M prepared -c {clients} -j 2 -T {seconds} \\
+  --log --sampling-rate=0.25 --log-prefix=/run/one-server-pgbench/t main 2>&1
+echo "exit $?"
+cat /run/one-server-pgbench/t.* 2>/dev/null | awk '{{print "T", $3}}'
+rm -rf /run/one-server-pgbench""", check=False, timeout=seconds + 120)
+        text = done.stdout
+        took = sorted(int(x.split()[1]) for x in text.splitlines() if x.startswith("T "))
+        count = re.search(r"transactions actually processed: (\d+)", text)
+        rate = re.search(r"^tps = ([0-9.]+)", text, re.M)
+        if not count or not rate or not took:
+            said = next((x for x in text.splitlines() if "FATAL" in x or "error" in x), text[-300:])
+            return {"ok": 0, "refused": clients, "broken": 0, "seconds": seconds, "error": said.strip()[:300],
+                    **{f"{p}_ms": None for p in ("p50", "p95", "p99", "max")}}
+
+        def at(share):
+            return took[min(len(took) - 1, int(len(took) * share))] / 1000
+
+        return {"ok": int(count[1]), "refused": 0, "broken": 0, "seconds": int(count[1]) / float(rate[1]),
+                "p50_ms": at(0.5), "p95_ms": at(0.95), "p99_ms": at(0.99), "max_ms": took[-1] / 1000}
+
+
+def run(state_path, compare_path, out_path):
+    state, c = json.load(open(state_path)), comparison(compare_path)
+    wanted = {w for v in c["variants"] for w in v.get("workloads", c["workloads"])}
+    person = EndUser(state) if "user" in wanted else None
+    bench = Bench(state) if "database" in wanted else None
+
+    def measured(workload, clients, seconds, token):
+        if workload == "database":
+            return bench.run(clients, seconds)
+        url, headers = {
+            "api": (f"{drive.CONSOLE}/v1/projects/{state['project']}", {"Authorization": f"Bearer {state['token']}"}),
+            "user": (f"{state['api_host']}/auth/v1/user", {"apikey": state["ref"], "Authorization": f"Bearer {token}"}),
+            "meta": (f"{drive.CONSOLE}/v1/meta", {}),
+        }[workload]
+        return wrk(url, headers, clients, seconds)
+
+    with open(out_path, "a", buffering=1) as out:
+        for turn in range(c["rounds"]):
+            # Each round starts with another variant.
+            first = turn % len(c["variants"])
+            for variant in c["variants"][first:] + c["variants"][:first]:
+                switch(variant)
+                token = person.fresh() if person else None
+                for workload in variant.get("workloads", c["workloads"]):
+                    measured(workload, 10, 3, token)  # connections open, caches filled
+                    for clients in c["clients"]:
+                        before = cpu()
+                        result = measured(workload, clients, c["seconds"], token)
+                        after = cpu()
+                        line = {"round": turn + 1, "variant": variant["name"], "workload": workload, "clients": clients, **result,
+                                "cpu_us": {k: v - before.get(k, 0) for k, v in after.items()}}
+                        out.write(json.dumps(line) + "\n")
+                        print(f"{turn + 1} {variant['name']}: {workload} {clients}: {result['ok'] / result['seconds']:.0f}/s, "
+                              f"p50 {result['p50_ms']} p99 {result['p99_ms']} ms, refused {result['refused']}, broken {result['broken']}",
+                              flush=True)
+                memory = json.loads(machine("python3 -I -B /root/one-server/pss.py --once").stdout)
+                out.write(json.dumps({"round": turn + 1, "variant": variant["name"], "memory_kib": memory["kib"]}) + "\n")
+
+
+def middle(values):
+    values = [v for v in values if v is not None]
+    return statistics.median(values) if values else None
+
+
+def report(compare_path, out_path):
+    c = comparison(compare_path)
+    lines = [json.loads(x) for x in open(out_path) if x.strip()]
+    base = c["variants"][0]["name"]
+    print(f"## Speed: {len(c['variants'])} variant(s) in turns, {c['rounds']} rounds, {c['seconds']} s each\n")
+    print("Medians of the rounds; the range of the throughput in brackets. CPU is the time one answered request costs in "
+          "a service, in microseconds. The percentages compare with the first variant.\n")
+    slower = []
+    for workload in dict.fromkeys(x["workload"] for x in lines if "workload" in x):
+        for clients in c["clients"]:
+            rows = {}
+            for variant in c["variants"]:
+                runs = [x for x in lines if (x.get("workload"), x.get("clients"), x["variant"]) == (workload, clients, variant["name"])]
+                if not runs:
+                    continue
+                rate = [x["ok"] / x["seconds"] for x in runs]
+                rows[variant["name"]] = {
+                    "rate": middle(rate), "low": min(rate), "high": max(rate),
+                    **{p: middle([x[f"{p}_ms"] for x in runs]) for p in ("p50", "p95", "p99")},
+                    "p99_high": max((x["p99_ms"] or 0) for x in runs),
+                    "refused": sum(x["refused"] for x in runs), "broken": sum(x["broken"] for x in runs),
+                    "all": sum(x["ok"] + x["refused"] for x in runs),
+                    "error": next((x["error"] for x in runs if x.get("error")), None),
+                    "cpu": {g: middle([x["cpu_us"].get(g, 0) / x["ok"] if x["ok"] else None for x in runs]) for g, _ in SERVICES},
+                    "machine": middle([x["cpu_us"].get("machine_busy", 0) / x["ok"] if x["ok"] else None for x in runs]),
+                }
+            if not rows:
+                continue
+            used = [(g, label) for g, label in SERVICES if any((r["cpu"][g] or 0) >= 1 for r in rows.values())]
+            print(f"### `{workload}`, {clients} clients\n")
+            print("| Variant | answers/s | | p50 ms | p95 ms | p99 ms | " + " | ".join(f"CPU {label}" for _, label in used)
+                  + " | CPU machine | refused |")
+            print("| --- | ---: | ---: | ---: | ---: | ---: |" + " ---: |" * len(used) + " ---: | ---: |")
+            first = rows.get(base)
+            for name, r in rows.items():
+                def against(key):
+                    if name == base or not first or not first[key] or not r[key]:
+                        return ""
+                    return f" ({(r[key] / first[key] - 1) * 100:+.0f} %)"
+
+                def ms(key):
+                    return "" if r[key] is None else f"{r[key]:.2f}{against(key)}"
+
+                print(f"| {name} | {r['rate']:.0f} [{r['low']:.0f}–{r['high']:.0f}] | {against('rate').strip(' ()')} | {ms('p50')} | {ms('p95')} | {ms('p99')} | "
+                      + " | ".join("" if r["cpu"][g] is None else f"{r['cpu'][g]:.0f}" for g, _ in used)
+                      + f" | {'' if r['machine'] is None else format(r['machine'], '.0f')} | "
+                      + (r["error"] or (f"{r['refused'] / r['all'] * 100:.1f} %" if r["refused"] else "0")) + " |")
+                # Slower: worse than the first variant by more than 3 % (10 % for p99) in the middle of the
+                # rounds, and worse than the first variant's own worst round.
+                if name != base and first and first["rate"]:
+                    if r["rate"] < 0.97 * first["rate"] and r["rate"] < first["low"]:
+                        slower.append(f"{name}: `{workload}` with {clients} clients answers {against('rate').strip(' ()')} requests")
+                    if r["p99"] and first["p99"] and r["p99"] > 1.1 * first["p99"] and r["p99"] > first["p99_high"]:
+                        slower.append(f"{name}: `{workload}` with {clients} clients has a p99 of {against('p99').strip(' ()')}")
+            print()
+    memory = {}
+    for x in lines:
+        if "memory_kib" in x:
+            memory.setdefault(x["variant"], []).append(x["memory_kib"])
+    print("### Memory right after a round (PSS, MiB, medians)\n")
+    print("| Variant | " + " | ".join(label for _, label in SERVICES) + " |\n| --- |" + " ---: |" * len(SERVICES))
+    for name, samples in memory.items():
+        print(f"| {name} | " + " | ".join(f"{middle([s.get(g, 0) for s in samples]) / 1024:.1f}" for g, _ in SERVICES) + " |")
+    print("\n**Slower than the first variant:** " + ("; ".join(slower) + "." if slower else "none."))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 5 and sys.argv[1] == "run":
+        run(*sys.argv[2:])
+    elif len(sys.argv) == 4 and sys.argv[1] == "report":
+        report(*sys.argv[2:])
+    else:
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)

@@ -52,10 +52,25 @@ genisoimage -quiet -output seed.iso -volid cidata -joliet -rock user-data meta-d
 
 # The edge keeps its own port numbers (443, 80) on the runner's loopback.
 sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
+
+# For a speed comparison (speed.sh) a second network card, straight to the runner's kernel: the user
+# network goes through QEMU's own TCP, and with 600 connections that is what would be measured.
+second=()
+if [ -n "${SPEED_NET:-}" ]; then
+  sudo modprobe vhost_net 2>/dev/null || true
+  [ ! -e /dev/vhost-net ] || sudo chmod 0666 /dev/vhost-net
+  vhost=$([ -w /dev/vhost-net ] && echo on || echo off)
+  sudo ip tuntap add dev oxa-speed mode tap user "$(id -un)"
+  sudo ip addr add 10.9.0.1/24 dev oxa-speed
+  sudo ip link set oxa-speed up
+  second=(-netdev "tap,id=n1,ifname=oxa-speed,script=no,downscript=no,vhost=$vhost"
+    -device virtio-net-pci,netdev=n1,mac=52:54:00:09:00:02)
+  echo "a second network card, vhost $vhost"
+fi
 qemu-system-x86_64 -name one-server -machine q35,accel=kvm -cpu host -smp "${CPUS:-2}" -m "${MEMORY_MB:-1024}" \
   -drive file=disk.qcow2,if=virtio,cache=unsafe -drive file=seed.iso,if=virtio,media=cdrom \
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:443-:443,hostfwd=tcp:127.0.0.1:80-:80 \
-  -device virtio-net-pci,netdev=n0 -display none -serial file:console.log -monitor none \
+  -device virtio-net-pci,netdev=n0 "${second[@]}" -display none -serial file:console.log -monitor none \
   -daemonize -pidfile qemu.pid
 
 ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5)

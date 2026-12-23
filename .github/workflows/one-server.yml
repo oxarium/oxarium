@@ -58,6 +58,10 @@ on:
         required: false
         default: "0"
 
+      compare:
+        description: "Instead of the memory phases, compare variants by speed: JSON, see tests/one-server/speed.py (empty = no)"
+        required: false
+
 permissions:
   contents: read
   actions: read
@@ -81,6 +85,8 @@ jobs:
       DB_CONNECTIONS: ${{ inputs.db_connections }}
       PG_SHARED_BUFFERS_MB: ${{ inputs.pg_shared_buffers_mb }}
       PG_MALLOC_KIB: ${{ inputs.pg_malloc_kib }}
+      COMPARE: ${{ inputs.compare }}
+      SPEED_NET: ${{ inputs.compare && '1' || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -101,6 +107,8 @@ jobs:
           [[ "$STATEMENT_CACHE" =~ ^[0-9]{0,4}$ ]] || { echo "::error::statement_cache is not a number under 10000"; exit 1; }
           [[ "$PG_SHARED_BUFFERS_MB" =~ ^([1-9][0-9]?)?$ ]] || { echo "::error::pg_shared_buffers_mb is not 1 to 99"; exit 1; }
           [[ "$PG_MALLOC_KIB" =~ ^([1-9][0-9]{0,3})?$ ]] || { echo "::error::pg_malloc_kib is not 1 to 9999"; exit 1; }
+          [ -z "$COMPARE" ] || jq -e '.variants | type == "array" and length > 0' <<<"$COMPARE" >/dev/null ||
+            { echo "::error::compare is not a comparison"; exit 1; }
           read -r quiet normal load after <<< "$PHASE_SECONDS"
           {
             echo "WORK=$RUNNER_TEMP/one-server"
@@ -125,10 +133,20 @@ jobs:
       - name: Install (the gate)
         run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
 
+      - name: Compare by speed (the variants in turns)
+        if: ${{ inputs.compare }}
+        run: tests/one-server/speed.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: Report the comparison
+        if: ${{ inputs.compare && !cancelled() }}
+        run: cat "$WORK/speed/speed.md" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Measure (site, then quiet, normal, load, quiet again and first visits)
+        if: ${{ !inputs.compare }}
         run: tests/one-server/measure.sh "$WORK" "$GITHUB_WORKSPACE"
 
       - name: Report
+        if: ${{ !inputs.compare }}
         run: python3 -I -B tests/one-server/report.py "$WORK" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the results
@@ -153,11 +171,16 @@ jobs:
             ${{ runner.temp }}/one-server/install.log
             ${{ runner.temp }}/one-server/install-seconds.txt
             ${{ runner.temp }}/one-server/console.log
+            ${{ runner.temp }}/one-server/speed/compare.json
+            ${{ runner.temp }}/one-server/speed/speed.jsonl
+            ${{ runner.temp }}/one-server/speed/speed.md
+            ${{ runner.temp }}/one-server/speed/machine.txt
 
       # After the report and the upload, so that the numbers are kept: a phase whose traffic
       # failed (under 95 % ok in normal) or one in which the kernel killed something for memory is
       # no measurement, and the run ends red. The memory targets fail nothing.
       - name: Judge the measurement
+        if: ${{ !inputs.compare }}
         run: |
           jq -e '.verdict.measured' "$WORK/result.json" >/dev/null || {
             jq -r '.verdict.reasons[] | "::error::" + .' "$WORK/result.json"
@@ -166,4 +189,5 @@ jobs:
 
       # Last, because it takes the machine apart.
       - name: Uninstall leaves nothing behind
+        if: ${{ !inputs.compare }}
         run: tests/one-server/uninstall.sh "$WORK"
