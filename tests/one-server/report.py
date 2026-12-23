@@ -152,7 +152,7 @@ def main():
         "install_seconds": int(text(os.path.join(work, "install-seconds.txt"), "0") or 0),
         "parts": json.loads(text(os.path.join(work, "parts.json"), "{}")),
         "images": images,
-        "containerd_idle_stop_seconds": int(os.environ.get("CONTAINERD_IDLE_STOP", "0") or 0),
+        "containerd_idle_stop_seconds": int(text(os.path.join(work, "idle-stop.txt"), "0") or 0),
         "phases": per_phase,
         "wake": wakes(phases, text(os.path.join(work, "wakes.log"))),
         **{key: os.environ.get(key.upper()) or None for key in EXPERIMENTS},
@@ -202,7 +202,7 @@ def main():
         ),
         "",
         f"Install: {result['install_seconds']} s. containerd idle stop: "
-        + (f"after {result['containerd_idle_stop_seconds']} s" if result["containerd_idle_stop_seconds"] else "off (default)")
+        + (f"after {result['containerd_idle_stop_seconds']} s" if result["containerd_idle_stop_seconds"] else "off")
         + "."
         + (f" **Not the defaults:** {'; '.join(changed)}." if changed else ""),
         "",

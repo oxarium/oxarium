@@ -3,7 +3,7 @@
 #
 #   tests/one-server/measure.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, QUIET_SECONDS, NORMAL_SECONDS, LOAD_SECONDS, AFTER_SECONDS,
-#        WAKE_VISITS, CONTAINERD_IDLE_STOP, DROP_CODE
+#        WAKE_VISITS, DROP_CODE
 set -euo pipefail
 work=${1:?usage: measure.sh WORKDIR REPO_ROOT}
 repo=${2:?usage: measure.sh WORKDIR REPO_ROOT}
@@ -27,6 +27,8 @@ echo "site $APP_IMAGE" >> images.txt
 # The runner reaches the machine's names on its own loopback (forwarded to the machine).
 echo "127.0.0.1 console.$DOMAIN" | sudo tee -a /etc/hosts >/dev/null
 export CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-password"
+CONTAINERD_IDLE_STOP=$(cat idle-stop.txt)   # what the machine is set to (gate.sh)
+export CONTAINERD_IDLE_STOP
 python3 -I -B "$here/drive.py" setup state.json
 ref=$(jq -r .ref state.json)
 printf '127.0.0.1 web-%s.apps.%s\n127.0.0.1 %s.apps.%s\n' "$ref" "$DOMAIN" "$ref" "$DOMAIN" | sudo tee -a /etc/hosts >/dev/null
