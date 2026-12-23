@@ -13,12 +13,14 @@ COMPARE.json (every key but `variants` has a default):
                 {"name": "more connections", "env": {"DB_MAX_CONNECTIONS": "10"}},
                 {"name": "more buffers", "postgres": {"shared_buffers": "32MB"}},
                 {"name": "CPU shared, not capped", "cpu_caps": false},
-                {"name": "edge not tracked", "track_edge": false}]}
+                {"name": "edge not tracked", "track_edge": false},
+                {"name": "a larger table", "sysctl": {"net.netfilter.nf_conntrack_max": 65536}}]}
 The first variant is the one the others are compared with. `env` goes to the control plane, `postgres`
 to the control plane's own Postgres. `cpu_caps: false` takes the CPU caps off the agent's containers
 (both routers, the databases, the app) and gives the routers more weight. `track_edge: false` keeps
-the connections to ports 80 and 443 out of the firewall's table of connections. A variant may name its
-own `workloads`.
+the connections to ports 80 and 443 out of the firewall's table of connections. `sysctl` sets the
+machine's kernel; another variant gets the machine's own values back. A variant may name its own
+`workloads`.
 
 The workloads, each with as many clients as `clients` says, all in a loop with one request at a time:
   api        an API call with a token: the control plane and its own Postgres, through the edge
@@ -85,6 +87,9 @@ def comparison(path):
                 raise SystemExit(f"{v['name']}: postgres {name}")
         if not re.fullmatch(r"[a-z0-9-]*", v.get("backend", "")):
             raise SystemExit(f"{v['name']}: backend")
+        for name, value in v.get("sysctl", {}).items():
+            if not re.fullmatch(r"net(\.[a-z0-9_]+)+", name) or not re.fullmatch(r"[0-9]+", str(value)):
+                raise SystemExit(f"{v['name']}: sysctl {name}")
         for key in ("cpu_caps", "track_edge"):
             if not isinstance(v.get(key, True), bool):
                 raise SystemExit(f"{v['name']}: {key}")
@@ -100,6 +105,27 @@ def track_edge(on):
 }
 """
     machine(f"nft -f - <<'RULES'\ntable inet one_server_speed\ndelete table inet one_server_speed\n{rules}RULES\n")
+
+
+def sysctls(wanted):
+    """The kernel's settings of a variant, over the machine's own (remembered at the first change)."""
+    lines = "".join(f"set_one {name} {value}\n" for name, value in wanted.items())
+    machine(f"""set -eu
+saved=/run/one-server-sysctl
+touch "$saved"
+while read -r name value; do sysctl -qw "$name=$value"; done < "$saved"
+set_one() {{
+  grep -q "^$1 " "$saved" || echo "$1 $(sysctl -n "$1")" >> "$saved"
+  sysctl -qw "$1=$2"
+}}
+{lines}""")
+
+
+def table_empties():
+    """Until the connections of the variant before have left the firewall's table (two minutes)."""
+    machine("""for _ in $(seq 1 150); do
+  [ "$(cat /proc/sys/net/netfilter/nf_conntrack_count)" -lt 500 ] && exit 0; sleep 1
+done""", check=False)
 
 
 def cpu_caps(on):
@@ -152,6 +178,7 @@ systemctl start oxarium-backend
 
     cpu_caps(variant.get("cpu_caps", True))
     track_edge(variant.get("track_edge", True))
+    sysctls(variant.get("sysctl", {}))
     drive.wait(f"the control plane as {variant['name']}", healthy, seconds=120, every=1)
     for name, value in variant.get("postgres", {}).items():
         said = machine(f"runuser -u postgres -- psql -XqAt -c 'SHOW {name}' </dev/null").stdout.strip()
@@ -269,6 +296,8 @@ def run(state_path, compare_path, out_path):
             # Each round starts with another variant.
             first = turn % len(c["variants"])
             for variant in c["variants"][first:] + c["variants"][:first]:
+                if "connect" in wanted:
+                    table_empties()
                 switch(variant)
                 token = person.fresh() if person else None
                 for workload in variant.get("workloads", c["workloads"]):
