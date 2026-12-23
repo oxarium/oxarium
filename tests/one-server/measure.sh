@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# After the install: the small site, then the three phases with the sampler running on the machine.
+#
+#   tests/one-server/measure.sh WORKDIR REPO_ROOT
+#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, QUIET_SECONDS, NORMAL_SECONDS, LOAD_SECONDS, AFTER_SECONDS
+set -euo pipefail
+work=${1:?usage: measure.sh WORKDIR REPO_ROOT}
+repo=${2:?usage: measure.sh WORKDIR REPO_ROOT}
+here="$repo/tests/one-server"
+cd "$work"
+ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+# The commands are written here and run on the machine: expanding them on this side is meant.
+# shellcheck disable=SC2029
+vm() { ssh "${ssh_opts[@]}" debian@127.0.0.1 "$@"; }
+
+# The site's web app, built here and pulled by the machine from the run's registry by digest.
+docker build -q -t 127.0.0.1:5000/one-server/site:run "$here/site" >/dev/null
+docker push -q 127.0.0.1:5000/one-server/site:run >/dev/null
+digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' 127.0.0.1:5000/one-server/site:run |
+  sed -n 's|^127.0.0.1:5000/one-server/site@||p')
+digest=${digest%%$'\n'*}
+[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for the site's image" >&2; exit 1; }
+export APP_IMAGE="10.0.2.2:5000/one-server/site@$digest"
+echo "site $APP_IMAGE" >> images.txt
+
+# The runner reaches the machine's names on its own loopback (forwarded to the machine).
+echo "127.0.0.1 console.$DOMAIN" | sudo tee -a /etc/hosts >/dev/null
+export CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-password"
+python3 -I -B "$here/drive.py" setup state.json
+ref=$(jq -r .ref state.json)
+printf '127.0.0.1 web-%s.apps.%s\n127.0.0.1 %s.apps.%s\n' "$ref" "$DOMAIN" "$ref" "$DOMAIN" | sudo tee -a /etc/hosts >/dev/null
+
+# The sampler runs as its own transient unit on the machine; it stops on SIGTERM.
+scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+  "$here/pss.py" debian@127.0.0.1:/tmp/pss.py
+vm 'sudo install -m 0755 /tmp/pss.py /root/one-server/pss.py &&
+  sudo systemd-run --quiet --unit one-server-pss python3 -I -B /root/one-server/pss.py /root/one-server/pss.jsonl'
+
+: > phases.jsonl
+python3 -I -B "$here/drive.py" quiet state.json "${QUIET_SECONDS:-600}" phases.jsonl
+python3 -I -B "$here/drive.py" normal state.json "${NORMAL_SECONDS:-900}" phases.jsonl
+python3 -I -B "$here/drive.py" load state.json "${LOAD_SECONDS:-180}" phases.jsonl
+python3 -I -B "$here/drive.py" quiet state.json "${AFTER_SECONDS:-300}" phases.jsonl
+
+vm 'sudo systemctl stop one-server-pss'
+vm 'sudo cat /root/one-server/pss.jsonl' > pss.jsonl
+vm 'sudo systemctl --no-pager --failed; sudo journalctl --no-pager -k | grep -i -E "out of memory|oom" || true' > machine-after.txt
