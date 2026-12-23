@@ -47,7 +47,7 @@ ssh_pwauth: false
 EOF
 printf 'instance-id: one-server\nlocal-hostname: one-server\n' > meta-data
 genisoimage -quiet -output seed.iso -volid cidata -joliet -rock user-data meta-data
-
+# The edge keeps its own port numbers (443, 80) on the runner's loopback.
 # The edge and the Postgres router keep their own port numbers on the runner's loopback.
 sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
 qemu-system-x86_64 -name one-server -machine q35,accel=kvm -cpu host -smp 2 -m 1024 \
