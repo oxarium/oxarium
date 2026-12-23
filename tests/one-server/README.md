@@ -164,5 +164,7 @@ run's own read-only token.
 - To see what the prepared statements of the control plane's connections cost, set
   `statement_cache` to the number that each may keep (the default is the backend's own). What the
   connections themselves cost shows with `db_connections`, the most that it may open.
+- Two settings of the control-plane Postgres can be tried: `pg_shared_buffers_mb`, and `pg_malloc_kib`,
+  the size from which freed memory goes back to the kernel at once.
 - To try a change of the workflow, shorten the phases with `phase_seconds`, for example
   `60 180 30 60`, and set `wake_visits` to 2 (or 0 for none). A short run is no measurement.

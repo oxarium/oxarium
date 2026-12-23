@@ -48,6 +48,12 @@ on:
       db_connections:
         description: "Database connections the control plane opens at most (empty = the installer's choice)"
         required: false
+      pg_shared_buffers_mb:
+        description: "shared_buffers of the control-plane Postgres in MB (empty = the installer's choice)"
+        required: false
+      pg_malloc_kib:
+        description: "From this size on, freed memory of the control-plane Postgres goes back to the kernel, in KiB (empty = glibc's own thresholds)"
+        required: false
       drop_code:
         description: "1 = after the phases, drop the services' program code from memory and measure normal again; 2 = and count only the pages that run"
         required: false
@@ -74,6 +80,8 @@ jobs:
       STATEMENT_CACHE: ${{ inputs.statement_cache }}
       DROP_CODE: ${{ inputs.drop_code || '0' }}
       DB_CONNECTIONS: ${{ inputs.db_connections }}
+      PG_SHARED_BUFFERS_MB: ${{ inputs.pg_shared_buffers_mb }}
+      PG_MALLOC_KIB: ${{ inputs.pg_malloc_kib }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -92,6 +100,8 @@ jobs:
           [[ "$DROP_CODE" =~ ^[012]$ ]] || { echo "::error::drop_code is not 0, 1 or 2"; exit 1; }
           [[ "$DB_CONNECTIONS" =~ ^([2-9]|1[0-4])?$ ]] || { echo "::error::db_connections is not 2 to 14"; exit 1; }
           [[ "$STATEMENT_CACHE" =~ ^[0-9]{0,4}$ ]] || { echo "::error::statement_cache is not a number under 10000"; exit 1; }
+          [[ "$PG_SHARED_BUFFERS_MB" =~ ^([1-9][0-9]?)?$ ]] || { echo "::error::pg_shared_buffers_mb is not 1 to 99"; exit 1; }
+          [[ "$PG_MALLOC_KIB" =~ ^([1-9][0-9]{0,3})?$ ]] || { echo "::error::pg_malloc_kib is not 1 to 9999"; exit 1; }
           read -r quiet normal load after <<< "$PHASE_SECONDS"
           {
             echo "WORK=$RUNNER_TEMP/one-server"

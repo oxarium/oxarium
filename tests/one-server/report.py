@@ -35,6 +35,15 @@ APART = [
     ("sampler", "This measurement's sampler"),
 ]
 PHASES = ["quiet", "normal", "load", "after", "dropped"]
+
+# What a run may set that the installer does not choose: the input (its variable in upper case),
+# and what the report says of it.
+EXPERIMENTS = {
+    "statement_cache": "a control-plane connection keeps {} prepared statements",
+    "db_connections": "the control plane opens {} database connections at most",
+    "pg_shared_buffers_mb": "its Postgres has shared_buffers of {} MB",
+    "pg_malloc_kib": "its Postgres gives freed memory of {} KiB or more back at once",
+}
 FIRST_VISITS = [
     ("wake_app", "The app alone (a page that needs no database)"),
     ("wake_app_and_database", "The app and its database"),
@@ -146,8 +155,7 @@ def main():
         "containerd_idle_stop_seconds": int(os.environ.get("CONTAINERD_IDLE_STOP", "0") or 0),
         "phases": per_phase,
         "wake": wakes(phases, text(os.path.join(work, "wakes.log"))),
-        "statement_cache": os.environ.get("STATEMENT_CACHE") or None,
-        "db_connections": os.environ.get("DB_CONNECTIONS") or None,
+        **{key: os.environ.get(key.upper()) or None for key in EXPERIMENTS},
         "exact_code": os.environ.get("DROP_CODE") == "2",
         "postgres_connections": json.loads(text(os.path.join(work, "pg-memory.json"), "[]") or "[]"),
     }
@@ -181,6 +189,7 @@ def main():
         json.dump(result, f, indent=2)
 
     shown = [p for p in PHASES if p in per_phase]
+    changed = [says.format(result[key]) for key, says in EXPERIMENTS.items() if result[key]]
     head = " | ".join(f"{p} mean | {p} max" for p in shown)
     lines = [
         f"## One server, {os.environ.get('MEMORY_MB') or 1024} MiB, {os.environ.get('CPUS') or 2} vCPU: "
@@ -195,16 +204,7 @@ def main():
         f"Install: {result['install_seconds']} s. containerd idle stop: "
         + (f"after {result['containerd_idle_stop_seconds']} s" if result["containerd_idle_stop_seconds"] else "off (default)")
         + "."
-        + (
-            f" A control-plane connection keeps {result['statement_cache']} prepared statements (not the default)."
-            if result["statement_cache"]
-            else ""
-        )
-        + (
-            f" The control plane opens {result['db_connections']} database connections at most (not the default)."
-            if result["db_connections"]
-            else ""
-        ),
+        + (f" **Not the defaults:** {'; '.join(changed)}." if changed else ""),
         "",
         f"| Service | {head} | Target |",
         "| --- |" + " ---: |" * (2 * len(shown)) + " ---: |",

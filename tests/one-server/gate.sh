@@ -54,6 +54,32 @@ vm 'sudo cat /etc/oxarium/tls/ca.pem' > ca.pem
 curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null
 echo "the console answers through the edge"
 
+# Experiments with the control-plane Postgres: settings that the installer does not choose.
+if [ -n "${PG_SHARED_BUFFERS_MB:-}${PG_MALLOC_KIB:-}" ]; then
+  vm "sudo env SHARED_BUFFERS_MB=${PG_SHARED_BUFFERS_MB:-} MALLOC_KIB=${PG_MALLOC_KIB:-} sh -eus" <<'PG'
+cluster=$(ls -d /etc/postgresql/*/main)
+if [ -n "$SHARED_BUFFERS_MB" ]; then
+  # Read after oxarium.conf, which has the installer's value.
+  echo "shared_buffers = ${SHARED_BUFFERS_MB}MB" > "$cluster/conf.d/zz-one-server.conf"
+  chmod 0644 "$cluster/conf.d/zz-one-server.conf"
+fi
+if [ -n "$MALLOC_KIB" ]; then
+  # Blocks of this size or more are mapped on their own and go back to the kernel as they are
+  # freed, and so does what is free at the end of the heap (glibc's own thresholds grow).
+  bytes=$((MALLOC_KIB * 1024))
+  printf "MALLOC_MMAP_THRESHOLD_ = '%s'\nMALLOC_TRIM_THRESHOLD_ = '%s'\n" "$bytes" "$bytes" >> "$cluster/environment"
+fi
+systemctl restart "postgresql@$(basename "$(dirname "$cluster")")-main" </dev/null
+ask() { runuser -u postgres -- psql -XqAt -c "$1" </dev/null; }
+if [ -n "$SHARED_BUFFERS_MB" ]; then [ "$(ask 'SHOW shared_buffers')" = "${SHARED_BUFFERS_MB}MB" ]; fi
+if [ -n "$MALLOC_KIB" ]; then
+  tr '\0' '\n' < "/proc/$(head -n 1 "$(ask 'SHOW data_directory')/postmaster.pid")/environ" |
+    grep -qx "MALLOC_TRIM_THRESHOLD_=$bytes"
+fi
+PG
+  echo "the control-plane Postgres runs with shared_buffers ${PG_SHARED_BUFFERS_MB:-as installed} (MB) and malloc thresholds ${PG_MALLOC_KIB:-as installed} (KiB)"
+fi
+
 # The one setting that differs from an install by hand: mail is written to files on the machine
 # (MAIL_DIR, the backend's own option for tests) instead of sent, so the sign-in phase can read
 # its codes without a mail server. The backend's sandbox lets it write only its runtime
