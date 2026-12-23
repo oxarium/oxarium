@@ -2,6 +2,7 @@
 
 `/` uses one kept connection, as an app does; `/new` opens a new connection for each request, so
 the load phase exercises the Postgres router's connection path (it is never published outside).
+`/plain` needs no database, so its first visit wakes the app and leaves the database asleep.
 """
 import html
 import os
@@ -34,10 +35,16 @@ def query():
     raise RuntimeError("database unreachable")
 
 
+def content(path):
+    if path == "/plain":
+        return 0, []
+    return fresh() if path == "/new" else query()
+
+
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
-            n, notes = fresh() if self.path == "/new" else query()
+            n, notes = content(self.path)
         except Exception as error:  # noqa: BLE001 - shown as a 503 page
             self.send_error(503, str(error))
             return

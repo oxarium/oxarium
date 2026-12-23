@@ -18,10 +18,14 @@ edge only (with the installer's own CA; nothing is fetched without checking the 
                                  edge, and a page of the app that opens a new database connection
                                  for each request (through the Postgres router, which is not
                                  reachable from outside the machine)
+  drive.py wake STATE.json VISITS PHASES.jsonl
+                                 the app and its database sleep after a minute; each visit comes
+                                 when both are asleep, in turn to a page that needs the app only
+                                 and to one that needs the database too
 
 env: DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA (the installer's ca.pem), APP_IMAGE
 (the web app as 10.0.2.2:5000/...@sha256:...), SSH_KEY (the machine's throwaway key), MAIL_DIR
-(on the machine). STATE.json holds the run's secrets (the token, the TOTP secret); it stays on
+(on the machine), CONTAINERD_IDLE_STOP (seconds, 0 = off). STATE.json holds the run's secrets (the token, the TOTP secret); it stays on
 the runner and is not part of the artifact. Neither secrets, codes nor tokens are printed.
 """
 import base64
@@ -235,12 +239,16 @@ def timed(tally, kind, fn):
         print(f"{kind} failed: {error}", file=sys.stderr)
 
 
-def page_view(state, opener):
-    req = urllib.request.Request(state["app"] + "/", headers={"User-Agent": BROWSER})
-    with opener.open(req, timeout=30) as resp:
+def visit(state, opener, path):
+    req = urllib.request.Request(state["app"] + path, headers={"User-Agent": BROWSER})
+    with opener.open(req, timeout=60) as resp:
         if resp.status != 200:
             raise RuntimeError(f"page {resp.status}")
         resp.read()
+
+
+def page_view(state, opener):
+    visit(state, opener, "/")
     beacon = urllib.request.Request(
         state["app"] + "/_oxarium/e",
         data=json.dumps({"name": "pageview", "path": "/"}).encode(),
@@ -274,16 +282,20 @@ for name in sorted(os.listdir(folder), reverse=True):
 """
 
 
-def newest_code(address, after_ms):
-    """The sign-in code mailed to `address` after `after_ms`, read over SSH (never printed)."""
-    out = subprocess.run(
+def on_machine(*command):
+    """What a command prints, run on the machine as root."""
+    return subprocess.run(
         ["ssh", "-i", os.environ["SSH_KEY"], "-p", "2222", "-o", "StrictHostKeyChecking=no",
          "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "debian@127.0.0.1",
          # ssh hands its arguments to the remote shell: each is quoted for it.
-         "sudo", "python3", "-I", "-B", "-c", shlex.quote(READ_CODE), shlex.quote(os.environ["MAIL_DIR"]),
-         shlex.quote(address), str(after_ms)],
+         "sudo", *(shlex.quote(word) for word in command)],
         capture_output=True, text=True, timeout=30,
     ).stdout.strip()
+
+
+def newest_code(address, after_ms):
+    """The sign-in code mailed to `address` after `after_ms`, read over SSH (never printed)."""
+    out = on_machine("python3", "-I", "-B", "-c", READ_CODE, os.environ["MAIL_DIR"], address, str(after_ms))
     return out if re.fullmatch(r"\d{6}", out) else None
 
 
@@ -316,17 +328,53 @@ def meta():
     Client().call("GET", "/v1/meta")
 
 
-def new_connection(state, opener):
-    req = urllib.request.Request(state["app"] + "/new", headers={"User-Agent": BROWSER})
-    with opener.open(req, timeout=30) as resp:
-        if resp.status != 200:
-            raise RuntimeError(f"page {resp.status}")
-        resp.read()
-
-
-def record(phases_path, name, start, end, tally):
+def record(phases_path, name, start, end, tally, **more):
     with open(phases_path, "a") as f:
-        f.write(json.dumps({"phase": name, "start": start, "end": end, "requests": tally.summary()}) + "\n")
+        f.write(json.dumps({"phase": name, "start": start, "end": end, "requests": tally.summary(), **more}) + "\n")
+
+
+# The page of a first visit, and what has to wake for it.
+FIRST_VISITS = [("wake_app", "/plain"), ("wake_app_and_database", "/")]
+
+
+def wake(state_path, visits, phases_path):
+    """Times first visits: each one comes when the app and its database are asleep and, with the
+    idle stop on, containerd is stopped. What fails is recorded, so the memory report still comes."""
+    state = json.load(open(state_path))
+    password = open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip()
+    idle_stop = int(os.environ.get("CONTAINERD_IDLE_STOP") or 0)
+    environment = f"/v1/environments/{state['environment']}"
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls()))
+    tally, seen, error = Tally(), [], None
+    start = time.time()
+
+    def containerd_stopped():
+        return on_machine("systemctl", "is-active", "containerd") == "inactive"
+
+    try:
+        owner = sign_in(os.environ["ADMIN_EMAIL"], password, state["totp_secret"])
+        services = owner.call("GET", f"{environment}/services")["data"]
+        web = f"{environment}/services/" + next(s["service_id"] for s in services if s["service_name"] == "web")
+        owner.call("PATCH", web, {"sleep_after_s": 60})
+        owner.call("PATCH", f"/v1/admin/databases/{state['database']}", {"sleep_after_s": 60})
+
+        def asleep():
+            return all(owner.call("GET", path)["status"] == "sleeping" for path in (web, f"{environment}/database"))
+
+        for turn in range(visits):
+            kind, path = FIRST_VISITS[turn % len(FIRST_VISITS)]
+            wait("sleep of the app and its database", asleep, seconds=600, every=5)
+            if idle_stop:
+                wait("containerd's idle stop", containerd_stopped, seconds=idle_stop + 300, every=5)
+            stopped = containerd_stopped()
+            began = time.monotonic()
+            timed(tally, kind, lambda path=path: visit(state, opener, path))
+            seen.append({"kind": kind, "seconds": round(time.monotonic() - began, 3), "containerd_stopped": stopped})
+    except Exception as failure:  # noqa: BLE001 - recorded, and the run ends red after its report
+        error = str(failure)
+        print(f"wake failed: {error}", file=sys.stderr)
+    record(phases_path, "wake", start, time.time(), tally, visits=seen, asked=visits, error=error)
+    print(json.dumps({"phase": "wake", "visits": seen}))
 
 
 def phase(kind, state_path, seconds, phases_path):
@@ -373,7 +421,7 @@ def phase(kind, state_path, seconds, phases_path):
             "meta": meta,
             "api_call": lambda: api_call(state),
             "page_view": lambda: page_view(state, opener),
-            "new_connection": lambda: new_connection(state, opener),
+            "new_connection": lambda: visit(state, opener, "/new"),
         }
 
         def loop(kind, fn):
@@ -394,6 +442,8 @@ def main():
         setup(sys.argv[2])
     elif len(sys.argv) == 5 and sys.argv[1] in ("quiet", "normal", "load"):
         phase(sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4])
+    elif len(sys.argv) == 5 and sys.argv[1] == "wake":
+        wake(sys.argv[2], int(sys.argv[3]), sys.argv[4])
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)

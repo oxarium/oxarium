@@ -86,6 +86,7 @@ The sampler (`pss.py`) runs on the machine as root. Every 5 seconds it adds up t
 | normal | 15 min | 35 requests a minute at random moments: page views that read the database and send their analytics event, an end-user sign-in every 2 minutes (four visitors in turn, as the control plane sends at most five codes an hour to one address; the first visit of each is a sign-up), an API call with the token about every 90 seconds |
 | load | 3 min | four clients in a loop, each waiting for its answer: the console's `/v1/meta`, an API call with the token, a page of the app, and a page that opens a new database connection for each request through the Postgres router |
 | after | 5 min | none |
+| wake | 10 first visits, about 2 min each | the app and its database sleep after a minute without use. Each visit comes when both are asleep, in turn to a page that needs the app only and to one that reads the database |
 
 The Postgres router is never published outside the machine, so the load reaches it through the
 app. All traffic comes from one address, so in `load` the edge keeps only the first 60 analytics
@@ -107,10 +108,15 @@ A second table splits each service's PSS in `normal` into its parts from `smaps_
 - `Pss_File`: program code and other mapped files, which the kernel can drop and read again;
 - `Pss_Shmem`: shared memory, such as Postgres' shared buffers.
 
+A third table times the first visits of `wake`, from the runner's request to the whole answer.
+With the idle stop of containerd on, a visit waits until containerd is stopped too, so its time
+includes the start of containerd; the node agent's own time for that start is listed below.
+
 **When the run is red after the install:** a phase whose traffic failed is no measurement. The
 run ends red, after the report and the upload, when:
 
 - less than 95 % of any kind of request in `normal` was answered;
+- a first visit in `wake` failed, or something did not fall asleep;
 - or the kernel killed a process for memory at any time.
 
 **Counted** (the platform): the control plane, its Postgres (all its processes), containerd, the
@@ -123,6 +129,7 @@ The artifact `one-server-<run id>` holds:
 
 - `result.json`: every number, the commit and run of every part, and the image digests;
 - the raw samples (`pss.jsonl`) and the phases with their request counts (`phases.jsonl`);
+- the node agent's log lines about sleeping and waking (`wakes.log`);
 - the installer's output.
 
 ## Not covered
@@ -139,4 +146,4 @@ run's own read-only token.
 - To measure the node agent stopping an idle containerd, set `containerd_idle_stop` to a number
   of seconds; it is off by default.
 - To try a change of the workflow, shorten the phases with `phase_seconds`, for example
-  `60 180 30 60`. A short run is no measurement.
+  `60 180 30 60`, and set `wake_visits` to 2 (or 0 for none). A short run is no measurement.

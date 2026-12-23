@@ -11,6 +11,8 @@ under 100 MB, the control plane under 10 MB, every other Rust service under 10 M
 """
 import json
 import os
+import re
+import statistics
 import sys
 
 MB = 1_000_000 / 1_048_576  # 1 MB in MiB
@@ -33,6 +35,10 @@ APART = [
     ("sampler", "This measurement's sampler"),
 ]
 PHASES = ["quiet", "normal", "load", "after"]
+FIRST_VISITS = [
+    ("wake_app", "The app alone (a page that needs no database)"),
+    ("wake_app_and_database", "The app and its database"),
+]
 
 
 def load_lines(path):
@@ -45,6 +51,36 @@ def text(path, default=""):
         return open(path).read().strip()
     except OSError:
         return default
+
+
+def wakes(phases, log):
+    """The wake phase: the first visits by kind, and how long containerd took to start (the node
+    agent's log)."""
+    phase = next((p for p in phases if p["phase"] == "wake"), None)
+    if phase is None:
+        return None
+    kinds = {}
+    for kind, _ in FIRST_VISITS:
+        seen = [v for v in phase["visits"] if v["kind"] == kind]
+        if seen:
+            seconds = [v["seconds"] for v in seen]
+            kinds[kind] = {
+                "visits": len(seen),
+                "failed": phase["requests"].get(kind, {}).get("failed", 0),
+                "median_s": round(statistics.median(seconds), 2),
+                "longest_s": round(max(seconds), 2),
+                "containerd_stopped": sum(v["containerd_stopped"] for v in seen),
+            }
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", log)
+    starts = [int(ms) for ms in re.findall(r"containerd started\b.*?duration_ms\W+(\d+)", plain)]
+    return {
+        "asked": phase["asked"],
+        "error": phase["error"],
+        "kinds": kinds,
+        "containerd_starts_ms": {"count": len(starts), "median": statistics.median(starts), "longest": max(starts)}
+        if starts
+        else None,
+    }
 
 
 def main():
@@ -99,6 +135,7 @@ def main():
         "images": images,
         "containerd_idle_stop_seconds": int(os.environ.get("CONTAINERD_IDLE_STOP", "0") or 0),
         "phases": per_phase,
+        "wake": wakes(phases, text(os.path.join(work, "wakes.log"))),
     }
     # A phase whose traffic failed is no measurement, and neither is one in which the kernel killed
     # something for memory: the run ends red on either (after the report). The targets fail nothing.
@@ -118,6 +155,13 @@ def main():
         whole = samples[-1]["mem"].get("oom_kill", 0) - samples[0]["mem"].get("oom_kill", 0)
         if whole and not any(ph["oom_kills"] for ph in per_phase.values()):
             reasons.append(f"between phases: the kernel killed {whole} process(es) for memory")
+    wake = result["wake"]
+    if wake:
+        if wake["error"]:
+            reasons.append(f"wake: {wake['error']}")
+        failed = sum(k["failed"] for k in wake["kinds"].values())
+        if failed:
+            reasons.append(f"wake: {failed} first visit(s) failed")
     result["verdict"] = {"measured": not reasons, "reasons": reasons}
     with open(os.path.join(work, "result.json"), "w") as f:
         json.dump(result, f, indent=2)
@@ -181,6 +225,28 @@ def main():
             f"{k}: {v['ok']} / {v['failed']}, {v['p50_ms']:.0f} / {v['p95_ms']:.0f}" for k, v in sorted(ph["requests"].items())
         ) or "none"
         lines.append(f"| {p} | {ph['seconds']} | {reqs} | {ph['mem_available_min_mib']} | {ph['oom_kills']} |")
+    if wake:
+        lines += [
+            "",
+            "First visits when the app and its database are asleep (seconds, over HTTPS from the runner):",
+            "",
+            "| What has to wake | visits (failed) | median | longest | containerd was stopped |",
+            "| --- | ---: | ---: | ---: | ---: |",
+        ]
+        for kind, label in FIRST_VISITS:
+            if kind in wake["kinds"]:
+                k = wake["kinds"][kind]
+                lines.append(
+                    f"| {label} | {k['visits']} ({k['failed']}) | {k['median_s']:.2f} | {k['longest_s']:.2f} "
+                    f"| {k['containerd_stopped']} of {k['visits']} |"
+                )
+        if wake["containerd_starts_ms"]:
+            s = wake["containerd_starts_ms"]
+            lines += [
+                "",
+                f"containerd was started {s['count']} times by the node agent: median {s['median']:.0f} ms, "
+                f"longest {s['longest']} ms until it answered.",
+            ]
     lines += [
         "",
         "Parts (release dry runs on `main`): "

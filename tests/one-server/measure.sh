@@ -2,7 +2,8 @@
 # After the install: the small site, then the three phases with the sampler running on the machine.
 #
 #   tests/one-server/measure.sh WORKDIR REPO_ROOT
-#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, QUIET_SECONDS, NORMAL_SECONDS, LOAD_SECONDS, AFTER_SECONDS
+#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, QUIET_SECONDS, NORMAL_SECONDS, LOAD_SECONDS, AFTER_SECONDS,
+#        WAKE_VISITS, CONTAINERD_IDLE_STOP
 set -euo pipefail
 work=${1:?usage: measure.sh WORKDIR REPO_ROOT}
 repo=${2:?usage: measure.sh WORKDIR REPO_ROOT}
@@ -41,6 +42,12 @@ python3 -I -B "$here/drive.py" quiet state.json "${QUIET_SECONDS:-600}" phases.j
 python3 -I -B "$here/drive.py" normal state.json "${NORMAL_SECONDS:-900}" phases.jsonl
 python3 -I -B "$here/drive.py" load state.json "${LOAD_SECONDS:-180}" phases.jsonl
 python3 -I -B "$here/drive.py" quiet state.json "${AFTER_SECONDS:-300}" phases.jsonl
+if [ "${WAKE_VISITS:-0}" -gt 0 ]; then
+  python3 -I -B "$here/drive.py" wake state.json "$WAKE_VISITS" phases.jsonl
+  # What the node agent did, with its own times.
+  vm 'sudo journalctl --no-pager -o short-iso-precise -u oxarium-node |
+    grep -E "containerd (started|stopped)|woke instance|app instance (started|ready|is asleep)|postgres is sleeping"' > wakes.log || true
+fi
 
 vm 'sudo systemctl stop one-server-pss'
 vm 'sudo cat /root/one-server/pss.jsonl' > pss.jsonl
