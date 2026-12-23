@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""Sets up the measured site and drives its traffic, from the runner, through the machine's HTTPS
+edge only (with the installer's own CA; nothing is fetched without checking the certificate).
+
+  drive.py setup STATE.json      the admin signs in (with TOTP, as the API requires before it
+                                 creates anything), one project with a database and a web app
+                                 that reads it, analytics on, an API token for the token calls
+  drive.py quiet STATE.json SECONDS PHASES.jsonl
+  drive.py normal STATE.json SECONDS PHASES.jsonl
+                                 35 requests a minute at random moments: page views that read the
+                                 database and send their analytics event, an end-user sign-in every
+                                 two minutes (an emailed code; the machine writes mail to files,
+                                 MAIL_DIR, and the code is read from there over ssh), an API call
+                                 with the token now and then
+  drive.py load STATE.json SECONDS PHASES.jsonl
+                                 four clients in a loop, each waiting for its answer: the console's
+                                 public settings, an API call with the token, the app through the
+                                 edge, and a page of the app that opens a new database connection
+                                 for each request (through the Postgres router, which is not
+                                 reachable from outside the machine)
+
+env: DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA (the installer's ca.pem), APP_IMAGE
+(the web app as 10.0.2.2:5000/...@sha256:...), SSH_KEY (the machine's throwaway key), MAIL_DIR
+(on the machine). STATE.json holds the run's secrets (the token, the TOTP secret); it stays on
+the runner and is not part of the artifact. Neither secrets, codes nor tokens are printed.
+"""
+import base64
+import hashlib
+import hmac
+import http.cookiejar
+import json
+import os
+import random
+import re
+import shlex
+import subprocess
+import ssl
+import struct
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+DOMAIN = os.environ.get("DOMAIN", "")
+CONSOLE = f"https://console.{DOMAIN}"
+# A visitor's browser. HTTP libraries are counted as bots by the edge's analytics and dropped.
+BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
+
+
+def tls():
+    return ssl.create_default_context(cafile=os.environ["CA"])
+
+
+class Client:
+    """JSON over HTTPS with a cookie jar (the admin's session) or a bearer token."""
+
+    def __init__(self, token=None):
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=tls()), urllib.request.HTTPCookieProcessor(self.jar)
+        )
+        self.token = token
+
+    def call(self, method, path, body=None, expect=(200, 201, 202, 204)):
+        url = path if path.startswith("https://") else CONSOLE + path
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(url, data=data, method=method)
+        req.add_header("Accept", "application/json")
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        if self.token:
+            req.add_header("Authorization", f"Bearer {self.token}")
+        else:
+            # Cookie requests that change something name the console as their origin (CSRF).
+            req.add_header("Origin", CONSOLE)
+        try:
+            with self.opener.open(req, timeout=60) as resp:
+                status, raw = resp.status, resp.read()
+        except urllib.error.HTTPError as error:
+            status, raw = error.code, error.read()
+        if status not in expect:
+            raise RuntimeError(f"{method} {path}: {status} {raw[:300]!r}")
+        return json.loads(raw) if raw else None
+
+
+def totp(secret_b32, at=None):
+    """RFC 6238: SHA-1, 6 digits, 30-second steps."""
+    key = base64.b32decode(secret_b32.upper() + "=" * (-len(secret_b32) % 8))
+    counter = int((at or time.time()) // 30)
+    digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code = (struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF) % 1_000_000
+    return f"{code:06d}"
+
+
+def wait(what, check, seconds=600, every=3):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        result = check()
+        if result:
+            return result
+        time.sleep(every)
+    raise RuntimeError(f"{what}: not ready after {seconds} s")
+
+
+def sign_in(email, password, secret=None):
+    c = Client()
+    r = c.call("POST", "/v1/auth/login", {"email": email, "password": password})
+    if r["status"] == "mfa_required":
+        # A code from a step not used before: the one just used may be refused as a replay.
+        time.sleep(30 - time.time() % 30 + 1)
+        c.call("POST", "/v1/auth/login/mfa", {"mfa_ticket": r["mfa_ticket"], "code": totp(secret)})
+    return c
+
+
+def setup(state_path):
+    email = os.environ["ADMIN_EMAIL"]
+    password = open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip()
+    owner = sign_in(email, password)
+    # The API creates nothing for an account without a second factor.
+    enrol = owner.call("POST", "/v1/me/mfa/totp")
+    secret = enrol["secret"]
+    owner.call("POST", "/v1/me/mfa/totp/enable", {"code": totp(secret)})
+    owner = sign_in(email, password, secret)
+    me = owner.call("GET", "/v1/me")
+    workspace = me["workspaces"][0]["id"]
+
+    project = owner.call("POST", f"/v1/workspaces/{workspace}/projects", {"name": "Site"})
+    envs = owner.call("GET", f"/v1/projects/{project['id']}/environments")["data"]
+    env = next(e for e in envs if e["kind"] == "production")
+    owner.call("POST", f"/v1/environments/{env['id']}/database")
+    database = wait(
+        "database",
+        lambda: (lambda d: d if d["status"] == "ready" else None)(
+            owner.call("GET", f"/v1/environments/{env['id']}/database")
+        ),
+    )
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    migration = open(os.path.join(here, "site", "0001_site.sql")).read()
+    deployment = owner.call(
+        "POST",
+        f"/v1/environments/{env['id']}/deployments",
+        {
+            "source": {
+                "type": "images",
+                "images": {"web": os.environ["APP_IMAGE"]},
+                "migrations": [{"name": "0001_site.sql", "sql": migration}],
+            }
+        },
+    )
+
+    def live():
+        d = owner.call("GET", f"/v1/deployments/{deployment['id']}")
+        if d["status"] in ("failed", "canceled", "superseded"):
+            raise RuntimeError(f"deployment {d['status']}: {d.get('status_message')} {d.get('status_detail')}")
+        return d if d["status"] == "ready" else None
+
+    wait("deployment", live, seconds=900)
+    owner.call("PATCH", f"/v1/projects/{project['id']}/analytics/settings", {"enabled": True})
+    # End-user sign-in for the workspace's apps: open sign-up, an emailed code.
+    owner.call(
+        "PUT",
+        f"/v1/workspaces/{workspace}/auth",
+        {"enabled": True, "signup": "open", "methods": {"email_code": True}},
+    )
+    wait(
+        "sign-in",
+        lambda: owner.call("GET", f"/v1/workspaces/{workspace}/auth")["state"] == "ready",
+        seconds=600,
+    )
+    token = owner.call(
+        "POST",
+        f"/v1/workspaces/{workspace}/tokens",
+        {"name": "one-server", "scopes": ["projects:read"], "expires_in_days": 1},
+    )["token"]
+    state = {
+        "workspace": workspace,
+        "project": project["id"],
+        "ref": project["ref"],
+        "environment": env["id"],
+        "database": database["id"],
+        "app": f"https://web-{project['ref']}.apps.{DOMAIN}",
+        "token": token,
+        "totp_secret": secret,
+        "api_host": f"https://{project['ref']}.apps.{DOMAIN}",
+        # Sign-ins take turns among four visitors: the control plane sends one code per address a
+        # minute and five an hour. The first visit of each is a sign-up, the others return.
+        "visitors": [f"visitor{i}@{DOMAIN}" for i in range(1, 5)],
+    }
+    fd = os.open(state_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(state, f)
+    print(f"site ready: {state['app']}")
+
+
+# ---------------------------------------------------------------- traffic
+
+
+class Tally:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.by_kind = {}
+
+    def add(self, kind, ok, seconds):
+        with self.lock:
+            k = self.by_kind.setdefault(kind, {"ok": 0, "failed": 0, "seconds": []})
+            k["ok" if ok else "failed"] += 1
+            k["seconds"].append(round(seconds, 4))
+
+    def summary(self):
+        out = {}
+        for kind, k in self.by_kind.items():
+            s = sorted(k["seconds"]) or [0]
+            out[kind] = {
+                "ok": k["ok"],
+                "failed": k["failed"],
+                "p50_ms": round(s[len(s) // 2] * 1000, 1),
+                "p95_ms": round(s[min(len(s) - 1, int(len(s) * 0.95))] * 1000, 1),
+                "max_ms": round(s[-1] * 1000, 1),
+            }
+        return out
+
+
+def timed(tally, kind, fn):
+    start = time.monotonic()
+    try:
+        fn()
+        tally.add(kind, True, time.monotonic() - start)
+    except Exception as error:  # noqa: BLE001 - counted, the phase goes on
+        tally.add(kind, False, time.monotonic() - start)
+        print(f"{kind} failed: {error}", file=sys.stderr)
+
+
+def page_view(state, opener):
+    req = urllib.request.Request(state["app"] + "/", headers={"User-Agent": BROWSER})
+    with opener.open(req, timeout=30) as resp:
+        if resp.status != 200:
+            raise RuntimeError(f"page {resp.status}")
+        resp.read()
+    beacon = urllib.request.Request(
+        state["app"] + "/_oxarium/e",
+        data=json.dumps({"name": "pageview", "path": "/"}).encode(),
+        method="POST",
+        headers={"User-Agent": BROWSER, "Origin": state["app"], "Content-Type": "text/plain"},
+    )
+    with opener.open(beacon, timeout=30) as resp:
+        if resp.status != 202:
+            raise RuntimeError(f"beacon {resp.status}")
+
+
+# Runs on the machine as root: the code of the newest mail to an address written after a moment.
+READ_CODE = """
+import email, os, re, sys
+folder, address, after = sys.argv[1], sys.argv[2].lower(), int(sys.argv[3])
+for name in sorted(os.listdir(folder), reverse=True):
+    if not name.endswith(".eml") or int(name.split("-")[0]) <= after:
+        continue
+    with open(os.path.join(folder, name), "rb") as f:
+        mail = email.message_from_bytes(f.read())
+    if address not in (mail.get("To") or "").lower():
+        continue
+    text = "".join(
+        (part.get_payload(decode=True) or b"").decode("utf-8", "replace")
+        for part in mail.walk()
+        if part.get_content_type() == "text/plain"
+    )
+    found = re.search(r"\\b(\\d{6})\\b", text)
+    print(found.group(1) if found else "")
+    break
+"""
+
+
+def newest_code(address, after_ms):
+    """The sign-in code mailed to `address` after `after_ms`, read over SSH (never printed)."""
+    out = subprocess.run(
+        ["ssh", "-i", os.environ["SSH_KEY"], "-p", "2222", "-o", "StrictHostKeyChecking=no",
+         "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "debian@127.0.0.1",
+         # ssh hands its arguments to the remote shell: each is quoted for it.
+         "sudo", "python3", "-I", "-B", "-c", shlex.quote(READ_CODE), shlex.quote(os.environ["MAIL_DIR"]),
+         shlex.quote(address), str(after_ms)],
+        capture_output=True, text=True, timeout=30,
+    ).stdout.strip()
+    return out if re.fullmatch(r"\d{6}", out) else None
+
+
+def end_user_sign_in(state, opener, email):
+    """An end user signs in with an emailed code through the project's API host."""
+
+    def post(path, body):
+        req = urllib.request.Request(
+            state["api_host"] + path,
+            data=json.dumps(body).encode(),
+            method="POST",
+            headers={"apikey": state["ref"], "Content-Type": "application/json", "User-Agent": BROWSER},
+        )
+        with opener.open(req, timeout=30) as resp:
+            return json.loads(resp.read() or b"{}")
+
+    asked = int(time.time() * 1000) - 1
+    post("/auth/v1/otp", {"email": email, "create_user": True})
+    code = wait("sign-in code", lambda: newest_code(email, asked), seconds=60, every=1)
+    session = post("/auth/v1/verify", {"email": email, "token": code, "type": "email"})
+    if not session.get("access_token"):
+        raise RuntimeError("no session")
+
+
+def api_call(state):
+    Client(state["token"]).call("GET", f"/v1/projects/{state['project']}")
+
+
+def meta():
+    Client().call("GET", "/v1/meta")
+
+
+def new_connection(state, opener):
+    req = urllib.request.Request(state["app"] + "/new", headers={"User-Agent": BROWSER})
+    with opener.open(req, timeout=30) as resp:
+        if resp.status != 200:
+            raise RuntimeError(f"page {resp.status}")
+        resp.read()
+
+
+def record(phases_path, name, start, end, tally):
+    with open(phases_path, "a") as f:
+        f.write(json.dumps({"phase": name, "start": start, "end": end, "requests": tally.summary()}) + "\n")
+
+
+def phase(kind, state_path, seconds, phases_path):
+    state = json.load(open(state_path))
+    tally = Tally()
+    start = time.time()
+    end = start + seconds
+    if kind == "quiet":
+        time.sleep(seconds)
+    elif kind == "normal":
+        opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls()))
+        # 35 a minute at random moments: an end-user sign-in every two minutes, an API call with
+        # the token about once a minute and a half, page views for the rest.
+        n = round(35 * seconds / 60)
+        sign_ins = [120.0 * i + random.uniform(0, 10) for i in range(int(seconds // 120))]
+        api_calls = max(1, round(seconds / 90))
+        others = sorted(random.uniform(0, seconds) for _ in range(n - len(sign_ins)))
+        kinds = ["page"] * (len(others) - api_calls) + ["api"] * api_calls
+        random.shuffle(kinds)
+        plan = sorted([(at, "sign_in") for at in sign_ins] + list(zip(others, kinds)))
+        work = {
+            "page": ("page_view", lambda: page_view(state, opener)),
+            "api": ("api_call", lambda: api_call(state)),
+        }
+        turn, running = 0, []
+        for at, what in plan:
+            time.sleep(max(0.0, start + at - time.time()))
+            if what == "sign_in":
+                email = state["visitors"][turn % len(state["visitors"])]
+                turn += 1
+                name, fn = "end_user_sign_in", lambda email=email: end_user_sign_in(state, opener, email)
+            else:
+                name, fn = work[what]
+            thread = threading.Thread(target=timed, args=(tally, name, fn))
+            thread.start()
+            running.append(thread)
+        time.sleep(max(0.0, end - time.time()))
+        # Every request is counted, also one still waiting for its answer or its code.
+        for thread in running:
+            thread.join(timeout=120)
+    elif kind == "load":
+        opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls()))
+        clients = {
+            "meta": meta,
+            "api_call": lambda: api_call(state),
+            "page_view": lambda: page_view(state, opener),
+            "new_connection": lambda: new_connection(state, opener),
+        }
+
+        def loop(kind, fn):
+            while time.time() < end:
+                timed(tally, kind, fn)
+
+        threads = [threading.Thread(target=loop, args=item) for item in clients.items()]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    record(phases_path, kind, start, time.time(), tally)
+    print(json.dumps({"phase": kind, "requests": tally.summary()}))
+
+
+def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "setup":
+        setup(sys.argv[2])
+    elif len(sys.argv) == 5 and sys.argv[1] in ("quiet", "normal", "load"):
+        phase(sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4])
+    else:
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()
