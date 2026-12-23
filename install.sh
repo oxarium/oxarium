@@ -437,6 +437,11 @@ precheck() {
   mem=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
   [ "$mem" -ge 900 ] || die "at least 900 MiB of memory is required ($mem MiB here)"
   [ ! -e /opt/oxarium/current ] || die "Oxarium is already installed here: use 'sh install.sh upgrade'"
+  # Its own containerd (the marker) may be left from an install cut short.
+  [ -f /etc/oxarium/.installed-containerd ] || for u in docker containerd k3s kubelet; do
+    ! systemctl cat "$u.service" >/dev/null 2>&1 ||
+      die "this server already runs containers ($u.service). Oxarium brings its own containerd and would break them: use a server of its own"
+  done
 }
 
 cmd_install() {

@@ -18,6 +18,8 @@ sudo sh install.sh
 1. **Checks the server:**
    - root, Linux on x86_64, systemd, Debian or Ubuntu (apt);
    - at least 900 MiB of memory (a container's memory limit counts);
+   - no Docker, containerd or Kubernetes on it: Oxarium brings its own containerd, which would
+     break their containers, so it needs a server of its own;
    - Oxarium not already installed.
 2. **Asks the questions below**, then shows a summary and asks once more before changing anything.
 3. **Downloads the release** for your choice of version (`--version`, default the latest). It
