@@ -31,6 +31,13 @@ python3 -I -B "$here/drive.py" setup state.json
 ref=$(jq -r .ref state.json)
 printf '127.0.0.1 web-%s.apps.%s\n127.0.0.1 %s.apps.%s\n' "$ref" "$DOMAIN" "$ref" "$DOMAIN" | sudo tee -a /etc/hosts >/dev/null
 
+# A site that does not work measures nothing: the run ends here, with what the machine says about it.
+if ! python3 -I -B "$here/drive.py" check state.json; then
+  vm 'sudo sh -c "tail -n 40 /var/log/oxarium-node/*.log; journalctl --no-pager -n 120 -u oxarium-node;
+    journalctl --no-pager -n 80 -u oxarium-backend; nft list ruleset"' > services.log 2>&1 || true
+  exit 1
+fi
+
 # The sampler runs as its own transient unit on the machine; it stops on SIGTERM.
 scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
   "$here/pss.py" debian@127.0.0.1:/tmp/pss.py

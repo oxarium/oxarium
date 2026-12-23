@@ -21,6 +21,7 @@ def fresh():
 
 def query():
     global conn
+    last = None
     for _ in range(2):
         try:
             if conn is None or conn.closed:
@@ -30,9 +31,9 @@ def query():
                 (n,) = cur.fetchone()
                 cur.execute("SELECT body FROM notes ORDER BY id DESC LIMIT 5")
                 return n, [r[0] for r in cur.fetchall()]
-        except psycopg.OperationalError:
-            conn = None
-    raise RuntimeError("database unreachable")
+        except psycopg.OperationalError as error:
+            conn, last = None, error
+    raise RuntimeError(f"database unreachable: {last}")
 
 
 def content(path):
@@ -45,8 +46,8 @@ class Page(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             n, notes = content(self.path)
-        except Exception as error:  # noqa: BLE001 - shown as a 503 page
-            self.send_error(503, str(error))
+        except Exception as error:  # noqa: BLE001 - the 503's text, which the driver prints
+            self.answer(503, "text/plain", " ".join(str(error).split()).encode())
             return
         items = "".join(f"<li>{html.escape(b)}</li>" for b in notes)
         body = (
@@ -54,8 +55,11 @@ class Page(BaseHTTPRequestHandler):
             '<script defer src="/_oxarium/a.js"></script>'
             f"<h1>Visit {n}</h1><ul>{items}</ul>"
         ).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.answer(200, "text/html", body)
+
+    def answer(self, status, kind, body):
+        self.send_response(status)
+        self.send_header("Content-Type", f"{kind}; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

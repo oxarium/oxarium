@@ -75,6 +75,11 @@ anything (`drive.py setup`). It then creates one project with:
 
 All traffic comes from the runner, through the machine's HTTPS edge only.
 
+Before anything is measured, each page of the site is opened once (`drive.py check`). When one does
+not answer within half a minute, the run ends there: it prints the site's own reason, and
+`services.log` in the artifact holds the newest log lines of the node agent, the routers and the
+control plane.
+
 ## The phases
 
 The sampler (`pss.py`) runs on the machine as root. Every 5 seconds it adds up the `Pss:` of

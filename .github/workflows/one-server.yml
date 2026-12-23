@@ -118,6 +118,7 @@ jobs:
             ${{ runner.temp }}/one-server/pss.jsonl
             ${{ runner.temp }}/one-server/phases.jsonl
             ${{ runner.temp }}/one-server/wakes.log
+            ${{ runner.temp }}/one-server/services.log
             ${{ runner.temp }}/one-server/parts.json
             ${{ runner.temp }}/one-server/images.txt
             ${{ runner.temp }}/one-server/machine.txt

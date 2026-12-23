@@ -5,6 +5,8 @@ edge only (with the installer's own CA; nothing is fetched without checking the 
   drive.py setup STATE.json      the admin signs in (with TOTP, as the API requires before it
                                  creates anything), one project with a database and a web app
                                  that reads it, analytics on, an API token for the token calls
+  drive.py check STATE.json      each page of the site once, before anything is measured: a site
+                                 that does not reach its database measures nothing
   drive.py quiet STATE.json SECONDS PHASES.jsonl
   drive.py normal STATE.json SECONDS PHASES.jsonl
                                  35 requests a minute at random moments: page views that read the
@@ -210,10 +212,12 @@ class Tally:
         self.by_kind = {}
 
     def add(self, kind, ok, seconds):
+        """Counts one request; how many of its kind failed so far."""
         with self.lock:
             k = self.by_kind.setdefault(kind, {"ok": 0, "failed": 0, "seconds": []})
             k["ok" if ok else "failed"] += 1
             k["seconds"].append(round(seconds, 4))
+            return k["failed"]
 
     def summary(self):
         out = {}
@@ -235,16 +239,22 @@ def timed(tally, kind, fn):
         fn()
         tally.add(kind, True, time.monotonic() - start)
     except Exception as error:  # noqa: BLE001 - counted, the phase goes on
-        tally.add(kind, False, time.monotonic() - start)
-        print(f"{kind} failed: {error}", file=sys.stderr)
+        # The first ones say why; the summary has their number.
+        if tally.add(kind, False, time.monotonic() - start) <= 3:
+            print(f"{kind} failed: {error}", file=sys.stderr)
 
 
 def visit(state, opener, path):
     req = urllib.request.Request(state["app"] + path, headers={"User-Agent": BROWSER})
-    with opener.open(req, timeout=60) as resp:
-        if resp.status != 200:
-            raise RuntimeError(f"page {resp.status}")
-        resp.read()
+    try:
+        with opener.open(req, timeout=60) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"page {resp.status}")
+            resp.read()
+    except urllib.error.HTTPError as error:
+        # The site answers with its reason, the edge with its own.
+        said = " ".join(error.read(2000).decode("utf-8", "replace").split())
+        raise RuntimeError(f"{path} {error.code}: {said[:400]}") from None
 
 
 def page_view(state, opener):
@@ -337,6 +347,27 @@ def record(phases_path, name, start, end, tally, **more):
 FIRST_VISITS = [("wake_app", "/plain"), ("wake_app_and_database", "/")]
 
 
+def check(state_path):
+    """Every page of the site must answer before anything is measured. The first answers are
+    printed: a page that only works later is a finding too."""
+    state = json.load(open(state_path))
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls()))
+    for path in ("/plain", "/", "/new"):
+        began, said = time.monotonic(), None
+        while True:
+            try:
+                visit(state, opener, path)
+                break
+            except Exception as error:  # noqa: BLE001 - shown, tried again for half a minute
+                if str(error) != said:
+                    said = str(error)
+                    print(f"check of the site: {said}", file=sys.stderr)
+                if time.monotonic() - began > 30:
+                    sys.exit(f"the site's page {path} does not work")
+                time.sleep(1)
+        print(f"{path} answers" + (f" after {time.monotonic() - began:.0f} s" if said else ""))
+
+
 def wake(state_path, visits, phases_path):
     """Times first visits: each one comes when the app and its database are asleep and, with the
     idle stop on, containerd is stopped. What fails is recorded, so the memory report still comes."""
@@ -370,6 +401,9 @@ def wake(state_path, visits, phases_path):
             began = time.monotonic()
             timed(tally, kind, lambda path=path: visit(state, opener, path))
             seen.append({"kind": kind, "seconds": round(time.monotonic() - began, 3), "containerd_stopped": stopped})
+            # The API hears of the wake a moment later. Until then it still says `sleeping`, and the
+            # next visit would find everything awake.
+            wait("the wake in the API", lambda: owner.call("GET", web)["status"] != "sleeping", seconds=60, every=1)
     except Exception as failure:  # noqa: BLE001 - recorded, and the run ends red after its report
         error = str(failure)
         print(f"wake failed: {error}", file=sys.stderr)
@@ -440,6 +474,8 @@ def phase(kind, state_path, seconds, phases_path):
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "setup":
         setup(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "check":
+        check(sys.argv[2])
     elif len(sys.argv) == 5 and sys.argv[1] in ("quiet", "normal", "load"):
         phase(sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4])
     elif len(sys.argv) == 5 and sys.argv[1] == "wake":
