@@ -1,0 +1,141 @@
+# One server with 1 GiB
+
+The workflow `one-server` (`.github/workflows/one-server.yml`, run by hand) installs Oxarium on a
+fresh virtual machine with 1 GiB of memory and measures how much of it every platform service
+uses while a small site runs on it. It is also the fresh-install gate of a release: if
+`install.sh` fails, the run fails and prints the installer's output.
+
+## The machine
+
+- A real virtual machine, not a container: QEMU with KVM on the GitHub runner, `-m 1024`, 2 vCPU,
+  a 20 GB disk, no swap (`vm.sh`).
+- The official Debian 13 cloud image from a dated folder of `cloud.debian.org`, checked against
+  its SHA-512 before it boots.
+- A NoCloud seed adds a throwaway SSH key for this run and nothing else.
+- The machine reaches the runner's loopback as `10.0.2.2` (QEMU user networking). The runner
+  reaches the machine's SSH, and its HTTPS edge on ports 443 and 80, through forwarded ports on
+  `127.0.0.1`.
+
+## The parts
+
+The parts come from the `release` workflows of the component repositories, run by hand on their
+`main` branch (`parts.sh`). Those dry runs publish nothing and keep their files as workflow
+artifacts. By default the newest successful dry run of each repository is used; the inputs of
+the workflow take run ids instead. Every file is checked against its `SHA256SUMS`.
+
+| Part | From |
+| --- | --- |
+| Control plane, self-host build | `oxarium/backend` |
+| Node agent and containerd | `oxarium/node` |
+| Postgres router | `oxarium/router` |
+| HTTP router | `oxarium/http-router` |
+| Console | `oxarium/dashboard` |
+
+A real server pulls three images from GHCR. Here they are built in the run from the same bytes
+and pulled by the machine from a registry that listens only on the runner's loopback:
+
+- the routers: the last stage of each repository's own `Dockerfile` at the dry run's commit,
+  with the dry run's binary in place of the build stage;
+- Postgres: `images/postgres` of `oxarium/node` at the node dry run's commit.
+
+The summary prints the digest of each image. The release is assembled with node's
+`dist/selfhost/make-release.sh`, as a tag does.
+
+## The install (the gate)
+
+`install.sh --from DIR --yes` with the default answers, timed (`gate.sh`). `--yes` cannot default
+three answers:
+
+| Answer | Here | Why |
+| --- | --- | --- |
+| Domain | `one-server.test` | The machine has no public name. |
+| Certificates | the installer's own self-signed CA | Let's Encrypt needs a name it can reach. The runner checks every certificate against that CA. |
+| Backups | Garage on the same machine (`--local-s3`) | No secrets are used, so there is no outside storage. Garage is listed apart, not in the total. |
+
+The admin account comes from `OXARIUM_ADMIN_*`, with a random password kept only in the run.
+The registry is passed with `--insecure-registry 10.0.2.2:5000`, so only those pulls use plain
+HTTP.
+
+**One setting differs from an install by hand:** mail is written to files on the machine
+(`MAIL_DIR`, the control plane's own option for tests) instead of being sent. The sign-in phase
+reads its codes from there over SSH. Nothing else is switched off or loosened for the
+measurement.
+
+## The site
+
+The admin account signs in with a second factor (TOTP), as the API requires before it creates
+anything (`drive.py setup`). It then creates one project with:
+
+- a database;
+- a web app (`site/`) that reads the database on every page and loads the analytics script;
+- analytics on;
+- end-user sign-in on (an emailed code, open sign-up);
+- an API token for the token calls.
+
+All traffic comes from the runner, through the machine's HTTPS edge only.
+
+## The phases
+
+The sampler (`pss.py`) runs on the machine as root. Every 5 seconds it adds up the `Pss:` of
+`/proc/<pid>/smaps_rollup` for all processes of each service.
+
+| Phase | Length | Traffic |
+| --- | --- | --- |
+| quiet | 10 min | none |
+| normal | 15 min | 35 requests a minute at random moments: page views that read the database and send their analytics event, an end-user sign-in every 2 minutes (four visitors in turn, as the control plane sends at most five codes an hour to one address; the first visit of each is a sign-up), an API call with the token about every 90 seconds |
+| load | 3 min | four clients in a loop, each waiting for its answer: the console's `/v1/meta`, an API call with the token, a page of the app, and a page that opens a new database connection for each request through the Postgres router |
+| after | 5 min | none |
+
+The Postgres router is never published outside the machine, so the load reaches it through the
+app. All traffic comes from one address, so in `load` the edge keeps only the first 60 analytics
+events a minute and drops the rest, as it does for any visitor.
+
+## The result
+
+The job summary has a table of the mean and highest PSS per service and phase, with the
+platform total and the targets beside them. It also gives the number of control-plane Postgres
+processes per phase. The targets fail nothing:
+
+- all platform services together: under 100 MB;
+- the control plane: under 10 MB;
+- every other Rust service: under 10 MB.
+
+A second table splits each service's PSS in `normal` into its parts from `smaps_rollup`:
+
+- `Pss_Anon`: heap and stacks, which stay;
+- `Pss_File`: program code and other mapped files, which the kernel can drop and read again;
+- `Pss_Shmem`: shared memory, such as Postgres' shared buffers.
+
+**When the run is red after the install:** a phase whose traffic failed is no measurement. The
+run ends red, after the report and the upload, when:
+
+- less than 95 % of any kind of request in `normal` was answered;
+- or the kernel killed a process for memory at any time.
+
+**Counted** (the platform): the control plane, its Postgres (all its processes), containerd, the
+node agent, and both routers.
+
+**Listed apart:** Garage, the user's app, the databases (the app's, and the Workspace DB of
+sign-in), the runtime shims, the system (systemd, journald, sshd, ...) and the sampler itself.
+
+The artifact `one-server-<run id>` holds:
+
+- `result.json`: every number, the commit and run of every part, and the image digests;
+- the raw samples (`pss.jsonl`) and the phases with their request counts (`phases.jsonl`);
+- the installer's output.
+
+## Not covered
+
+A real server pulls the three images from GHCR without a login. That can be tried only once the
+packages are public.
+
+## Repeating it
+
+Run the workflow from the Actions tab. It needs no secrets: the parts are downloaded with the
+run's own read-only token.
+
+- To compare two builds, pass their dry-run ids as inputs.
+- To measure the node agent stopping an idle containerd, set `containerd_idle_stop` to a number
+  of seconds; it is off by default.
+- To try a change of the workflow, shorten the phases with `phase_seconds`, for example
+  `60 180 30 60`. A short run is no measurement.
