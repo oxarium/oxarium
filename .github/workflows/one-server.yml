@@ -61,6 +61,10 @@ on:
       compare:
         description: "Instead of the memory phases, compare variants by speed: JSON, see tests/one-server/speed.py (empty = no)"
         required: false
+      profile_functions:
+        description: "The backend run was built with profile_generate: keep which of its functions ran (for oxarium/backend's hot-functions; no measurement)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -130,6 +134,10 @@ jobs:
           RUN_DASHBOARD: ${{ inputs.dashboard_run }}
         run: tests/one-server/parts.sh "$WORK"
 
+      - name: Let the control plane write which functions run
+        if: ${{ inputs.profile_functions }}
+        run: tests/one-server/profile.sh "$WORK" start
+
       - name: Install (the gate)
         run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
 
@@ -148,6 +156,19 @@ jobs:
       - name: Report
         if: ${{ !inputs.compare }}
         run: python3 -I -B tests/one-server/report.py "$WORK" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep which functions ran
+        if: ${{ inputs.profile_functions && !cancelled() }}
+        run: tests/one-server/profile.sh "$WORK" collect
+
+      - name: Keep the profile
+        if: ${{ inputs.profile_functions && !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: backend-profile-${{ github.run_id }}
+          path: ${{ runner.temp }}/one-server/profile/*.profraw
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Keep the results
         if: always()
@@ -179,8 +200,9 @@ jobs:
       # After the report and the upload, so that the numbers are kept: a phase whose traffic
       # failed (under 95 % ok in normal) or one in which the kernel killed something for memory is
       # no measurement, and the run ends red. The memory targets fail nothing.
+      # An instrumented control plane is slower: its numbers measure nothing.
       - name: Judge the measurement
-        if: ${{ !inputs.compare }}
+        if: ${{ !inputs.compare && !inputs.profile_functions }}
         run: |
           jq -e '.verdict.measured' "$WORK/result.json" >/dev/null || {
             jq -r '.verdict.reasons[] | "::error::" + .' "$WORK/result.json"
