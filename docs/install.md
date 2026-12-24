@@ -20,7 +20,8 @@ sudo sh install.sh
 ## Before you start
 
 - **A server of its own:** Debian 13 or 12, or Ubuntu 24.04 or 22.04, on x86_64, with at least 1 GB of
-  memory and no Docker on it.
+  memory and no Docker on it. A virtual machine (KVM) or hardware: a container-based one (LXC, OpenVZ)
+  has no kernel of its own.
 - **Three DNS A records** that point at its IPv4 address: `console.<domain>`, `*.apps.<domain>` and
   `*.auth.<domain>`. Oxarium does not listen on IPv6 yet.
   At Cloudflare set them to **DNS only** (the grey cloud): its free certificate
@@ -33,7 +34,7 @@ sudo sh install.sh
 ## What it does
 
 1. **Checks the server:**
-   - root, Linux on x86_64, systemd, Debian or Ubuntu (apt);
+   - root, Linux on x86_64 with a kernel of its own (no LXC, no OpenVZ), systemd, Debian or Ubuntu (apt);
    - at least 900 MiB of memory (a container's memory limit counts);
    - no Docker, containerd or Kubernetes on it: Oxarium brings its own containerd, which would
      break their containers, so it needs a server of its own;

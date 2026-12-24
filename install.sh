@@ -454,6 +454,10 @@ precheck() {
   [ "$(id -u)" = 0 ] || die "run as root: curl -fsSL .../install.sh | sudo sh"
   [ "$(uname -s)" = Linux ] || die "Linux only"
   [ "$(uname -m)" = x86_64 ] || die "x86_64 only for now"
+  # A container shares its host's kernel, which keeps the networks, firewall and sandboxes to itself.
+  kind=$(systemd-detect-virt --container 2>/dev/null) || kind=none
+  [ "$kind" = none ] ||
+    die "this server is a container ($kind) without a kernel of its own. Oxarium needs a virtual machine (KVM) or hardware"
   [ -d /run/systemd/system ] || die "systemd is required"
   command -v apt-get >/dev/null || die "Debian or Ubuntu is required (apt-get)"
   for c in curl tar sha256sum bash; do command -v "$c" >/dev/null || die "$c is required"; done

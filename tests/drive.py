@@ -198,6 +198,17 @@ def unattended():
     check(p.returncode != 0 and "OXARIUM_ACME_EMAIL" in p.stderr, "--yes with Let's Encrypt needs the ACME email")
 
 
+def container():
+    fake = "/usr/local/bin/systemd-detect-virt"
+    with open(fake, "w") as f:
+        f.write('#!/bin/sh\n[ "$1" = --container ] && echo lxc\n')
+    os.chmod(fake, 0o755)
+    out, code = Term(["sh", "/src/install.sh"], dict(os.environ)).rest()
+    os.remove(fake)
+    check(code != 0 and "is a container (lxc)" in out and "KVM" in out, "a container is refused, and why is said")
+    check("domain" not in out.lower() and not os.path.exists("/out/record.json"), "before any question")
+
+
 def uninstall():
     t = Term(["sh", "/src/install.sh", "uninstall", "--purge"], dict(os.environ))
     t.expect(r"Type 'delete everything' to go on: ")
@@ -213,5 +224,5 @@ def uninstall():
 
 
 if __name__ == "__main__":
-    {"interactive": interactive, "unattended": unattended, "uninstall": uninstall}[sys.argv[1]]()
+    {"container": container, "interactive": interactive, "unattended": unattended, "uninstall": uninstall}[sys.argv[1]]()
     sys.exit(1 if FAILS else 0)
