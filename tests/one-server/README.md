@@ -11,7 +11,9 @@ uses while a small site runs on it. It is also the fresh-install gate of a relea
   a 20 GB disk, no swap (`vm.sh`). The inputs `memory_mb` and `cpus` change the size; the target
   is a server with 1024 MiB.
 - The official Debian 13 cloud image from a dated folder of `cloud.debian.org`, checked against
-  its SHA-512 before it boots.
+  its SHA-512 before it boots. The input `os` takes instead Debian 12 (the same way), or Ubuntu
+  24.04 or 22.04 (a dated release folder of `cloud-images.ubuntu.com`, its SHA-256). Debian 13
+  is the one measured; the others are there to show that the install and the checks pass.
 - A NoCloud seed adds a throwaway SSH key for this run and nothing else.
 - The machine reaches the runner's loopback as `10.0.2.2` (QEMU user networking). The runner
   reaches the machine's SSH, and its HTTPS edge on ports 443 and 80, through forwarded ports on

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Boots the measured machine: a real virtual machine with 1 GiB of memory and 2 vCPUs (MEMORY_MB,
-# CPUS) on the runner's KVM, from the official Debian 13 cloud image (pinned by its dated folder and SHA-512),
-# with a disk of 20 GB (DISK_GB) and no swap. A NoCloud seed adds a throwaway SSH key and nothing else.
+# CPUS) on the runner's KVM, from an official cloud image (OS: debian13, the default and the one measured,
+# debian12, ubuntu2404 or ubuntu2204; each pinned by its dated folder and the checksum its folder publishes),
+# with a disk of 20 GB (DISK_GB) and no swap. A NoCloud seed adds the user debian with a throwaway SSH key and
+# nothing else, on every system.
 #
 #   tests/one-server/vm.sh WORKDIR
 #
@@ -14,9 +16,29 @@ work=${1:?usage: vm.sh WORKDIR}
 mkdir -p "$work"
 cd "$work"
 
-IMAGE_DIR=20261217-2695
-IMAGE=debian-13-genericcloud-amd64-$IMAGE_DIR.qcow2
-IMAGE_SHA512=95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42
+case "${OS:-debian13}" in
+  debian13)
+    IMAGE=debian-13-genericcloud-amd64-20261217-2695.qcow2
+    URL=https://cloud.debian.org/images/cloud/trixie/20261217-2695/$IMAGE
+    SUM=sha512sum CHECKSUM=95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42
+    ;;
+  debian12)
+    IMAGE=debian-12-genericcloud-amd64-20261217-2695.qcow2
+    URL=https://cloud.debian.org/images/cloud/bookworm/20261217-2695/$IMAGE
+    SUM=sha512sum CHECKSUM=13fdbdd402156a8ba32e985c5fdf25288d6be4e0adb24a99ae3201335d0ccc960cdb484dcb9378ed7706cf56f3294bba74a4e81e2def278f3e7881abbd16d368
+    ;;
+  ubuntu2404)
+    IMAGE=ubuntu-24.04-server-cloudimg-amd64.img
+    URL=https://cloud-images.ubuntu.com/releases/noble/release-20261213/$IMAGE
+    SUM=sha256sum CHECKSUM=ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2
+    ;;
+  ubuntu2204)
+    IMAGE=ubuntu-22.04-server-cloudimg-amd64.img
+    URL=https://cloud-images.ubuntu.com/releases/jammy/release-20261213/$IMAGE
+    SUM=sha256sum CHECKSUM=3b788f8261b332ecda073aae2d3eed458b54a824479c045a4902bc4861932143
+    ;;
+  *) echo "OS is not debian13, debian12, ubuntu2404 or ubuntu2204" >&2; exit 1 ;;
+esac
 
 # GitHub's Linux runners have /dev/kvm, readable by root only until a udev rule opens it.
 echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
@@ -31,8 +53,8 @@ sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
   qemu-system-x86 qemu-utils genisoimage >/dev/null
 
-curl -fsSL --retry 3 -o "$IMAGE" "https://cloud.debian.org/images/cloud/trixie/$IMAGE_DIR/$IMAGE"
-echo "$IMAGE_SHA512  $IMAGE" | sha512sum -c --quiet -
+curl -fsSL --retry 3 -o "$IMAGE" "$URL"
+echo "$CHECKSUM  $IMAGE" | "$SUM" -c --quiet -
 qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" disk.qcow2 "${DISK_GB:-20}G"
 
 # The throwaway key exists only for this run.

@@ -48,6 +48,11 @@ on:
         description: vCPUs of the machine (1 or 2)
         required: false
         default: "2"
+      os:
+        description: "The machine's system, an official cloud image (Debian 13 is the one measured)"
+        type: choice
+        options: [debian13, debian12, ubuntu2404, ubuntu2204]
+        default: debian13
       statement_cache:
         description: "Prepared statements a control-plane connection keeps (empty = the backend's default)"
         required: false
@@ -94,6 +99,7 @@ jobs:
       WAKE_VISITS: ${{ inputs.wake_visits || '10' }}
       MEMORY_MB: ${{ inputs.memory_mb || '1024' }}
       CPUS: ${{ inputs.cpus || '2' }}
+      OS: ${{ inputs.os || 'debian13' }}
       STATEMENT_CACHE: ${{ inputs.statement_cache }}
       DROP_CODE: ${{ inputs.drop_code || '0' }}
       DB_CONNECTIONS: ${{ inputs.db_connections }}
