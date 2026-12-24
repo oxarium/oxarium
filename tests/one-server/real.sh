@@ -36,7 +36,7 @@ results=real/results.jsonl
 : > "$results"
 note() { jq -cn "$@" >> "$results"; }   # one result per line, for real.json
 new_password
-site="" url=""   # set by serve_release (and version)
+version="" site="" url=""   # set by serve_release or published
 if [ -n "${PUBLISHED:-}" ]; then published "$PUBLISHED"; else serve_release "$repo"; fi
 export ADMIN_PASSWORD_FILE="$work/admin-password" SSH_KEY="$work/key"
 
