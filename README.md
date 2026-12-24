@@ -23,7 +23,7 @@
 </table>
 
 > [!NOTE]
-> **No release yet.** The install command works from the first one on. *Watch → Custom → Releases* tells you when.
+> **No release yet.** The install commands work from the first one on. *Watch → Custom → Releases* tells you when.
 
 ## What you get
 
@@ -73,6 +73,7 @@ curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.s
 It asks for the domain and an admin account. Deploy from your own machine:
 
 ```sh
+curl -fsSL https://github.com/oxarium/cli/releases/latest/download/install.sh | sh
 export OXA_API_URL=https://console.example.com
 oxa login && oxa link
 oxa deploy --image web=ghcr.io/you/web@sha256:…
