@@ -77,7 +77,11 @@ tmpfs grew by more than 10 MB (the release belongs on the disk, `/var/tmp`).
 
 After the site is deployed and before the phases, the machine restarts (`measure.sh`): the console,
 the site and its database must come back by themselves within 90 s, and transparent huge pages must
-still be `[madvise]`. Every memory number is from after that restart, a server's everyday state.
+still be `[madvise]`. Then, as a user would see it, the owner asks the console for a backup of the
+site's database: it must be listed with an end after the boot within 120 s (the server's own
+storage is back too), or the run is red with Garage's journal. Every memory number is from after
+that restart, a server's everyday state. The measurement is judged whenever it was reported, and
+the uninstall runs whenever the install went through, whatever the steps between said.
 
 At the very end `install.sh uninstall --purge` runs (`uninstall.sh`), while containerd rests. No
 process, unit, file, mount, network link, firewall table or user of Oxarium may be left, nor a

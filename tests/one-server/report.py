@@ -154,6 +154,8 @@ def main():
         "install_memory": json.loads(text(os.path.join(work, "install-memory.json"), "null") or "null"),
         # The machine's restart before the phases (measure.sh).
         "restart": json.loads(text(os.path.join(work, "restart.json"), "null") or "null"),
+        # A backup of the site's database after the restart (measure.sh).
+        "backup_after_restart": json.loads(text(os.path.join(work, "backup-after-restart.json"), "null") or "null"),
         "parts": json.loads(text(os.path.join(work, "parts.json"), "{}")),
         "images": images,
         "containerd_idle_stop_seconds": int(text(os.path.join(work, "idle-stop.txt"), "0") or 0),
@@ -216,7 +218,13 @@ def main():
         + ". "
         + (
             f"After a restart of the machine: the console in {result['restart']['console_s']} s, the site and its"
-            f" database in {result['restart']['site_s']} s, huge pages `{result['restart']['transparent_hugepage']}`;"
+            f" database in {result['restart']['site_s']} s, huge pages `{result['restart']['transparent_hugepage']}`"
+            + (
+                f", a backup of its database listed {result['backup_after_restart']['seconds']} s after asking"
+                if (result["backup_after_restart"] or {}).get("ok")
+                else ""
+            )
+            + ";"
             " every number below is from after it. "
             if result["restart"]
             else ""

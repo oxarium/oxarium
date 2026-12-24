@@ -33,6 +33,7 @@ until [ -n "$(vm 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null | grep -vx "$
 done
 ssh_s=$((SECONDS - start))
 vm 'sudo swapoff -a'
+booted=$(vm "date -d \"\$(uptime -s)\" +%s")   # the machine's clock: its backups carry its times
 until curl -fsS --max-time 5 --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null 2>&1; do
   [ $((SECONDS - start)) -lt 300 ] || break
   sleep 1
@@ -49,6 +50,16 @@ jq -n --argjson ssh "$ssh_s" --argjson console "$console_s" --argjson site "$sit
     ok: ($site <= 90 and $console <= 90 and ($thp | test("\\[madvise\\]")))}' > restart.json
 echo "after the restart: ssh in $ssh_s s, the console in $console_s s, the site and its database in $site_s s; huge pages: $thp"
 jq -e .ok restart.json >/dev/null || { echo "::error::the machine's restart: not back within 90 s, or huge pages not [madvise]"; exit 1; }
+# Backups work after the restart, as a user would see it: the owner asks the console for a backup of the
+# site's database, and it is listed with an end after the boot within 120 s (the server's own storage,
+# Garage with --local-s3, has to be back too).
+if python3 -I -B "$here/drive.py" backup state.json "$booted" > backup-after-restart.json; then
+  echo "a backup after the restart: $(jq -r '"\(.seconds) s, \(.backup), \(.size_bytes) bytes"' backup-after-restart.json)"
+else
+  echo "::error::no backup of the site's database within 120 s after the restart: $(jq -r .error backup-after-restart.json 2>/dev/null)"
+  vm 'sudo journalctl --no-pager -b -u oxarium-garage | tail -n 60; sudo ss -Hltnp | grep -i garage' || true
+  exit 1
+fi
 
 # The sampler runs as its own transient unit on the machine; it stops on SIGTERM.
 scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \

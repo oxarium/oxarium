@@ -28,6 +28,10 @@ edge only (with the installer's own CA; nothing is fetched without checking the 
                                  visitor waits for and a normal day does not do every minute: an
                                  end user signs up and in with a password, refreshes the session,
                                  reads and leaves it; the admin signs in, opens the console, leaves
+  drive.py backup STATE.json SINCE
+                                 as a user sees it after a restart of the machine: the owner asks
+                                 for a full backup of the site's database, which must be listed with
+                                 an end after SINCE (epoch seconds) within 120 s; prints the result
 
 env: DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA (the installer's ca.pem), APP_IMAGE
 (the web app as 10.0.2.2:5000/...@sha256:...), SSH_KEY (the machine's throwaway key), MAIL_DIR
@@ -35,6 +39,7 @@ env: DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA (the installer's ca.pem), APP_
 the runner and is not part of the artifact. Neither secrets, codes nor tokens are printed.
 """
 import base64
+import datetime
 import hashlib
 import hmac
 import http.cookiejar
@@ -553,6 +558,33 @@ def admin_in_console(state):
     owner.call("POST", "/v1/auth/logout")
 
 
+def backup(state_path, since):
+    state = json.load(open(state_path))
+    password = open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip()
+    owner = sign_in(os.environ["ADMIN_EMAIL"], password, state["totp_secret"])
+    path = f"/v1/databases/{state['database']}/backups"
+    start = time.time()
+
+    def asked():
+        # 409: a backup is running already, or the database is still waking; ask again.
+        return owner.call("POST", path, {}, expect=(202, 204, 409)) is None
+
+    def listed():
+        for b in owner.call("GET", path)["data"]:
+            if datetime.datetime.fromisoformat(b["finished_at"].replace("Z", "+00:00")).timestamp() > since:
+                return b
+        return None
+
+    try:
+        wait("backup asked", asked, seconds=120, every=5)
+        b = wait("backup listed", listed, seconds=max(1, 120 - (time.time() - start)), every=5)
+        print(json.dumps({"ok": True, "seconds": round(time.time() - start), "backup": b["name"],
+                          "finished_at": b["finished_at"], "size_bytes": b["size_bytes"]}))
+    except RuntimeError as error:
+        print(json.dumps({"ok": False, "seconds": round(time.time() - start), "error": str(error)}))
+        sys.exit(1)
+
+
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "setup":
         setup(sys.argv[2])
@@ -564,6 +596,8 @@ def main():
         wake(sys.argv[2], int(sys.argv[3]), sys.argv[4])
     elif len(sys.argv) == 3 and sys.argv[1] == "visitor":
         visitor(sys.argv[2])
+    elif len(sys.argv) == 4 and sys.argv[1] == "backup":
+        backup(sys.argv[2], int(sys.argv[3]))
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)

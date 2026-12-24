@@ -151,6 +151,7 @@ jobs:
         run: tests/one-server/profile.sh "$WORK" start
 
       - name: Install (the gate)
+        id: install
         run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
 
       - name: Compare by speed (the variants in turns)
@@ -166,6 +167,7 @@ jobs:
         run: tests/one-server/measure.sh "$WORK" "$GITHUB_WORKSPACE"
 
       - name: Report
+        id: report
         if: ${{ !inputs.compare }}
         run: python3 -I -B tests/one-server/report.py "$WORK" >> "$GITHUB_STEP_SUMMARY"
 
@@ -229,6 +231,7 @@ jobs:
             ${{ runner.temp }}/one-server/install-mem.txt
             ${{ runner.temp }}/one-server/release-server.log
             ${{ runner.temp }}/one-server/restart.json
+            ${{ runner.temp }}/one-server/backup-after-restart.json
             ${{ runner.temp }}/one-server/console.log
             ${{ runner.temp }}/one-server/speed/compare.json
             ${{ runner.temp }}/one-server/speed/speed.jsonl
@@ -242,8 +245,9 @@ jobs:
       # failed (under 95 % ok in normal) or one in which the kernel killed something for memory is
       # no measurement, and the run ends red. The memory targets fail nothing.
       # An instrumented control plane is slower: its numbers measure nothing.
+      # Whenever the measurement was reported, whatever the steps after it said.
       - name: Judge the measurement
-        if: ${{ !inputs.compare && !inputs.profile_functions }}
+        if: ${{ !inputs.compare && !inputs.profile_functions && !cancelled() && steps.report.outcome == 'success' }}
         run: |
           jq -e '.verdict.measured' "$WORK/result.json" >/dev/null || {
             jq -r '.verdict.reasons[] | "::error::" + .' "$WORK/result.json"
@@ -251,6 +255,7 @@ jobs:
           }
 
       # Last, because it takes the machine apart.
+      # Whenever the install went through, whatever the steps after it said.
       - name: Uninstall leaves nothing behind
-        if: ${{ !inputs.compare }}
+        if: ${{ !inputs.compare && !cancelled() && steps.install.outcome == 'success' }}
         run: tests/one-server/uninstall.sh "$WORK"
