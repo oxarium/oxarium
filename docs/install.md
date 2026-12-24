@@ -13,6 +13,17 @@ less install.sh
 sudo sh install.sh
 ```
 
+## Before you start
+
+- **A server of its own:** Debian 13 or 12, or Ubuntu 24.04 or 22.04, on x86_64, with at least 1 GB of
+  memory and no Docker on it.
+- **Three DNS records** that point at it: `console.<domain>`, `*.apps.<domain>` and `*.auth.<domain>`.
+  At Cloudflare set them to **DNS only** (the grey cloud): its free certificate
+  [covers one level of names](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/),
+  so `web.apps.<domain>` would have none behind its proxy.
+- **Ports 80 and 443 open** from the internet, in your provider's firewall too. Let's Encrypt asks on
+  port 80. With `ufw` on, the installer stops and prints the four commands that let Oxarium through.
+
 ## What it does
 
 1. **Checks the server:**
@@ -20,6 +31,7 @@ sudo sh install.sh
    - at least 900 MiB of memory (a container's memory limit counts);
    - no Docker, containerd or Kubernetes on it: Oxarium brings its own containerd, which would
      break their containers, so it needs a server of its own;
+   - no firewall that would cut the apps off (`ufw` without Oxarium's rules, `firewalld`);
    - Oxarium not already installed.
 2. **Asks the questions below**, then shows a summary and asks once more before changing anything.
 3. **Downloads the release** for your choice of version (`--version`, default the latest). It
@@ -34,11 +46,25 @@ sudo sh install.sh
      (`/etc/systemd/resolved.conf.d/oxarium.conf`): they answer name queries from the whole network
      on every address, and a server has no use for them; a file of yours that sorts after it wins;
    - starts the control plane and the node agent, and waits until the console answers through the
-     server's own HTTPS edge.
+     server's own HTTPS edge;
+   - with Let's Encrypt, waits for the console's certificate. When there is none, it prints what
+     Let's Encrypt said, and the install is complete all the same.
 5. **Creates your admin account and prints a health summary.**
 
 On a 1 GB server with a fast connection the whole run takes about a minute and a half (see
-[benchmarks](benchmarks.md#installing)).
+[benchmarks](benchmarks.md#installing)). A server that has just been created updates itself first; the
+installer waits for that and says so.
+
+### No certificate yet
+
+The self-signed one serves until Let's Encrypt has issued one, and browsers warn. The control plane
+asks again after 15 minutes, then less and less often, once a day at last. After you have fixed the DNS
+record or the firewall, ask at once:
+
+```sh
+sudo oxarium-install certificates          # every name, its certificate, and what went wrong
+sudo oxarium-install certificates --retry
+```
 
 ## The questions
 
