@@ -155,6 +155,8 @@ timer=$(vm 'systemctl is-active oxarium-platform-backup.timer' || true)
 jq -e '.app.failed == 0 and .app.tries > 0' "$out/probe.json" >/dev/null &&
   result "the app answered all through the upgrade" true "$(jq -c '{app: .app}' "$out/probe.json")" ||
   result "the app answered all through the upgrade" false "$(jq -c '{app: .app}' "$out/probe.json")"
+jq -e 'del(.app) | length > 0 and all(.[]; .tries > 0 and .failed == 0)' "$out/probe.json" >/dev/null && ok=true || ok=false
+result "so did the console and every sign-in" "$ok" "$(jq -c 'with_entries(select(.value.failed > 0))' "$out/probe.json")"
 py view state.json "$out/view-after.json" >/dev/null
 machine_view > "$out/machine-after.txt"
 if cmp -s "$out/view-before.json" "$out/view-after.json" && cmp -s "$out/machine-before.txt" "$out/machine-after.txt"; then
