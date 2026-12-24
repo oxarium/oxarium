@@ -126,6 +126,25 @@ sh install.sh uninstall --purge         # also removes them (asks you to type 'd
 
 `oxarium-install rollback` goes back one release.
 
+## The platform's own backup, and a lost server
+
+With a bucket, the server backs itself up every 10 minutes: the control-plane database and
+`/etc/oxarium/backend.env`, encrypted with the **recovery key** before they leave the server.
+The bucket and that key bring everything back; keep the key away from the server.
+
+```sh
+sudo oxarium-install recovery-key           # prints the key (OXR1-...)
+sudo oxarium-install recovery-key --new     # a new key; older backups are deleted after a backup with it
+sudo oxarium-install backup --now           # a backup now (also made before every upgrade)
+sudo oxarium-install backup --to <file>     # the same backup to a file (without a bucket)
+```
+
+On a fresh server, `sh install.sh restore` asks for the bucket and the key, opens the newest
+backup before it changes anything, shows what is in it and installs from it. `--at <time>` takes
+an older backup, `--file <path>` one from a disk. Unattended: `--yes` with
+`OXARIUM_RECOVERY_KEY_FILE` and the `OXARIUM_S3_*` variables of the bucket. Stop the old server
+if it still runs: its apps keep using its old databases.
+
 ## The image registry on this server
 
 `oxa deploy` builds your app with Docker on your own computer, or in GitHub Actions
