@@ -5,6 +5,10 @@
                                                    whoever may not push to the project
     registry.py images REGISTRY.json DEPLOYMENT    the images of a deployment, as JSON
     registry.py wait REGISTRY.json DEPLOYMENT      until the deployment is ready (exit 1 if it fails)
+    registry.py approve STATE.json REGISTRY.json DEPLOYMENT
+                                                   a token's deployment to production waits for a human:
+                                                   the deploy token may not approve it, the owner does;
+                                                   prints the result line (JSON)
 
 env: as drive.py (DOMAIN, CA, ADMIN_EMAIL, ADMIN_PASSWORD_FILE). REGISTRY.json holds tokens; it is
 written 0600, stays on the runner and is not part of the artifact. No token is printed.
@@ -198,6 +202,23 @@ def wait_ready(reg_path, deployment):
     sys.exit(0 if status == "ready" else 1)
 
 
+def approve(state_path, reg_path, deployment):
+    reg = json.load(open(reg_path))
+    me = owner(json.load(open(state_path)))
+    d = me.call("GET", f"/v1/deployments/{deployment}")
+    if d["status"] != "awaiting_approval":
+        print(json.dumps({"test": "a token's deployment to production waits for a human", "ok": False,
+                          "status": d["status"]}))
+        sys.exit(1)
+    # The token that deployed cannot approve its own deployment (humans only).
+    by_token = client(reg).call("POST", f"/v1/approvals/{d['approval_id']}/approve", {},
+                                expect=(200, 401, 403, 404, 409, 422))
+    me.call("POST", f"/v1/approvals/{d['approval_id']}/approve", {})
+    print(json.dumps({"test": "a token's deployment to production waits for a human; the token cannot approve it",
+                      "ok": by_token is None or by_token.get("status") != "approved"}))
+    sys.exit(0)
+
+
 def main():
     if len(sys.argv) == 4 and sys.argv[1] == "prepare":
         prepare(sys.argv[2], sys.argv[3])
@@ -207,6 +228,8 @@ def main():
         images(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 4 and sys.argv[1] == "wait":
         wait_ready(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 5 and sys.argv[1] == "approve":
+        approve(sys.argv[2], sys.argv[3], sys.argv[4])
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)

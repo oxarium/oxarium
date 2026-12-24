@@ -72,14 +72,27 @@ echo "== at rest before the first push"
 resting || { echo "the registry runs before anybody used it" >&2; exit 1; }
 note '{test: "at rest after the install", ok: true}'
 
+# `oxa deploy` with a token: production waits for a human's approval (API tokens cannot change
+# production directly), so `--wait` ends at awaiting_approval; the owner approves in the console
+# (registry.py approve, which also checks that the token cannot approve its own deployment).
+deploy() { # n
+  local out=registry/deploy-$1.json status
+  ox --json deploy --dir app --wait --timeout 20m > "$out" 2> "registry/deploy-$1.log" || true
+  status=$(jq -r '.status // empty' "$out" 2>/dev/null || true)
+  if [ "$status" = awaiting_approval ]; then
+    python3 -I -B "$here/registry.py" approve state.json registry-secrets.json "$(jq -r .id "$out")" >> "$results"
+    python3 -I -B "$here/registry.py" wait registry-secrets.json "$(jq -r .id "$out")"
+    status=ready
+  fi
+  [ "$status" = ready ] || { tail -n 30 "registry/deploy-$1.log" >&2; echo "deployment $1: ${status:-no answer}" >&2; exit 1; }
+}
+
 echo "== oxa deploy, a layer of $layer MiB"
 app one
 start=$SECONDS
-ox --json deploy --dir app --wait --timeout 20m > registry/deploy-1.json 2> registry/deploy-1.log ||
-  { tail -n 30 registry/deploy-1.log >&2; exit 1; }
+deploy 1
 seconds=$((SECONDS - start))
 first=$(jq -r .id registry/deploy-1.json)
-[ "$(jq -r .status registry/deploy-1.json)" = ready ] || { echo "deployment 1: $(jq -r .status registry/deploy-1.json)" >&2; exit 1; }
 kib=$(registry_kib)
 page one
 echo "built, pushed and live in $seconds s; the registry holds $kib KiB while it runs"
@@ -141,8 +154,7 @@ note --arg c "${cold[*]}" --arg w "${warm[*]}" --arg pc "$push_cold" --arg pw "$
 
 echo "== a collection after retention"
 app two
-ox --json deploy --dir app --wait --timeout 20m > registry/deploy-2.json 2> registry/deploy-2.log ||
-  { tail -n 30 registry/deploy-2.log >&2; exit 1; }
+deploy 2
 page two
 layers() { # image reference: its layer digests, one per line
   docker manifest inspect -v "$1" | jq -r 'if type == "array" then .[0] else . end | .OCIManifest // .SchemaV2Manifest | .layers[].digest'
