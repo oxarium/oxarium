@@ -97,13 +97,13 @@ Everything the installer asked as optional can be set later:
   ```sh
   oxa settings                                   # each group: unset, set here, or from backend.env
   oxa settings smtp --from 'Oxarium <login@example.com>' --url-file smtp-url.txt
-  oxa settings s3 --endpoint https://<account>.r2.cloudflarestorage.com --bucket backups \
-                  --access-key-id <id>             # asks for the secret key
+  oxa settings storage --endpoint https://<account>.r2.cloudflarestorage.com --bucket backups \
+                       --access-key-id <id>        # asks for the secret key
   oxa settings oauth --github-client-id <id>     # asks for the client secret
   oxa settings telegram --bot-username my_alerts_bot
   oxa settings analytics --mode off
   oxa settings test smtp                         # check what the server runs with now
-  oxa settings show s3
+  oxa settings show storage
   oxa settings forget telegram
   ```
 
@@ -112,14 +112,31 @@ Everything the installer asked as optional can be set later:
   requests wait during the restart instead of failing. A group set there is read-only for
   `oxa settings` until you remove its lines.
 
+## Connection pools
+
+An upgrade can replace the Postgres router. Connections that rest in your app's pool are closed then, and
+your driver opens new ones. Two drivers want a line for that:
+
+```js
+// node-postgres: without a listener the error of a resting connection ends the process
+pool.on('error', (err) => console.error('idle connection ended:', err.code, err.message));
+```
+
+```python
+# psycopg_pool: looks at a connection before your code gets it
+pool = ConnectionPool(conninfo, check=ConnectionPool.check_connection)
+```
+
 ## Backups and restore
 
 With object storage configured, every database is backed up daily (kept 7 days) and its WAL is
 archived every few minutes. You can restore it to any time in the last 7 days, or to a retained
 backup, into a new database or in place. Writes from the last few minutes before that time may
-not be archived yet. Restores run
-from the console or with `oxa db restore`. Without object storage there are no backups: add a bucket
-before you keep data you can't lose.
+not be archived yet. Restores run from the console or with `oxa db restore`.
+
+Without object storage databases run without backups, and the console shows no app logs. Set a bucket
+before you keep data you can't lose (`oxa settings storage`): within minutes every database has its
+first backup there, and logs show from then on.
 
 ### If the server is lost
 
@@ -152,7 +169,7 @@ journalctl -u oxarium-backend        # control plane
 journalctl -u oxarium-node           # node agent
 ```
 
-App and database logs are in the console.
+With object storage, app logs are in the console, a minute or two after your app wrote them.
 
 ## Uninstall
 

@@ -56,7 +56,7 @@ The installer's first question. It fills in the server's address, so Enter is an
   server's own; it then has a self-signed certificate, because Let's Encrypt cannot look in.
 
 From an address to a domain later: a backup of the server [restored](#the-platforms-own-backup-and-a-lost-server)
-under the new names, with `sh install.sh restore -- --domain example.com`.
+under the new names, with `sh install.sh restore -- --domain example.com`. It needs a bucket.
 
 ## What it does
 
@@ -114,7 +114,7 @@ use its own SMTP server for its sign-in mail, set in the console.
 | Your account | Email, name, password (at least 10 characters, typed twice, never shown) and the first workspace's name. This account owns the first workspace and runs the server. It sets up a second factor (TOTP) at first sign-in. | `OXARIUM_ADMIN_EMAIL`, `OXARIUM_ADMIN_NAME`, `OXARIUM_ADMIN_PASSWORD_FILE`, `OXARIUM_WORKSPACE_NAME` |
 | Certificates (with a domain) | 1. Let's Encrypt for the console, app and sign-in hosts (ports 80 and 443 reachable), with your email address as the contact; a self-signed certificate serves until they are issued. 2. Your own wildcard certificate. 3. Self-signed only. Without a domain it is 1, in a private network 3. | `OXARIUM_TLS` = `letsencrypt`, `files` or `self-signed`; `OXARIUM_ACME_EMAIL` for another contact; `OXARIUM_TLS_CERT`, `OXARIUM_TLS_KEY` |
 | Mail (optional) | SMTP host, port (465 TLS or 587 STARTTLS), user, password, from address. Without it, sign-in codes and invitations are not sent, and the admin signs in by password. | `OXARIUM_SMTP_URL_FILE` (a file holding `smtp://user:pass@host:587` or `smtps://…:465`), `OXARIUM_MAIL_FROM` |
-| Object storage (optional) | 1. Any S3-compatible bucket: Cloudflare R2, AWS S3, Backblaze B2, Wasabi, or your own S3 server. 2. Garage on this server ([below](#object-storage-on-this-server)). 3. Skip. Holds database backups, the WAL archive, and logs. Skipped, databases have **no backups**. | `OXARIUM_S3=local` for Garage, or `OXARIUM_S3_ENDPOINT`, `OXARIUM_S3_REGION` (default `auto`), `OXARIUM_S3_BUCKET`, `OXARIUM_S3_ACCESS_KEY_ID`, `OXARIUM_S3_SECRET_ACCESS_KEY_FILE`, `OXARIUM_S3_PREFIX`, `OXARIUM_S3_PATH_STYLE` |
+| Object storage (optional) | 1. Any S3-compatible bucket: Cloudflare R2, AWS S3, Backblaze B2, Wasabi, or your own S3 server. 2. Garage on this server ([below](#object-storage-on-this-server)). 3. Nowhere yet: databases run **without backups**, and the console shows no app logs. `oxa settings storage` adds a bucket any time; backups and logs then start by themselves. | `OXARIUM_S3=local` for Garage, or `OXARIUM_S3_ENDPOINT`, `OXARIUM_S3_REGION` (default `auto`), `OXARIUM_S3_BUCKET`, `OXARIUM_S3_ACCESS_KEY_ID`, `OXARIUM_S3_SECRET_ACCESS_KEY_FILE`, `OXARIUM_S3_PREFIX`, `OXARIUM_S3_PATH_STYLE` |
 | Console sign-in with GitHub or Google (optional) | Create an OAuth app with the callback URL the installer shows (`https://<console>/v1/auth/oauth/github/callback` or `…/google/callback`). | `OXARIUM_GITHUB_OAUTH_CLIENT_ID`, `OXARIUM_GITHUB_OAUTH_CLIENT_SECRET_FILE`, `OXARIUM_GOOGLE_OAUTH_CLIENT_ID`, `OXARIUM_GOOGLE_OAUTH_CLIENT_SECRET_FILE` |
 | Telegram alerts (optional) | A bot made with @BotFather: its token and username. | `OXARIUM_TELEGRAM_BOT_TOKEN_FILE`, `OXARIUM_TELEGRAM_BOT_USERNAME` |
 | Web analytics | **Embedded** (default): visitors, pages and referrers from hourly rollups inside the control plane, no raw events kept, a few MiB. **Full**: also the event explorer, funnels, retention, countries and devices, as one more service (about 50 MiB). **Off**. | `OXARIUM_ANALYTICS` = `embedded`, `full` or `off` |
@@ -184,7 +184,8 @@ newest backup before it changes anything, shows what is in it and installs from 
 an older backup, `--file <path>` one from a disk. Names made of the old server's address are made of the new
 one's; a domain's records have to be pointed at it. Unattended: `--yes` with
 `OXARIUM_RECOVERY_KEY_FILE` and the `OXARIUM_S3_*` variables of the bucket. Stop the old server
-if it still runs: its apps keep using its old databases.
+if it still runs: its apps keep using its old databases. What they wrote in their last five minutes
+may be missing on the new one, since databases send their changes to the bucket every five minutes.
 
 ## The image registry on this server
 
@@ -237,7 +238,8 @@ regularly, or move to a bucket at a provider later.
 
 Backups belong off the server. A bucket at a provider is the simplest way to get that. If you run
 your own S3-compatible server elsewhere, any of them works through the first storage choice (with
-path style).
+path style). Over the internet it needs an `https://` endpoint; `http://` is taken for one in your own
+network.
 
 Choosing a self-hosted S3 server in 2026:
 

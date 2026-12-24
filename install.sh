@@ -210,6 +210,7 @@ is_private() {
   case "$1" in
     0.* | 10.* | 127.* | 169.254.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].*) return 0 ;;
     100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*) return 0 ;;
+    ::1 | [fF][cCdD]*:* | [fF][eE][89abAB]*:*) return 0 ;;
   esac
   return 1
 }
@@ -310,6 +311,52 @@ dns_check() { # domain
 ARGS_FILE=""
 arg() { for x in "$@"; do printf '%s\n' "$x" >> "$ARGS_FILE"; done; }
 
+# What is wrong with a bucket's endpoint; nothing for a good one. What the apps print goes there as it is,
+# so on the internet it takes HTTPS.
+endpoint_fault() { # url
+  case "$1" in
+    https://?*) return 0 ;;
+    http://?*) ;;
+    *) printf 'It starts with https:// (http:// for a bucket in your own network).'; return 0 ;;
+  esac
+  h=${1#http://} h=${h%%/*}
+  case "$h" in "["*) h=${h#"["} h=${h%%"]"*} ;; *) h=${h%%:*} ;; esac
+  for a in $(getent ahosts "$h" 2>/dev/null | awk '{print $1}' | sort -u); do
+    is_private "$a" || { printf '%s is on the internet and needs https:// (http:// is for a bucket in your own network).' "$h"; return 0; }
+  done
+}
+bucket_args() {
+  arg --s3-endpoint "$s3_endpoint" --s3-region "$s3_region" --s3-bucket "$s3_bucket" \
+    --s3-access-key-id "$s3_key" --s3-secret-access-key-file "$WORK/s3-secret"
+  [ -z "$s3_prefix" ] || arg --s3-prefix "$s3_prefix"
+}
+# The bucket of an install or a restore: asked for, or from the environment.
+ask_bucket() {
+  while :; do
+    ask_required s3_endpoint "Endpoint URL (e.g. https://<account>.r2.cloudflarestorage.com)" "${OXARIUM_S3_ENDPOINT:-}"
+    fault=$(endpoint_fault "$s3_endpoint")
+    [ -n "$fault" ] || break
+    outln "  $fault"
+  done
+  ask_required s3_region "Region" "${OXARIUM_S3_REGION:-auto}"
+  ask_required s3_bucket "Bucket" "${OXARIUM_S3_BUCKET:-}"
+  ask_required s3_key "Access key id" "${OXARIUM_S3_ACCESS_KEY_ID:-}"
+  ask_secret "$WORK/s3-secret" "Secret access key (not shown)"
+  ask s3_prefix "Prefix inside the bucket (empty: none; e.g. oxarium/)" "${OXARIUM_S3_PREFIX:-}"
+  bucket_args
+  if yes_no "Path-style addressing (MinIO, Garage, Ceph; not R2 or AWS)?" n; then arg --s3-path-style; fi
+}
+env_bucket() {
+  s3_endpoint=$OXARIUM_S3_ENDPOINT s3_region=${OXARIUM_S3_REGION:-auto} s3_prefix=${OXARIUM_S3_PREFIX:-}
+  s3_bucket=${OXARIUM_S3_BUCKET:?set OXARIUM_S3_BUCKET}
+  s3_key=${OXARIUM_S3_ACCESS_KEY_ID:?set OXARIUM_S3_ACCESS_KEY_ID}
+  fault=$(endpoint_fault "$s3_endpoint")
+  [ -z "$fault" ] || die "OXARIUM_S3_ENDPOINT: $fault"
+  secret_env OXARIUM_S3_SECRET_ACCESS_KEY_FILE "$WORK/s3-secret" "the S3 secret key"
+  bucket_args
+  case "${OXARIUM_S3_PATH_STYLE:-false}" in true | 1) arg --s3-path-style ;; esac
+}
+
 secret_env() { # name-of-file-var target prompt-for-error
   eval "f=\${$1:-}"
   [ -n "$f" ] || die "$3: set $1 (a file holding it)"
@@ -324,7 +371,7 @@ questions() {
   ask_account
   ask_certificates
 
-  SUMMARY_MAIL=later SUMMARY_S3="later (until then databases have none)" SUMMARY_OAUTH="" SUMMARY_TG=""
+  SUMMARY_MAIL=later SUMMARY_S3="later (until then no backups and no app logs)" SUMMARY_OAUTH="" SUMMARY_TG=""
   analytics=embedded
   outln ""; outln "-- Optional --"
   outln "Mail, backups to a bucket, sign-in with GitHub or Google, Telegram alerts, more web analytics."
@@ -455,28 +502,19 @@ ask_extras() {
   fi
 
   # Object storage.
-  outln ""; outln "-- Object storage (database backups, WAL archive, point-in-time restore) --"
+  outln ""; outln "-- Object storage (database backups and app logs) --"
   choose s3_choice "Where should backups go?" 1 \
     "An S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, Wasabi, ...)" \
     "On this server (Garage): backups work, but they are lost with this server's disk" \
-    "Skip: no backups (add a bucket later)"
+    "Nowhere yet: databases run without backups, and the console shows no app logs"
   if [ "$s3_choice" = 1 ]; then
-    ask_required s3_endpoint "Endpoint URL (e.g. https://<account>.r2.cloudflarestorage.com)" "${OXARIUM_S3_ENDPOINT:-}"
-    ask_required s3_region "Region" "${OXARIUM_S3_REGION:-auto}"
-    ask_required s3_bucket "Bucket" "${OXARIUM_S3_BUCKET:-}"
-    ask_required s3_key "Access key id" "${OXARIUM_S3_ACCESS_KEY_ID:-}"
-    ask_secret "$WORK/s3-secret" "Secret access key (not shown)"
-    ask s3_prefix "Prefix inside the bucket (empty: none; e.g. oxarium/)" "${OXARIUM_S3_PREFIX:-}"
-    arg --s3-endpoint "$s3_endpoint" --s3-region "$s3_region" --s3-bucket "$s3_bucket" \
-      --s3-access-key-id "$s3_key" --s3-secret-access-key-file "$WORK/s3-secret"
-    [ -z "$s3_prefix" ] || arg --s3-prefix "$s3_prefix"
-    if yes_no "Path-style addressing (MinIO, Garage, Ceph; not R2 or AWS)?" n; then arg --s3-path-style; fi
+    ask_bucket
     SUMMARY_S3="$s3_bucket at $s3_endpoint"
   elif [ "$s3_choice" = 2 ]; then
     arg --local-s3
     SUMMARY_S3="Garage on this server (copy backups off it, or move to a bucket elsewhere later)"
   else
-    outln "  Without object storage your databases have no backups, WAL archive or restore."
+    outln "  Add a bucket any time with 'oxa settings storage': backups and app logs start by themselves."
   fi
 
   # Optional extras.
@@ -551,15 +589,9 @@ answers_from_env() {
     [ -z "${OXARIUM_S3_ENDPOINT:-}" ] || die "OXARIUM_S3=local or OXARIUM_S3_ENDPOINT, not both"
     arg --local-s3
   elif [ -n "${OXARIUM_S3_ENDPOINT:-}" ]; then
-    secret_env OXARIUM_S3_SECRET_ACCESS_KEY_FILE "$WORK/s3-secret" "the S3 secret key"
-    arg --s3-endpoint "$OXARIUM_S3_ENDPOINT" --s3-region "${OXARIUM_S3_REGION:-auto}" \
-      --s3-bucket "${OXARIUM_S3_BUCKET:?set OXARIUM_S3_BUCKET}" \
-      --s3-access-key-id "${OXARIUM_S3_ACCESS_KEY_ID:?set OXARIUM_S3_ACCESS_KEY_ID}" \
-      --s3-secret-access-key-file "$WORK/s3-secret"
-    [ -z "${OXARIUM_S3_PREFIX:-}" ] || arg --s3-prefix "$OXARIUM_S3_PREFIX"
-    case "${OXARIUM_S3_PATH_STYLE:-false}" in true | 1) arg --s3-path-style ;; esac
+    env_bucket
   else
-    say "No OXARIUM_S3_ENDPOINT (or OXARIUM_S3=local): databases get no backups."
+    say "No OXARIUM_S3_ENDPOINT (or OXARIUM_S3=local): databases run without backups, and the console shows no app logs."
   fi
   if [ -n "${OXARIUM_GITHUB_OAUTH_CLIENT_ID:-}" ]; then
     secret_env OXARIUM_GITHUB_OAUTH_CLIENT_SECRET_FILE "$WORK/github-secret" "the GitHub client secret"
@@ -676,28 +708,11 @@ cmd_restore() {
   if [ "$INTERACTIVE" = true ]; then
     outln ""; outln "-- Restore Oxarium from its backup --"
     ask_secret "$WORK/recovery.key" "Recovery key (OXR1-..., not shown)"
-    if [ -z "$file" ]; then
-      ask_required s3_endpoint "Bucket endpoint URL" "${OXARIUM_S3_ENDPOINT:-}"
-      ask_required s3_region "Region" "${OXARIUM_S3_REGION:-auto}"
-      ask_required s3_bucket "Bucket" "${OXARIUM_S3_BUCKET:-}"
-      ask_required s3_key "Access key id" "${OXARIUM_S3_ACCESS_KEY_ID:-}"
-      ask_secret "$WORK/s3-secret" "Secret access key (not shown)"
-      ask s3_prefix "Prefix inside the bucket (empty: none)" "${OXARIUM_S3_PREFIX:-}"
-      arg --s3-endpoint "$s3_endpoint" --s3-region "$s3_region" --s3-bucket "$s3_bucket" \
-        --s3-access-key-id "$s3_key" --s3-secret-access-key-file "$WORK/s3-secret"
-      [ -z "$s3_prefix" ] || arg --s3-prefix "$s3_prefix"
-      if yes_no "Path-style addressing (MinIO, Garage, Ceph; not R2 or AWS)?" n; then arg --s3-path-style; fi
-    fi
+    [ -n "$file" ] || ask_bucket
   else
     secret_env OXARIUM_RECOVERY_KEY_FILE "$WORK/recovery.key" "the recovery key"
     if [ -n "${OXARIUM_S3_ENDPOINT:-}" ]; then
-      secret_env OXARIUM_S3_SECRET_ACCESS_KEY_FILE "$WORK/s3-secret" "the S3 secret key"
-      arg --s3-endpoint "$OXARIUM_S3_ENDPOINT" --s3-region "${OXARIUM_S3_REGION:-auto}" \
-        --s3-bucket "${OXARIUM_S3_BUCKET:?set OXARIUM_S3_BUCKET}" \
-        --s3-access-key-id "${OXARIUM_S3_ACCESS_KEY_ID:?set OXARIUM_S3_ACCESS_KEY_ID}" \
-        --s3-secret-access-key-file "$WORK/s3-secret"
-      [ -z "${OXARIUM_S3_PREFIX:-}" ] || arg --s3-prefix "$OXARIUM_S3_PREFIX"
-      case "${OXARIUM_S3_PATH_STYLE:-false}" in true | 1) arg --s3-path-style ;; esac
+      env_bucket
     else
       [ -n "$file" ] || die "set OXARIUM_S3_ENDPOINT (and the other OXARIUM_S3_* of the bucket), or give --file"
     fi

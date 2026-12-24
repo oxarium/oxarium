@@ -31,6 +31,19 @@ other() { ssh "${ssh_b[@]}" debian@127.0.0.1 "$@"; }
 # common.sh's functions for the second machine.
 on_b() { (cd b && SSH_PORT=2223 && . "$repo/tests/one-server/common.sh" && "$@"); }
 failed=0
+kept=""
+keep_log() { # a, b, or again (the first machine, started again): what its services wrote goes into the artifact,
+  # without a secret in it
+  [[ " $kept " != *" $1 "* ]] || return 0
+  kept+=" $1"
+  if [ "$1" = b ]; then on_b server_log "$out/server-b.log"; else server_log "$out/server-$1.log"; fi
+  python3 -I -B "$repo/tests/one-server/check.py" secrets "$out/server-$1.log" "$out/results.jsonl" || failed=1
+}
+ended() { # a run that stopped early keeps them too
+  keep_log a
+  [ ! -d b ] || keep_log b
+}
+trap ended EXIT
 result() { # test ok(true/false) [json of more]
   local more=${3:-}
   [ -n "$more" ] || more='{}'
@@ -167,7 +180,7 @@ upgrade() {
   jq -e '.app.failed == 0 and .app.tries > 0' "$out/probe.json" >/dev/null && ok=true || ok=false
   result "the app answered all through the upgrade" "$ok" "$(jq -c '{app: .app}' "$out/probe.json")"
   jq -e 'del(.app) | length > 0 and all(.[]; .tries > 0 and .failed == 0)' "$out/probe.json" >/dev/null && ok=true || ok=false
-  result "so did the console and every sign-in" "$ok" "$(jq -c 'with_entries(select(.value.failed > 0))' "$out/probe.json")"
+  result "so did the console, every sign-in and every request of a signed-in user" "$ok" "$(jq -c 'with_entries(select(.value.failed > 0))' "$out/probe.json")"
   py view state.json "$out/view-after.json" >/dev/null
   machine_view > "$out/machine-after.txt"
   if cmp -s "$out/view-before.json" "$out/view-after.json" && cmp -s "$out/machine-before.txt" "$out/machine-after.txt"; then
@@ -188,6 +201,7 @@ grep platform-backup "$out/status-a.txt" || true
 vm 'sudo oxarium-install recovery-key 2>/dev/null' > recovery.key
 grep -q '^OXR1-' recovery.key || { echo "no recovery key from the first machine" >&2; exit 1; }
 vm 'sudo oxarium-install backup --now' > "$out/backup-now.log" 2>&1
+keep_log a
 kill -9 "$(cat qemu.pid)"
 # Out of reach of everything here; it comes back only to start again beside the second one.
 mkdir -p lost && mv disk.qcow2 lost/disk.qcow2
@@ -304,6 +318,7 @@ domain_gate() {
       "{\"seconds_after_start\": $after_again, \"superseded\": \"$superseded\", \"written_after\": \"$written\"}"
   fi
   times+=("old server started again until it stopped its backups|$after_again")
+  keep_log again
 }
 
 address_gate() {
@@ -334,6 +349,7 @@ address_gate() {
 times=()
 [ -z "$upgrade_s" ] || times+=("upgrade (install.sh upgrade, whole)|$upgrade_s")
 if at_address; then address_gate; else domain_gate; fi
+keep_log b
 
 {
   echo "### Recover: a lost server at $reached"

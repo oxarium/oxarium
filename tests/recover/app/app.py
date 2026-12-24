@@ -1,5 +1,6 @@
 """The recover gate's app. GET / answers, as JSON, the sha256 of its secret variable (never the value),
-the number of rows in `notes` and a checksum over all of them; GET /plain answers without the database."""
+the number of rows in `notes`, a checksum over all of them and where the platform says that its users sign
+in; GET /plain answers without the database."""
 
 import hashlib
 import http.server
@@ -25,6 +26,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "secret_sha256": hashlib.sha256(SECRET.encode()).hexdigest() if SECRET else "",
                     "rows": rows,
                     "checksum": checksum,
+                    "sign_in": os.environ.get("OXARIUM_AUTH_ISSUER", ""),
                 }
             self.answer(200, json.dumps(body).encode(), "application/json")
         except Exception as error:  # noqa: BLE001 - the reason goes to the caller

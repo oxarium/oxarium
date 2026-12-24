@@ -10,6 +10,8 @@
 #   mail_to_files       the control plane writes mail to files on the machine instead of sending it
 #   private_net         the machine gets a provider's private network where the platform's would be
 #   left                what of Oxarium is on the machine, one line each (nothing after a refused install)
+#   server_log FILE     what Oxarium's services wrote, for whoever reads a red run; `check.py secrets FILE …`
+#                       looks through it before it goes into an artifact
 #
 # env: DOMAIN, MAIL_DIR (mail_to_files); SSH_PORT (2222; 2223 for the second machine of vm.sh); CONSOLE, the
 #      console's host: a name (console.$DOMAIN unless set) or the machine's address
@@ -126,4 +128,13 @@ for d in /opt/oxarium /etc/oxarium /etc/oxarium-node /var/lib/oxarium /var/lib/o
 done
 true
 LEFT
+}
+
+server_log() { # file
+  ssh "${ssh_opts[@]}" -o ConnectTimeout=10 debian@127.0.0.1 'sudo sh -s' > "$1" 2>&1 <<'LOG' || true
+journalctl --no-pager -o short-iso-precise -u 'oxarium-*' -u 'postgresql@*' -u containerd
+for f in /var/log/oxarium-node/*.log; do
+  [ ! -f "$f" ] || { echo "==> $f"; tail -n 5000 "$f"; }
+done
+LOG
 }

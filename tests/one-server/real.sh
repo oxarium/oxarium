@@ -27,10 +27,14 @@
 # - First try: refused because of the firewall before any question, nothing left behind; then the
 #   commands it printed, as printed.
 # - The install, typed (real.py), while a process holds apt's and dpkg's locks for 45 s from its start.
+# - With only Enter there is no bucket: it is set after the tour of the console with `oxa settings
+#   storage` (later.py), and the databases that exist, the app's logs and the platform's backup follow.
 # - Then: the certificates of the console, an app (site.sh) and the workspace's sign-in host verify
 #   against Pebble's root and name exactly their host; the app reaches the internet and its database with
-#   the firewall on; the platform's database is UTF8 with C.UTF-8; all of it again after a restart of the
-#   machine. With nftables also after a reload of its rules, which deletes everybody's first.
+#   the firewall on; a line that the app prints is found in the console's logs (check.py); the platform's
+#   database is UTF8 with C.UTF-8; all of it again after a restart of the machine. With nftables also after
+#   a reload of its rules, which deletes everybody's first.
+# - At the end, also of a red run: what the services wrote (real/server.log), without a password, key or token.
 # Results in real/ (real.json, summary.md, the installer's output; no secrets).
 set -euo pipefail
 work=${1:?usage: real.sh WORKDIR REPO_ROOT}
@@ -44,6 +48,15 @@ mkdir -p real
 results=real/results.jsonl
 : > "$results"
 note() { jq -cn "$@" >> "$results"; }   # one result per line, for real.json
+only_enter() { at_address && [ -z "${NAT:-}" ]; }   # the install without a bucket (real.py)
+kept=false
+keep_log() { # once: what the services wrote goes into the artifact, without a secret in it
+  if $kept; then return 0; fi
+  kept=true
+  server_log real/server.log
+  python3 -I -B "$here/check.py" secrets real/server.log "$results" || true
+}
+trap keep_log EXIT
 new_password
 version="" site="" url=""   # set by serve_release or published
 if [ -n "${PUBLISHED:-}" ]; then published "$PUBLISHED"; else serve_release "$repo"; fi
@@ -362,7 +375,11 @@ SQL
   note --arg w "$1" --arg f "$wall" --arg said "$stands" '{test: ($f + " still refuses the rest, " + $w), ok: ($said != ""), said: $said}'
   echo "$1: internet, database, encoding ($encoding), packet size of the apps' network ${mtus% }, $wall: $stands"
 }
+app_logs() { # when: what the app prints is in the console's logs, wherever the storage is
+  python3 -I -B "$here/check.py" logs state.json "$results" "$1" || true
+}
 checks "after the install"
+only_enter || app_logs "after the install"   # without a bucket there are none yet (later.py)
 if [ "$wall" = nftables ]; then
   # A reload begins with `flush ruleset`, which deletes the platform's rules too: they have to be back.
   vm 'sudo systemctl reload nftables'
@@ -401,6 +418,23 @@ browser pages "the console in a browser: every page it links to"
 echo "the installer's list of certificates:"
 vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-before-restart.txt || true
 
+if only_enter; then
+  echo "== the bucket that comes later: from the runner, with oxa"
+  if [ -n "${PUBLISHED:-}" ]; then   # as its page says, each part with a version of its own
+    oxa_version=$(sed -n 's/^cli=//p' "$repo/release/components/$version")
+    curl -fsSL "https://github.com/oxarium/cli/releases/download/v${oxa_version:-$version}/install.sh" | OXA_INSTALL_DIR="$work/laptop-bin" sh
+    oxa=laptop-bin/oxa
+  else
+    oxa=$(find parts/cli -type f -name 'oxa-*-x86_64-unknown-linux-musl' | head -n 1)
+    chmod +x "$oxa"
+  fi
+  vm 'sudo cat /usr/local/sbin/oxarium-install' > installer.sh
+  "$repo/tests/recover/bucket.sh" "$work" "$work/installer.sh"
+  later=true
+  python3 -I -B "$here/later.py" state.json "$results" "$oxa" 2>&1 | tee real/later.txt || later=false
+  note --argjson ok "$later" --arg said "$(tail -n 3 real/later.txt)" '{test: "the bucket that comes later: looked at to the end", ok: $ok, said: $said}'
+fi
+
 echo "== a restart of the machine"
 boot=$(vm 'cat /proc/sys/kernel/random/boot_id')
 vm 'sudo systemctl reboot' || true
@@ -426,8 +460,10 @@ done
 note --argjson ok "$back" --argjson s "$(( $(date +%s) - restarted ))" \
   '{test: "the app and its database answer again after the restart (seconds after the console)", ok: $ok, seconds: $s}'
 checks "after the restart"
+app_logs "after the restart"
 echo "the installer's list of certificates after the restart:"
 vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-after-restart.txt || true
+keep_log
 
 jq -s '{tests: ., ok: (map(.ok) | all)}' "$results" > real/real.json
 {
