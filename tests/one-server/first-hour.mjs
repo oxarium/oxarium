@@ -296,38 +296,78 @@ await step('a project', async () => {
 	await settled();
 });
 
-/** A token for the laptop, made where the console says: Settings, API tokens. Once. */
-let laptopToken = '';
+/** The scopes deploying needs (the card's form ticks them; the API's token for later steps has them). */
+const DEPLOY_SCOPES = ['projects:read', 'deployments:read', 'deployments:write', 'logs:read'];
+/** Step 5's token, made in the console; the later steps use it, or the API's when step 5 failed. */
+let stepToken = '';
 let apiAddress = '';
-async function makeToken() {
-	if (laptopToken) return laptopToken;
-	if (!/\/tokens/.test(page.url())) {
-		await page.goto(base);
-		await settled();
-		if (!(await navigate(/^Settings/))) return deadEnd('no settings in the workspace') && '';
-		if (!(await press(/tokens/i))) return deadEnd('the settings have no tokens') && '';
-		await page.waitForURL(/tokens/, { timeout: 60_000 }).catch(() => {});
-		await settled();
+
+/**
+ * A token as somebody makes it on the page the card's link opened: the form as it comes (open, or
+ * opened with its own button), "Create token", the token from the sheet. The script ticks no box;
+ * a box that deploying needs and the form left empty is a dead end, then ticked (once it may be)
+ * and checked.
+ */
+async function consoleToken(s) {
+	let sheet = visible(page.getByRole('dialog'));
+	if ((await sheet.count()) === 0) {
+		deadEnd('the link does not open the form for a token');
+		if (!(await press(/^Create (a )?token/))) return deadEnd('the tokens page has no "Create token"') && '';
+		await page.getByRole('dialog').waitFor({ timeout: 60_000 }).catch(() => {});
+		sheet = visible(page.getByRole('dialog'));
 	}
-	await press(/^Create token/);
-	const sheet = page.getByRole('dialog');
-	await sheet.getByLabel('Name').fill('laptop');
-	for (const scope of ['deployments:write', 'projects:write']) {
+	const name = sheet.getByLabel('Name');
+	if ((await name.count()) > 0 && !(await name.inputValue())) {
+		deadEnd('the form names no token');
+		await name.fill('oxa');
+	}
+	s.permissions_for = (await sheet.getByRole('radio', { checked: true }).allTextContents().catch(() => [])).map((t) => t.trim());
+	for (const scope of DEPLOY_SCOPES) {
 		const box = sheet.locator('label', { hasText: scope }).getByRole('checkbox');
-		// Only what is not ticked yet: a click on a ticked scope takes it away again.
-		if ((await box.count()) > 0 && (await box.isEnabled()) && (await box.getAttribute('aria-checked')) !== 'true') {
-			await box.click();
-			current.clicks += 1;
+		if ((await box.count()) === 0) {
+			deadEnd(`the form offers no \`${scope}\``);
+			continue;
 		}
+		if ((await box.getAttribute('aria-checked')) === 'true') continue;
+		deadEnd(`the form leaves \`${scope}\` empty`);
+		await box.and(page.locator(':enabled')).waitFor({ timeout: 15_000 }).catch(() => {});
+		await box.click();
+		current.clicks += 1;
+		await page.waitForTimeout(200);
+		if ((await box.getAttribute('aria-checked')) !== 'true') deadEnd(`\`${scope}\` cannot be ticked`);
 	}
-	await press(/^Create token/, sheet);
-	const token = (await copied(visible(page.getByRole('dialog').getByRole('button', { name: /^Copy/ })).first())) || '';
+	s.scopes = [];
+	for (const box of await sheet.getByRole('checkbox', { checked: true }).all())
+		s.scopes.push(((await box.locator('xpath=ancestor::label[1]').textContent()) ?? '').trim().split(/\s/)[0]);
+	if (!(await press(/^Create token/, sheet))) return deadEnd('the form has no "Create token"') && '';
+	const copy = visible(page.getByRole('dialog').getByRole('button', { name: /^Copy/ })).first();
+	await copy.waitFor({ timeout: 60_000 }).catch(() => {});
+	const token = (await copied(copy).catch(() => '')) || '';
+	if (!token) return deadEnd('the sheet shows no token to copy') && '';
 	secrets.push(token);
+	const login = page.getByTestId('token-login');
+	s.sheet_login = (await login.count()) > 0 ? hide(((await login.first().textContent()) ?? '').trim()) : null;
+	if (!s.sheet_login) deadEnd('the sheet does not show the sign-in line with the token');
 	await press(/^Done/, page.getByRole('dialog'));
-	const api = await copied(visible(main().getByRole('button', { name: 'Copy the API address' })).first()).catch(() => '');
+	const api = await copied(visible(main().getByRole('button', { name: 'Copy the API address' })).first(), false).catch(() => '');
 	noteAddresses('the tokens page', [api]);
 	apiAddress = api;
-	laptopToken = token;
+	stepToken = token;
+	return token;
+}
+
+/** A token by the API with what deploying needs: for the later steps when step 5 made none. */
+async function apiToken() {
+	const me = await page.request.get(`${base}/v1/me`).then((r) => r.json()).catch(() => null);
+	const workspace = me?.workspaces?.[0]?.id;
+	if (!workspace) return '';
+	const made = await page.request.post(`${base}/v1/workspaces/${workspace}/tokens`, {
+		headers: { Origin: base },
+		data: { name: 'outside', scopes: DEPLOY_SCOPES, expires_in_days: 1 }
+	});
+	if (!made.ok()) return '';
+	const token = (await made.json()).token ?? '';
+	if (token) secrets.push(token);
 	return token;
 }
 /** `oxa` on the laptop from the run's parts: what somebody downloads when nothing else works. */
@@ -371,14 +411,22 @@ await step('the app deployed, with the lines the console shows', async (s) => {
 	// 2. The sign-in line, with a token from where the card leads.
 	let ran;
 	if (login) {
-		const tokens = visible(main().getByRole('link', { name: /tokens/i }));
+		const tokens = visible(main().getByRole('link', { name: /token/i }));
 		if ((await tokens.count()) > 0) {
+			s.token_link = ((await tokens.first().textContent()) ?? '').trim();
 			await tokens.first().click();
 			current.clicks += 1;
 			await page.waitForURL(/tokens/, { timeout: 60_000 }).catch(() => {});
 			await settled();
-		} else deadEnd('the project page does not say where a token comes from');
-		const token = await makeToken();
+		} else {
+			deadEnd('the project page does not say where a token comes from');
+			await page.goto(base);
+			await settled();
+			if (!(await navigate(/^Settings/)) || !(await press(/tokens/i))) return deadEnd('no tokens page') && false;
+			await page.waitForURL(/tokens/, { timeout: 60_000 }).catch(() => {});
+			await settled();
+		}
+		const token = await consoleToken(s);
 		if (!token) return false;
 		ran = laptopRuns(login.value, 'console: the project page, line 2', { input: `${token}\n` });
 		if (ran.status !== 0) deadEnd(`\`${login.value}\` ends with: ${ran.out.split('\n').pop()}`);
@@ -387,7 +435,12 @@ await step('the app deployed, with the lines the console shows', async (s) => {
 	ran = laptopRuns(deploy.value, 'console: the project page');
 	if (!login && !sent(ran) && /log ?in|token/i.test(ran.out)) {
 		deadEnd('`oxa` asks for a login; the project page does not say how to get a token');
-		const token = await makeToken();
+		await page.goto(base);
+		await settled();
+		if (!(await navigate(/^Settings/)) || !(await press(/tokens/i))) return deadEnd('no tokens page') && false;
+		await page.waitForURL(/tokens/, { timeout: 60_000 }).catch(() => {});
+		await settled();
+		const token = await consoleToken(s);
 		if (!token) return false;
 		const advice = /`(oxa login[^`]*)`/.exec(ran.out)?.[1] ?? 'oxa login';
 		ran = laptopRuns(advice, "oxa's own message", { input: `${token}\n` });
@@ -412,8 +465,10 @@ await step('the app deployed, with the lines the console shows', async (s) => {
  */
 async function deployFromOutside(s) {
 	if (!hasOxa()) oxaFromOutside('`oxa` from the run\'s parts, because an earlier step did not install it');
-	const token = await makeToken();
-	if (!token) return false;
+	// Step 5's token when it made one; else one by the API that can deploy, so that this step shows its own faults.
+	const token = stepToken || (await apiToken());
+	if (!token) return outside('no token for the deploy from outside') && false;
+	if (!stepToken) outside(`a token by the API with ${DEPLOY_SCOPES.join(' ')}, because step 5 made none`);
 	shell(`oxa login --api-url ${base}`, { input: `${token}\n` });
 	const id = project.split('/').pop();
 	const ran = shell(`oxa link ${id} && oxa deploy --env production`);
@@ -489,6 +544,20 @@ await step('a database that the app uses', async (s) => {
 	return s.app_says === 'database: 42';
 });
 
+/** Seconds until the workspace's sign-in is on (its API says `ready`), or null after ten minutes. */
+async function signInOn() {
+	const began = Date.now();
+	const me = await page.request.get(`${base}/v1/me`).then((r) => r.json()).catch(() => null);
+	const workspace = me?.workspaces?.[0]?.id;
+	if (!workspace) return null;
+	while (Date.now() - began < 600_000) {
+		const auth = await page.request.get(`${base}/v1/workspaces/${workspace}/auth`).then((r) => r.json()).catch(() => null);
+		if (auth?.enabled && auth?.state === 'ready') return Math.round((Date.now() - began) / 1000);
+		await page.waitForTimeout(5_000);
+	}
+	return null;
+}
+
 await step("sign-in for the app's users", async (s) => {
 	await page.goto(base + project);
 	await settled();
@@ -506,6 +575,11 @@ await step("sign-in for the app's users", async (s) => {
 		}
 		if ((await visible(page.getByRole('dialog')).count()) > 0) await press(/^(Turn on|Set up|Save)/, page.getByRole('dialog'));
 	}
+	// Turning on takes a while (the workspace's sign-in service starts): no link is opened before it is on.
+	s.on_after_s = await signInOn();
+	if (s.on_after_s === null) deadEnd('sign-in is not on after 10 minutes');
+	await page.goto(base + here);
+	await settled();
 	const login = visible(main().getByRole('link', { name: /sign-in page|login/i }));
 	const lines = await copyables();
 	noteAddresses('the sign-in page', lines.map((l) => l.value));
@@ -526,6 +600,8 @@ await step("sign-in for the app's users", async (s) => {
 });
 
 await step('a domain of its own', async (s) => {
+	// A domain is for a service with an address: the app of step 5 (or 6, from outside).
+	if (!deployed) return deadEnd('no service to give a domain: the app was not deployed') && false;
 	await page.goto(base + project);
 	await settled();
 	// Domains are a tab of Compute.
@@ -534,6 +610,13 @@ await step('a domain of its own', async (s) => {
 	await page.waitForURL(/domains/, { timeout: 60_000 }).catch(() => {});
 	await settled();
 	if (!/domains/.test(page.url()) && !(await navigate(/^Domains/))) await press(/^Domains/);
+	// "Add domain" comes once the environment's service has its address.
+	const add = visible(main().getByRole('button', { name: /^Add domain/ }));
+	for (let i = 0; i < 12 && (await add.count()) === 0; i++) {
+		await page.waitForTimeout(10_000);
+		await page.reload();
+		await settled();
+	}
 	if (!(await press(/^Add domain/))) return deadEnd('the domains page offers no new domain') && false;
 	// A name of one's own that leads to this server: on a server at an address, a nip.io name of it.
 	const own = `shop-${randomBytes(3).toString('hex')}.${address || '127.0.0.1'}.nip.io`;
