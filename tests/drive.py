@@ -85,6 +85,8 @@ def server(own, seen=""):
 esac''',
         "getent": f'''case "$2" in
   *.nip.io) echo "$2" | sed -E 's/.*[^0-9]([0-9]+)-([0-9]+)-([0-9]+)-([0-9]+)[.]nip[.]io$/\\1.\\2.\\3.\\4 STREAM/' ;;
+  localhost) echo "127.0.0.1 STREAM localhost" ;;
+  *:* | [0-9]*.[0-9]*.[0-9]*.[0-9]*) echo "$2 STREAM $2" ;;
   *) echo "{seen or own} STREAM $2" ;;
 esac
 case "$2" in console.example.org) echo "192.0.2.9 STREAM"; echo "2001:db8::9 STREAM" ;; esac''',
@@ -191,7 +193,9 @@ def interactive():
     step(r"Password \(not shown\): ", SECRETS["smtp"])
     step(r"From address .*?: ", "")
     step(r"Choose \[1\]: ", "1")
-    step(r"Endpoint URL .*?: ", "https://acct.r2.cloudflarestorage.com")
+    step(r"Endpoint URL .*?\): ", "acct.r2.cloudflarestorage.com")
+    step(r"starts with https://.*?Endpoint URL .*?\): ", "http://1.1.1.1:9000")
+    step(r"1\.1\.1\.1 is on the internet and needs https://.*?Endpoint URL .*?\): ", "https://acct.r2.cloudflarestorage.com")
     step(r"Region \[auto\]: ", "")
     step(r"Bucket: ", "backups")
     step(r"Access key id: ", "AKID1")
@@ -300,6 +304,15 @@ def unattended():
     check(val("--advertise-address") == "10.1.2.3", "options after -- reach oxarium-install")
     check("--s3-path-style" in a and "--acme-email" not in a, "path style on, no ACME with self-signed")
     check(SECRETS["admin"] not in p.stdout + p.stderr, "no secret in the output")
+    for plain, fine in (("http://10.0.0.5:9000", True), ("http://[fd00::5]:9000", True), ("http://localhost:9000", True),
+                        ("http://1.1.1.1:9000", False), ("http://[2606:4700::1111]:9000", False), ("s3.example.net", False)):
+        p = run(**{**s3, "OXARIUM_S3_ENDPOINT": plain}, **own)
+        if fine:
+            a, val, _ = record()
+            check(p.returncode == 0 and val("--s3-endpoint") == plain, f"a bucket at {plain} is taken")
+        else:
+            check(p.returncode != 0 and "OXARIUM_S3_ENDPOINT: " in p.stderr and "https://" in p.stderr
+                  and not os.path.exists("/out/record.json"), f"a bucket at {plain} is refused before anything is installed")
     p = run(OXARIUM_S3="local", **own)
     a, val, _ = record()
     check(p.returncode == 0 and "--local-s3" in a and not any(x.startswith("--s3-") for x in a),
@@ -410,7 +423,7 @@ def restore():
         seen.append(t.expect(prompt))
         t.send(answer)
     step(r"Recovery key \(OXR1-\.\.\., not shown\): ", key)
-    step(r"Bucket endpoint URL: ", "https://acct.r2.cloudflarestorage.com")
+    step(r"Endpoint URL .*?\): ", "https://acct.r2.cloudflarestorage.com")
     step(r"Region \[auto\]: ", "")
     step(r"Bucket: ", "backups")
     step(r"Access key id: ", "AKID1")
