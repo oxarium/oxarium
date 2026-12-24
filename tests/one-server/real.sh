@@ -174,14 +174,13 @@ fi
 
 # The certificates are checked against Pebble's root, the edge's other names against the installer's CA.
 curl -fsS --cacert pebble/ca.pem https://127.0.0.1:15000/roots/0 > pebble-root.pem
-curl -fsS --cacert pebble/ca.pem https://127.0.0.1:15000/intermediates/0 > pebble-intermediate.pem
 vm 'sudo cat /etc/oxarium/tls/ca.pem' > installer-ca.pem
 cat installer-ca.pem pebble-root.pem > ca.pem
 export CA="$work/ca.pem"
-certified() { # name: its certificate verifies against Pebble's root and names exactly it
+certified() { # name: its certificate, with the intermediate that the edge sends, verifies against Pebble's root and names exactly it
   local shown san
   shown=$(openssl s_client -connect 127.0.0.1:443 -servername "$1" -verify_hostname "$1" -verify_return_error \
-    -CAfile pebble-root.pem -untrusted pebble-intermediate.pem </dev/null 2>/dev/null) || return 1
+    -CAfile pebble-root.pem </dev/null 2>/dev/null) || return 1
   san=$(openssl x509 -noout -ext subjectAltName <<<"$shown" 2>/dev/null | tail -n +2 | tr -d ' ')
   [ "$san" = "DNS:$1" ]
 }
