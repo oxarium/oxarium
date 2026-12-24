@@ -120,6 +120,7 @@ Coolify, Dokploy and CapRover run your apps; Supabase is the backend behind them
 | What separates an app from the server | gVisor sandbox | container | container | container | container |
 | Postgres connection pooler | yes | – | – | – | yes |
 | Restore a database to a point in time | last 7 days | no | – | – | with WAL-G, set up by you |
+| Backup of the platform itself, for a lost server | not yet | to S3 | to S3 | a file to download | up to you |
 | Sign-in for your app's users | yes | as an extra app | as an extra app | as an extra app | yes, more methods |
 | Payments for your app's users | yes | as an extra app | as an extra app | as an extra app | – |
 | Visitor analytics | yes | from the proxy's log | request list | from the web server's log | – |

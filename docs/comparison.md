@@ -31,6 +31,7 @@ Something wrong or out of date? Please [open an issue](https://github.com/oxariu
 | Connection pooler for Postgres | yes | – | – | – | [yes](https://supabase.com/docs/guides/self-hosting/accessing-postgres) |
 | Scheduled backups to S3 | daily, and the WAL every few minutes | [yes](https://coolify.io/docs/databases/backups) | [yes, not for Redis](https://docs.dokploy.com/docs/core/databases/backups) | [settings only](https://caprover.com/docs/data-persistence/backup-data) | [up to you](https://supabase.com/docs/guides/self-hosting) |
 | Restore to a point in time | any moment of the last 7 days | [no](https://coolify.io/docs/databases) | – | – | [with WAL-G, set up by you](https://supabase.com/features/database-backups) |
+| Backup of the platform itself, for the day the server is lost | not yet, [by hand](usage.md#if-the-server-is-lost) | [daily, with a copy on S3](https://coolify.io/docs/core/backup-and-recovery/instance-backup) | [scheduled, to S3](https://docs.dokploy.com/docs/core/backups) | [a file to download](https://caprover.com/docs/server/backup) | [up to you](https://supabase.com/docs/guides/self-hosting) |
 | File storage, realtime | not yet | as ready-made apps | as ready-made apps | as ready-made apps | [yes](https://supabase.com/docs/guides/self-hosting/docker) |
 
 ## For the users of your app
