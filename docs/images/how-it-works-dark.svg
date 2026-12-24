@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 498" width="760" height="498" role="img" aria-labelledby="t d" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif">
+<title id="t">What runs on an Oxarium server</title>
+<desc id="d">Visitors, you, your CI and AI agents reach the HTTP router. It passes requests to your apps, each in a gVisor sandbox, and to the control plane, which has a Postgres of its own. Both reach your databases, one for each environment, through the Postgres router. Backups and the write-ahead log go to your S3 bucket. The node agent starts, stops and limits apps, databases and routers.</desc>
+<rect x="0.5" y="56.5" width="759" height="386" rx="10" fill="#151b23" stroke="#3d444d"/>
+<text x="20.0" y="81.0" font-size="13" font-weight="600" fill="#f0f6fc" text-anchor="start">Your server</text>
+<rect x="588" y="71" width="10" height="10" rx="2" fill="#e0744f"/>
+<text x="604.0" y="81.0" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">Oxarium</text>
+<rect x="676" y="71" width="10" height="10" rx="2" fill="#4a9be0"/>
+<text x="692.0" y="81.0" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">yours</text>
+<rect x="100" y="0.5" width="190" height="32" rx="16" fill="none" stroke="#3d444d"/>
+<text x="195.0" y="21.5" font-size="13" font-weight="400" fill="#f0f6fc" text-anchor="middle">Visitors</text>
+<rect x="460" y="0.5" width="210" height="32" rx="16" fill="none" stroke="#3d444d"/>
+<text x="565.0" y="21.5" font-size="13" font-weight="400" fill="#f0f6fc" text-anchor="middle">You, your CI, AI agents</text>
+<rect x="20" y="96" width="720" height="42" rx="6" fill="#212830" stroke="#3d444d"/>
+<rect x="36" y="112.0" width="10" height="10" rx="2" fill="#e0744f"/>
+<text x="54.0" y="122.0" font-size="14" font-weight="600" fill="#f0f6fc" text-anchor="start">HTTP router</text>
+<text x="151.0" y="122.0" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">TLS and certificates, HTTP/2, WebSockets; wakes a sleeping app</text>
+<rect x="20" y="160" width="350" height="60" rx="6" fill="#212830" stroke="#3d444d"/>
+<rect x="36" y="174.0" width="10" height="10" rx="2" fill="#4a9be0"/>
+<text x="54.0" y="184.0" font-size="14" font-weight="600" fill="#f0f6fc" text-anchor="start">Your apps</text>
+<text x="54.0" y="204.0" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">each in a gVisor sandbox of its own</text>
+<rect x="390" y="160" width="350" height="60" rx="6" fill="#212830" stroke="#3d444d"/>
+<rect x="406" y="174.0" width="10" height="10" rx="2" fill="#e0744f"/>
+<text x="424.0" y="184.0" font-size="14" font-weight="600" fill="#f0f6fc" text-anchor="start">Control plane</text>
+<text x="424.0" y="204.0" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">console, API, sign-in, payments, analytics</text>
+<rect x="20" y="242" width="470" height="60" rx="6" fill="#212830" stroke="#3d444d"/>
+<rect x="36" y="256.0" width="10" height="10" rx="2" fill="#e0744f"/>
+<text x="54.0" y="266.0" font-size="14" font-weight="600" fill="#f0f6fc" text-anchor="start">Postgres router</text>
+<text x="54.0" y="286.0" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">pools connections; wakes a sleeping database</text>
+<rect x="510" y="242" width="230" height="60" rx="6" fill="#212830" stroke="#3d444d"/>
+<rect x="526" y="256.0" width="10" height="10" rx="2" fill="#e0744f"/>
+<text x="544.0" y="266.0" font-size="14" font-weight="600" fill="#f0f6fc" text-anchor="start">Its own Postgres</text>
+<text x="544.0" y="286.0" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">accounts, projects, settings</text>
+<rect x="20" y="324" width="720" height="42" rx="6" fill="#212830" stroke="#3d444d"/>
+<rect x="36" y="340.0" width="10" height="10" rx="2" fill="#4a9be0"/>
+<text x="54.0" y="350.0" font-size="14" font-weight="600" fill="#f0f6fc" text-anchor="start">Your databases</text>
+<text x="175.9" y="350.0" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">a Postgres 18 for each environment, previews too</text>
+<rect x="200" y="388" width="540" height="42" rx="6" fill="#212830" stroke="#3d444d"/>
+<rect x="216" y="404.0" width="10" height="10" rx="2" fill="#e0744f"/>
+<text x="234.0" y="414.0" font-size="14" font-weight="600" fill="#f0f6fc" text-anchor="start">Node agent</text>
+<text x="327.6" y="414.0" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">starts, stops and limits apps, databases and both routers</text>
+<rect x="20" y="465" width="330" height="32" rx="16" fill="none" stroke="#3d444d"/>
+<text x="185.0" y="486.0" font-size="13" font-weight="400" fill="#f0f6fc" text-anchor="middle">Your S3 bucket: encrypted backups and WAL</text>
+<path d="M195 33V88" stroke="#656c76" stroke-width="1.5" fill="none"/><path d="M190.5 87h9l-4.5 7z" fill="#656c76"/>
+<path d="M565 33V88" stroke="#656c76" stroke-width="1.5" fill="none"/><path d="M560.5 87h9l-4.5 7z" fill="#656c76"/>
+<path d="M195 138V152" stroke="#656c76" stroke-width="1.5" fill="none"/><path d="M190.5 151h9l-4.5 7z" fill="#656c76"/>
+<path d="M565 138V152" stroke="#656c76" stroke-width="1.5" fill="none"/><path d="M560.5 151h9l-4.5 7z" fill="#656c76"/>
+<path d="M195 220V234" stroke="#656c76" stroke-width="1.5" fill="none"/><path d="M190.5 233h9l-4.5 7z" fill="#656c76"/>
+<path d="M440 220V234" stroke="#656c76" stroke-width="1.5" fill="none"/><path d="M435.5 233h9l-4.5 7z" fill="#656c76"/>
+<path d="M625 220V234" stroke="#656c76" stroke-width="1.5" fill="none"/><path d="M620.5 233h9l-4.5 7z" fill="#656c76"/>
+<path d="M195 302V316" stroke="#656c76" stroke-width="1.5" fill="none"/><path d="M190.5 315h9l-4.5 7z" fill="#656c76"/>
+<path d="M110 366V457" stroke="#656c76" stroke-width="1.5" fill="none"/><path d="M105.5 456h9l-4.5 7z" fill="#656c76"/>
+</svg>
