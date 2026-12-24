@@ -140,6 +140,13 @@ def site(path):
             owner.call("GET", f"/v1/environments/{env['id']}/database")
         ),
     )
+    # Before the deployment: the app gets the address of the sign-in pages among its variables.
+    owner.call(
+        "PUT",
+        f"/v1/workspaces/{workspace}/auth",
+        {"enabled": True, "signup": "open", "methods": {"email_code": False, "password": True}},
+    )
+    drive.wait("sign-in", lambda: owner.call("GET", f"/v1/workspaces/{workspace}/auth")["state"] == "ready", 600)
     migration = open(os.path.join(HERE, "app", "0001_notes.sql")).read()
     deployment = owner.call(
         "POST",
@@ -161,12 +168,6 @@ def site(path):
         return d if d["status"] == "ready" else None
 
     drive.wait("deployment", live, seconds=900)
-    owner.call(
-        "PUT",
-        f"/v1/workspaces/{workspace}/auth",
-        {"enabled": True, "signup": "open", "methods": {"email_code": False, "password": True}},
-    )
-    drive.wait("sign-in", lambda: owner.call("GET", f"/v1/workspaces/{workspace}/auth")["state"] == "ready", 600)
 
     state = {
         "workspace": workspace,
@@ -404,6 +405,11 @@ def restored(path, out):
         sid = console_session(state)
         check("the console admin signs in", me(sid) == 200)
         state["console_cookie"] = sid
+        s, auth = request(f"{CONSOLE}/v1/workspaces/{state['workspace']}/auth", headers={"Cookie": f"__Host-sid={sid}"})
+        issuer = auth.get("issuer", "") if s == 200 and isinstance(auth, dict) else ""
+        given = body.get("sign_in") if good else None
+        check("the app has the address of the sign-in pages under the server's names",
+              issuer.endswith(f".auth.{drive.DOMAIN}") and given == issuer, f"{given}, the console says {issuer}")
     except RuntimeError as error:
         check("the console admin signs in", False, str(error)[:200])
 

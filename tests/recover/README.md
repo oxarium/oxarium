@@ -17,7 +17,8 @@ database with 5000 rows, the app (`app/`: it answers the sha256 of its secret, t
 rows), an end user with a password, an unused refresh token and a console session kept, a backup of both databases in
 the bucket. Every restore is timed from its start until the app has answered, has answered with all its rows and its
 secret, and the end user has signed in. Checked after it: rows (count and checksum), the secret, the end user signs in
-and the old refresh token refreshes, the admin signs in, the old console session is refused.
+and the old refresh token refreshes, the admin signs in, the old console session is refused, and the app has the
+address of the sign-in pages under the names that the server has now.
 
 **A server at a domain**
 
