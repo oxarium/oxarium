@@ -7,7 +7,8 @@
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, NET_MTU (the machine's packet size, empty = 1500),
 #        TROUBLE (words. dns-late: the names lead nowhere until the install is over; private-net: the
 #        provider's private network is where the platform's own networks would be; iptables or
-#        nftables: the server's firewall is that instead of ufw),
+#        nftables: the server's firewall is that instead of ufw; no-domain: DOMAIN is a name made from the
+#        machine's address, which the workflow sets),
 #        PUBLISHED (a version: that release from GitHub, by the line of its page, its images from GHCR
 #        without a login; empty: the parts of dry runs, served by the runner)
 #

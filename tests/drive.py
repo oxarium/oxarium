@@ -210,31 +210,40 @@ def container():
 
 
 def names():
-    # What the names lead to, said after the domain: this server's address, and another machine's beside it.
-    fake = "/usr/local/bin/getent"
-    with open(fake, "w") as f:
-        f.write('''#!/bin/sh
-own=$(ip -o -4 addr show scope global | awk '{sub("/.*", "", $4); print $4; exit}')
-echo "$own STREAM $2"
-case "$2" in
-  console.*) echo "192.0.2.9 STREAM"; echo "2001:db8::9 STREAM" ;;
-esac
-''')
-    os.chmod(fake, 0o755)
-    t = Term(["sh", "/src/install.sh", "--from", "/rel"], dict(os.environ))
-    t.expect(r"Domain \(e\.g\. example\.com\): ")
-    t.send("example.org")
-    said = t.expect(r"Choose \[1\]: ").replace("\r", "")
-    os.remove(fake)
-    os.write(t.fd, b"\x03")
-    t.rest()
-    line = re.search(r"console\.example\.org ->(.*)\n", said)
-    line = line[1] if line else ""
-    check("192.0.2.9" in line and "2001:db8::9" in line and re.findall(r"(\S+) \(this server\)", line) not in ([], ["192.0.2.9"], ["2001:db8::9"]),
+    # What is said about the domain on a server whose own address is public, and what its names lead to.
+    fakes = {
+        "ip": '''case "$*" in
+  "-4 route get 1.1.1.1") echo "1.1.1.1 via 203.0.113.1 dev eth0 src 203.0.113.5 uid 0" ;;
+  *) echo "2: eth0    inet 203.0.113.5/24 brd 203.0.113.255 scope global eth0" ;;
+esac''',
+        "getent": '''echo "203.0.113.5 STREAM $2"
+case "$2" in console.example.org) echo "192.0.2.9 STREAM"; echo "2001:db8::9 STREAM" ;; esac''',
+    }
+    for name, script in fakes.items():
+        with open(f"/usr/local/bin/{name}", "w") as f:
+            f.write("#!/bin/sh\n" + script + "\n")
+        os.chmod(f"/usr/local/bin/{name}", 0o755)
+
+    def said_about(domain):
+        t = Term(["sh", "/src/install.sh", "--from", "/rel"], dict(os.environ))
+        before = t.expect(r"Domain \(e\.g\. example\.com\) \[203-0-113-5\.sslip\.io\]: ")
+        t.send(domain)
+        after = t.expect(r"Choose \[1\]: ")
+        os.write(t.fd, b"\x03")
+        t.rest()
+        return before.replace("\r", ""), after.replace("\r", "")
+
+    before, said = said_about("")
+    check("press Enter: 203-0-113-5.sslip.io leads here" in before, "no domain yet: a name made from the server's public address")
+    check("console.203-0-113-5.sslip.io -> 203.0.113.5 (this server)\n" in said, "Enter takes it")
+    _, said = said_about("example.org")
+    check("console.example.org -> 192.0.2.9 2001:db8::9 203.0.113.5 (this server)\n" in said,
           "each address of a name is shown, the server's own marked")
-    check(re.search(r"\*\.apps\.example\.org -> [0-9.]+ \(this server\)\n", said), "a name that leads here alone")
+    check("*.apps.example.org -> 203.0.113.5 (this server)\n" in said, "a name that leads here alone")
     check("lead to another machine too" in said, "a second record that leads elsewhere is pointed out")
     check("leave AAAA records out" in said, "so are AAAA records")
+    for name in fakes:
+        os.remove(f"/usr/local/bin/{name}")
 
 
 def refused():

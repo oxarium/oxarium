@@ -64,7 +64,7 @@ Already on Supabase or Vercel? `oxa import` copies the project into a preview, a
 
 ## Quick start
 
-Point `console.`, `*.apps.` and `*.auth.` of your domain at a fresh Debian or Ubuntu server (x86_64, 1 GB of RAM or more), then run:
+Point `console.`, `*.apps.` and `*.auth.` of your domain at a fresh Debian or Ubuntu server (x86_64, 1 GB of RAM or more), then run the installer. It offers a name for a try if you have no domain yet.
 
 ```sh
 curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.sh | sudo sh

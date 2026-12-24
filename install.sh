@@ -202,6 +202,16 @@ urlencode() {
   printf '%s' "$r"
 }
 
+# The address this server goes out with, if it is a public one; empty behind address translation.
+public_ipv4() {
+  a=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
+  case "$a" in
+    10.* | 127.* | 169.254.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].*) ;;
+    100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*) ;;
+    *) printf '%s' "$a" ;;
+  esac
+}
+
 # Which addresses the server's names point at, against this server's own addresses.
 dns_check() { # domain
   own=$(ip -o addr show scope global 2>/dev/null | awk '{sub("/.*", "", $4); print $4}' | tr '\n' ' ')
@@ -264,9 +274,20 @@ questions() {
   # Domain.
   outln ""; outln "-- Domain --"
   outln "The console is served at console.<domain>, apps at <name>.apps.<domain>,"
-  outln "sign-in pages at <workspace>.auth.<domain>."
+  outln "sign-in pages at <workspace>.auth.<domain>. Another domain later means installing again."
+  # sslip.io answers every name in front of 203-0-113-5.sslip.io with 203.0.113.5.
+  offer=${OXARIUM_DOMAIN:-}
+  if [ -z "$offer" ]; then
+    offer=$(public_ipv4 | tr . -)
+    if [ -n "$offer" ]; then
+      offer=$offer.sslip.io
+      outln "None yet? For a try press Enter: $offer leads here without a DNS record."
+    else
+      outln "None yet? For a try take the server's public address: 203-0-113-5.sslip.io for 203.0.113.5."
+    fi
+  fi
   while :; do
-    ask_required domain "Domain (e.g. example.com)" "${OXARIUM_DOMAIN:-}"
+    ask_required domain "Domain (e.g. example.com)" "$offer"
     domain=$(printf '%s' "$domain" | tr '[:upper:]' '[:lower:]')
     valid_domain "$domain" && break
     outln "  That is not a DNS name."
