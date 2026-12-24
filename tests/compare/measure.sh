@@ -82,6 +82,8 @@ rest() {
 }
 
 scp -q "${ssh_opts[@]}" -P 2222 "$repo/tests/compare/footprint.py" debian@127.0.0.1:footprint.py
+scp -q "${ssh_opts[@]}" -P 2222 "$repo/tests/compare/detail.py" debian@127.0.0.1:detail.py
+detail() { { echo; echo "######## $1"; vm 'sudo python3 -I detail.py'; } | tee -a detail.txt; }
 # The tools the installs need on this side of the question are in every image of a hosting provider.
 vm 'command -v curl >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq curl; }' >/dev/null
 sleep 90
@@ -94,7 +96,9 @@ trap 'tail -n 80 install.log >&2' EXIT
 trap - EXIT
 installed=$(($(date +%s) - start))
 echo "$platform answers after $installed s; now $SETTLE s of rest, then $WINDOW s are measured"
+sleep 60; detail "a minute after the install"
 rest installed
+detail "installed, after the rest"
 
 start=$(date +%s)
 boot=$(vm 'cat /proc/sys/kernel/random/boot_id')
@@ -106,7 +110,30 @@ done
 "up_$platform" || { echo "::error::$platform did not come back after a restart of the machine" >&2; exit 1; }
 restarted=$(($(date +%s) - start))
 echo "$platform answers $restarted s after the restart; the same rest again"
+sleep 45; detail "a minute after the restart"
 rest restarted
+detail "restarted, after the rest"
+
+reboot_it() {
+  local boot now
+  boot=$(vm 'cat /proc/sys/kernel/random/boot_id')
+  vm 'sudo systemctl reboot' || true
+  for _ in $(seq 1 100); do
+    now=$(vm 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null) && [ "$now" != "$boot" ] && break
+    sleep 3
+  done
+  "up_$platform"
+}
+# The same with the kernel's huge pages only for programs that ask for them.
+vm "printf 'w /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise\n' | sudo tee /etc/tmpfiles.d/thp.conf"
+reboot_it
+rest madvise
+detail "restarted with madvise, after the rest"
+# And once more as Debian ships it: is it the setting, or the second restart?
+vm 'sudo rm /etc/tmpfiles.d/thp.conf'
+reboot_it
+rest always
+detail "restarted again as Debian ships it, after the rest"
 
 files=()
 for name in fresh installed-first installed-last installed-again restarted-first restarted-last restarted-again; do

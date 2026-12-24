@@ -44,7 +44,7 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        platform: ${{ fromJSON(inputs.platforms || '["oxarium","coolify","dokploy","caprover","supabase"]') }}
+        platform: ${{ fromJSON(inputs.platforms || '["oxarium"]') }}
         round: ${{ fromJSON(inputs.rounds || '[1]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 100
@@ -55,6 +55,8 @@ jobs:
       MEMORY_MB: ${{ inputs.memory_mb || '4096' }}
       CPUS: "2"
       DISK_GB: "40"
+      SETTLE_SECONDS: "240"
+      WINDOW_SECONDS: "30"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -62,7 +64,7 @@ jobs:
 
       - name: Check the inputs and name the work directory
         env:
-          RUNS: ${{ inputs.backend_run }} ${{ inputs.node_run }} ${{ inputs.router_run }} ${{ inputs.http_router_run }} ${{ inputs.dashboard_run }}
+          RUNS: ${{ inputs.backend_run || '51513619241' }} ${{ inputs.node_run || '51512160081' }} ${{ inputs.router_run || '51505539666' }} ${{ inputs.http_router_run || '51517415024' }} ${{ inputs.dashboard_run || '51406521348' }}
           PLATFORM: ${{ matrix.platform }}
         run: |
           for id in $RUNS; do [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::not a run id: $id"; exit 1; }; done
@@ -78,11 +80,11 @@ jobs:
         if: ${{ matrix.platform == 'oxarium' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_BACKEND: ${{ inputs.backend_run }}
-          RUN_NODE: ${{ inputs.node_run }}
-          RUN_ROUTER: ${{ inputs.router_run }}
-          RUN_HTTP_ROUTER: ${{ inputs.http_router_run }}
-          RUN_DASHBOARD: ${{ inputs.dashboard_run }}
+          RUN_BACKEND: ${{ inputs.backend_run || '51513619241' }}
+          RUN_NODE: ${{ inputs.node_run || '51512160081' }}
+          RUN_ROUTER: ${{ inputs.router_run || '51505539666' }}
+          RUN_HTTP_ROUTER: ${{ inputs.http_router_run || '51517415024' }}
+          RUN_DASHBOARD: ${{ inputs.dashboard_run || '51406521348' }}
         run: tests/one-server/parts.sh "$WORK"
 
       - name: Install, leave alone, measure
@@ -103,6 +105,7 @@ jobs:
             ${{ runner.temp }}/compare/result.json
             ${{ runner.temp }}/compare/install.log
             ${{ runner.temp }}/compare/after.txt
+            ${{ runner.temp }}/compare/detail.txt
             ${{ runner.temp }}/compare/machine.txt
             ${{ runner.temp }}/compare/parts.json
 
