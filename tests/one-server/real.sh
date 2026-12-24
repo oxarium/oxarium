@@ -8,7 +8,8 @@
 #        for vm.sh), ADMIN_EMAIL, MAIL_DIR, NET_MTU (the machine's packet size, empty = 1500),
 #        TROUBLE (words. dns-late: the names lead nowhere until the install is over; private-net: the
 #        provider's private network is where the platform's own networks would be; iptables or
-#        nftables: the server's firewall is that instead of ufw),
+#        nftables: the server's firewall is that instead of ufw; move: at the end the installed server
+#        gets a domain, and goes back to its names),
 #        PUBLISHED (a version: that release from GitHub, by the line of its page, its images from GHCR
 #        without a login; empty: the parts of dry runs, served by the runner)
 #
@@ -34,6 +35,8 @@
 #   the firewall on; a line that the app prints is found in the console's logs (check.py); the platform's
 #   database is UTF8 with C.UTF-8; all of it again after a restart of the machine. With nftables also after
 #   a reload of its rules, which deletes everybody's first.
+# - With `move`: `oxarium-install domain` as somebody uses it who installed without a domain and has one now
+#   (move.py): refused while the names do not lead here, and with people at the old names meanwhile.
 # - At the end, also of a red run: what the services wrote (real/server.log), without a password, key or token.
 # Results in real/ (real.json, summary.md, the installer's output; no secrets).
 set -euo pipefail
@@ -414,16 +417,21 @@ browser pages "the console in a browser: every page it links to"
 echo "the installer's list of certificates:"
 vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-before-restart.txt || true
 
-if only_enter; then
-  echo "== the bucket that comes later: from the runner, with oxa"
+oxa=""
+laptop_oxa() { # `oxa` as on the operator's computer
+  [ -z "$oxa" ] || return 0
   if [ -n "${PUBLISHED:-}" ]; then   # as its page says, each part with a version of its own
     oxa_version=$(sed -n 's/^cli=//p' "$repo/release/components/$version")
     curl -fsSL "https://github.com/oxarium/cli/releases/download/v${oxa_version:-$version}/install.sh" | OXA_INSTALL_DIR="$work/laptop-bin" sh
-    oxa=laptop-bin/oxa
+    oxa=$work/laptop-bin/oxa
   else
-    oxa=$(find parts/cli -type f -name 'oxa-*-x86_64-unknown-linux-musl' | head -n 1)
+    oxa=$work/$(find parts/cli -type f -name 'oxa-*-x86_64-unknown-linux-musl' | head -n 1)
     chmod +x "$oxa"
   fi
+}
+if only_enter; then
+  echo "== the bucket that comes later: from the runner, with oxa"
+  laptop_oxa
   vm 'sudo cat /usr/local/sbin/oxarium-install' > installer.sh
   "$repo/tests/recover/bucket.sh" "$work" "$work/installer.sh"
   later=true
@@ -459,6 +467,39 @@ checks "after the restart"
 app_logs "after the restart"
 echo "the installer's list of certificates after the restart:"
 vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-after-restart.txt || true
+
+if has move; then
+  echo "== a domain for the installed server"
+  moved=moved.test at=${PUBLIC_ADDRESS:-$edge}
+  python3 -I -B "$here/names.py" "$moved=$at" "$DOMAIN=$at" elsewhere.test=192.0.2.7 > real/names.log 2>&1 &
+  sudo rm -f /etc/resolv.conf   # a link to the file of the runner's own resolver
+  echo "nameserver 127.0.0.55" | sudo tee /etc/resolv.conf >/dev/null
+  for _ in $(seq 1 20); do vm "getent ahostsv4 any.apps.$moved" | grep -q "^$at " && break; sleep 1; done
+  vm "getent ahostsv4 any.apps.$moved" | grep -q "^$at " || { echo "::error::the machine does not see the names of $moved"; cat real/names.log; exit 1; }
+  laptop_oxa
+  jq --arg slug "${signin%%.*}" --arg moved "$moved" '. + {slug: $slug, moved: $moved}' state.json > state.new
+  mv state.new state.json
+  move() { # one part of move.py, to its end whatever it finds
+    local ok=true
+    python3 -I -B "$here/move.py" "$1" state.json "$results" "${@:2}" 2>&1 | tee real/move.log || ok=false
+    note --arg p "$1" --argjson ok "$ok" --arg said "$(tail -n 3 real/move.log)" \
+      '{test: ("other names for the server, " + $p + ": looked at to the end"), ok: $ok, said: $said}'
+  }
+  move refused
+  start=$(date +%s)
+  move there "$moved" "$oxa"
+  read -r _ app_there api_there signin_there < <(python3 -I -B "$here/move.py" names state.json "$moved" "console.$moved")
+  check_cert "the console at its domain" "console.$moved" 200 "$start"
+  check_cert "an app at the domain" "$app_there" 300 "$start"
+  check_cert "the sign-in host at the domain" "$signin_there" 300 "$start"
+  check_cert "the console at the name it had" "$CONSOLE" 30 "$start"
+  app_before=$app api_before=$api
+  app=$app_there api=$api_there
+  checks "at its domain"
+  app=$app_before api=$api_before
+  move back "$moved"
+  checks "back at the names it had"
+fi
 keep_log
 
 jq -s '{tests: ., ok: (map(.ok) | all)}' "$results" > real/real.json
