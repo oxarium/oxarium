@@ -186,7 +186,17 @@ ask_secret() { # file prompt [confirm]
   done
 }
 
-valid_domain() { printf '%s' "$1" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'; }
+# The last label of a name begins with a letter; an address is none.
+valid_domain() { printf '%s' "$1" | grep -Eq '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$'; }
+# An IPv4 address has no names below it. sslip.io answers every name in front of 203-0-113-5.sslip.io
+# with 203.0.113.5. Anything else comes back as it is, in small letters.
+as_domain() {
+  if printf '%s' "$1" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
+    printf '%s.sslip.io' "$1" | sed 's/\./-/; s/\./-/; s/\./-/'
+  else
+    printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+  fi
+}
 valid_email() { printf '%s' "$1" | grep -Eq '^[^@[:space:],]+@[^@[:space:],]+\.[^@[:space:],]+$'; }
 
 # Percent-encodes a value for a URL's user or password part.
@@ -276,23 +286,22 @@ questions() {
   outln ""; outln "-- Domain --"
   outln "The console is served at console.<domain>, apps at <name>.apps.<domain>,"
   outln "sign-in pages at <workspace>.auth.<domain>. Another domain later means installing again."
-  # sslip.io answers every name in front of 203-0-113-5.sslip.io with 203.0.113.5.
   offer=${OXARIUM_DOMAIN:-}
   if [ -z "$offer" ]; then
-    offer=$(public_ipv4 | tr . -)
+    offer=$(as_domain "$(public_ipv4)")
     if [ -n "$offer" ]; then
-      offer=$offer.sslip.io
       outln "None yet? For a try press Enter: $offer leads here without a DNS record."
     else
-      outln "None yet? For a try take the server's public address: 203-0-113-5.sslip.io for 203.0.113.5."
+      outln "None yet? For a try type the server's public address, e.g. 203.0.113.5."
     fi
   fi
   while :; do
-    ask_required domain "Domain (e.g. example.com)" "$offer"
-    domain=$(printf '%s' "$domain" | tr '[:upper:]' '[:lower:]')
+    ask_required typed "Domain (e.g. example.com)" "$offer"
+    domain=$(as_domain "$typed")
     valid_domain "$domain" && break
     outln "  That is not a DNS name."
   done
+  case "$typed" in *[!0-9.]*) ;; *) outln "  An address has no names below it, so this server is $domain, which leads to $typed." ;; esac
   dns_check "$domain"
 
   # Certificates.
@@ -430,8 +439,8 @@ questions() {
 
 # --yes: the same answers from the environment.
 answers_from_env() {
-  domain=$(printf '%s' "${OXARIUM_DOMAIN:-}" | tr '[:upper:]' '[:lower:]')
-  valid_domain "$domain" || die "set OXARIUM_DOMAIN to your domain (e.g. example.com)"
+  domain=$(as_domain "${OXARIUM_DOMAIN:-}")
+  valid_domain "$domain" || die "set OXARIUM_DOMAIN to your domain (e.g. example.com), or for a try to the server's address"
   case "${OXARIUM_TLS:-letsencrypt}" in
     letsencrypt) valid_email "${OXARIUM_ACME_EMAIL:-}" || die "Let's Encrypt needs OXARIUM_ACME_EMAIL (or OXARIUM_TLS=self-signed|files)"
                  arg --tls self-signed --acme-email "$OXARIUM_ACME_EMAIL" ;;

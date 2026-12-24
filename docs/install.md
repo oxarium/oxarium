@@ -27,8 +27,9 @@ sudo sh install.sh
   At Cloudflare set them to **DNS only** (the grey cloud): its free certificate
   [covers one level of names](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/),
   so `web.apps.<domain>` would have none behind its proxy.
-  **No domain yet?** For a try, `203-0-113-5.sslip.io` does without DNS records: every name in front of it leads
-  to 203.0.113.5. The installer offers it with your server's address. [sslip.io](https://github.com/cunnie/sslip.io) is somebody else's free
+  **No domain yet?** For a try, type the server's address. The installer makes a name of it, `203-0-113-5.sslip.io` from
+  203.0.113.5, and every name in front of that leads to the server without a DNS record.
+  [sslip.io](https://github.com/cunnie/sslip.io) is somebody else's free
   service: whoever runs it decides where these names lead, and all its users share one
   [certificate limit](https://letsencrypt.org/docs/rate-limits/). Another domain later means installing again.
 - **Ports 80 and 443 open** from the internet, in your provider's firewall too. Let's Encrypt asks on

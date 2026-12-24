@@ -236,6 +236,9 @@ case "$2" in console.example.org) echo "192.0.2.9 STREAM"; echo "2001:db8::9 STR
     before, said = said_about("")
     check("press Enter: 203-0-113-5.sslip.io leads here" in before, "no domain yet: a name made from the server's public address")
     check("console.203-0-113-5.sslip.io -> 203.0.113.5 (this server)\n" in said, "Enter takes it")
+    _, said = said_about("203.0.113.5")
+    check("this server is 203-0-113-5.sslip.io, which leads to 203.0.113.5." in said
+          and "*.apps.203-0-113-5.sslip.io -> 203.0.113.5 (this server)\n" in said, "so does the address itself")
     _, said = said_about("example.org")
     check("console.example.org -> 192.0.2.9 2001:db8::9 203.0.113.5 (this server)\n" in said,
           "each address of a name is shown, the server's own marked")
