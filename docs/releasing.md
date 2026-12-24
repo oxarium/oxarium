@@ -12,6 +12,10 @@ against `SHA256SUMS`.
    `ghcr.io/oxarium/*`. In `oxarium/cli` the line `VERSION=` of `install.sh` has to name the version
    first; its workflow refuses the tag otherwise. The deploy action's version in
    [usage.md](usage.md#deploy-from-github-actions) changes with a plain version.
+
+   A component that needs a repair after its tag gets a new one (`v0.1.0-rc.2.1`), and
+   `release/components/<version>` in this repository names it (`dashboard=0.1.0-rc.2.1`). A tag
+   under which something was published never moves.
 2. The images must be **public** on GHCR: a server pulls them without credentials. A new
    package starts private; an organization owner makes it public once, in its package settings.
 3. Tag this repository with `v<version>`. [`.github/workflows/release.yml`](../.github/workflows/release.yml):

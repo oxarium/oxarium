@@ -1,7 +1,8 @@
 # The self-host release: one archive that install.sh and oxarium-install download.
 #
 # Every component is released first, each by its own repository's workflow, with the same tag
-# v<version>. This workflow then assembles them:
+# v<version>, or with the version that release/components/<version> names for it (a component
+# repaired after it was tagged). This workflow then assembles them:
 # - oxarium/backend: the control plane (oxarium-backend-*) and oxa-analytics;
 # - oxarium/node: the node agent, the containerd build and the Postgres image (IMAGES);
 # - oxarium/router, oxarium/http-router: their images (release notes "Image: …@sha256:…");
@@ -25,7 +26,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Components to assemble: each repository has the tag v<version> (e.g. 0.1.0-rc.1)"
+        description: "Components to assemble: each repository has the tag v<version> (e.g. 0.1.0-rc.1), or the one in release/components"
         required: true
 
 permissions:
@@ -55,35 +56,52 @@ jobs:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { path: front }
+
+      # V_BACKEND, V_NODE, V_ROUTER, V_HTTP_ROUTER, V_DASHBOARD and V_CLI for every later step: this
+      # version, or a line "dashboard=0.1.0-rc.2.1" in release/components/<version>.
+      - name: Versions of the components
+        env: { V: "${{ steps.v.outputs.version }}" }
+        run: |
+          set -euo pipefail
+          pins="front/release/components/$V"
+          if [ -f "$pins" ] && grep -vE '^(#.*|(backend|node|router|http-router|dashboard|cli)=[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)?$' "$pins"; then
+            echo "not a line of release/components/$V" >&2; exit 1
+          fi
+          for r in backend node router http-router dashboard cli; do
+            v=$V
+            if [ -f "$pins" ]; then v=$(sed -n "s/^$r=//p" "$pins"); fi
+            name=${r^^}
+            echo "V_${name//-/_}=${v:-$V}" | tee -a "$GITHUB_ENV"
+          done
+
       # make-release.sh reads ../../../backend/scripts/db-roles.sql from its own directory.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with: { repository: oxarium/node, ref: "v${{ steps.v.outputs.version }}", path: node }
+        with: { repository: oxarium/node, ref: "v${{ env.V_NODE }}", path: node }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: oxarium/backend
-          ref: "v${{ steps.v.outputs.version }}"
+          ref: "v${{ env.V_BACKEND }}"
           path: backend
           sparse-checkout: scripts/db-roles.sql
           sparse-checkout-cone-mode: false
 
       - name: Download the components and check their sums
-        env: { V: "${{ steps.v.outputs.version }}" }
         run: |
           set -euo pipefail
-          get() { # repository dir patterns...
-            local repo="$1" dir="parts/$2"; shift 2
+          get() { # repository version patterns...
+            local repo="$1" v="$2" dir="parts/$1"; shift 2
             mkdir -p "$dir"
             local args=()
             for p in "$@"; do args+=(-p "$p"); done
-            gh release download "v$V" --repo "oxarium/$repo" --dir "$dir" "${args[@]}"
+            gh release download "v$v" --repo "oxarium/$repo" --dir "$dir" "${args[@]}"
           }
-          get backend backend "oxarium-backend-$V-linux-amd64" LICENSE THIRD-PARTY-NOTICES.md SHA256SUMS \
-            "oxa-analytics-$V-linux-amd64" THIRD-PARTY-NOTICES-oxa-analytics.md SHA256SUMS-oxa-analytics
-          get node node "oxarium-node-$V-linux-amd64" containerd containerd.LICENSE containerd.NOTICE \
+          get backend "$V_BACKEND" "oxarium-backend-$V_BACKEND-linux-amd64" LICENSE THIRD-PARTY-NOTICES.md SHA256SUMS \
+            "oxa-analytics-$V_BACKEND-linux-amd64" THIRD-PARTY-NOTICES-oxa-analytics.md SHA256SUMS-oxa-analytics
+          get node "$V_NODE" "oxarium-node-$V_NODE-linux-amd64" containerd containerd.LICENSE containerd.NOTICE \
             IMAGES LICENSE THIRD-PARTY-NOTICES.md SHA256SUMS
-          get dashboard dashboard "oxarium-dashboard-$V.tar.gz" SHA256SUMS
-          gh release download "v$V" --repo oxarium/cli --pattern install.sh --output - | grep -x "VERSION=$V" >/dev/null ||
-            { echo "oxarium/cli's release v$V has no install.sh for $V" >&2; exit 1; }
+          get dashboard "$V_DASHBOARD" "oxarium-dashboard-$V_DASHBOARD.tar.gz" SHA256SUMS
+          gh release download "v$V_CLI" --repo oxarium/cli --pattern install.sh --output - | grep -x "VERSION=$V_CLI" >/dev/null ||
+            { echo "oxarium/cli's release v$V_CLI has no install.sh for $V_CLI" >&2; exit 1; }
           # A sums file may list more than was downloaded here: every downloaded file must be listed
           # and match.
           check() { # dir sums-file files...
@@ -94,18 +112,17 @@ jobs:
               (cd "$dir" && printf '%s\n' "$line" | sha256sum -c --quiet -)
             done
           }
-          check parts/backend SHA256SUMS "oxarium-backend-$V-linux-amd64" LICENSE THIRD-PARTY-NOTICES.md
-          check parts/backend SHA256SUMS-oxa-analytics "oxa-analytics-$V-linux-amd64" THIRD-PARTY-NOTICES-oxa-analytics.md
-          check parts/node SHA256SUMS "oxarium-node-$V-linux-amd64" containerd containerd.LICENSE \
+          check parts/backend SHA256SUMS "oxarium-backend-$V_BACKEND-linux-amd64" LICENSE THIRD-PARTY-NOTICES.md
+          check parts/backend SHA256SUMS-oxa-analytics "oxa-analytics-$V_BACKEND-linux-amd64" THIRD-PARTY-NOTICES-oxa-analytics.md
+          check parts/node SHA256SUMS "oxarium-node-$V_NODE-linux-amd64" containerd containerd.LICENSE \
             containerd.NOTICE IMAGES LICENSE THIRD-PARTY-NOTICES.md
-          check parts/dashboard SHA256SUMS "oxarium-dashboard-$V.tar.gz"
+          check parts/dashboard SHA256SUMS "oxarium-dashboard-$V_DASHBOARD.tar.gz"
           mkdir parts/dashboard/out
-          tar -C parts/dashboard/out --no-same-owner -xzf "parts/dashboard/oxarium-dashboard-$V.tar.gz"
+          tar -C parts/dashboard/out --no-same-owner -xzf "parts/dashboard/oxarium-dashboard-$V_DASHBOARD.tar.gz"
           [ -f parts/dashboard/out/index.html ] || { echo "the dashboard archive has no index.html at its top" >&2; exit 1; }
 
       - name: Image digests
         id: images
-        env: { V: "${{ steps.v.outputs.version }}" }
         run: |
           set -euo pipefail
           pin() { # name source-line
@@ -114,7 +131,8 @@ jobs:
           }
           pin postgres "$(grep -m1 '^ghcr.io/oxarium/postgres@' parts/node/IMAGES || true)"
           for r in router http-router; do
-            line=$(gh release view "v$V" --repo "oxarium/$r" --json body --jq .body |
+            v=$V_ROUTER; [ "$r" = router ] || v=$V_HTTP_ROUTER
+            line=$(gh release view "v$v" --repo "oxarium/$r" --json body --jq .body |
               grep -oE "ghcr\.io/oxarium/$r@sha256:[0-9a-f]{64}" | head -1 || true)
             pin "$r" "$line"
           done
@@ -131,9 +149,9 @@ jobs:
       - name: Assemble
         env:
           V: ${{ steps.v.outputs.version }}
-          ROUTER: ${{ steps.images.outputs.router }}
-          HTTP_ROUTER: ${{ steps.images.outputs.http-router }}
-          POSTGRES: ${{ steps.images.outputs.postgres }}
+          ROUTER_IMAGE: ${{ steps.images.outputs.router }}
+          HTTP_ROUTER_IMAGE: ${{ steps.images.outputs.http-router }}
+          POSTGRES_IMAGE: ${{ steps.images.outputs.postgres }}
         run: |
           set -euo pipefail
           name="oxarium-$V-linux-amd64"
@@ -146,12 +164,12 @@ jobs:
           # The same script makes the package that the one-server gate installs.
           front/release/package.sh --version "$V" --out out --make-release node/dist/selfhost/make-release.sh \
             --license parts/backend/LICENSE "${notices[@]}" -- \
-            --backend "parts/backend/oxarium-backend-$V-linux-amd64" \
-            --node "parts/node/oxarium-node-$V-linux-amd64" \
+            --backend "parts/backend/oxarium-backend-$V_BACKEND-linux-amd64" \
+            --node "parts/node/oxarium-node-$V_NODE-linux-amd64" \
             --dashboard parts/dashboard/out \
-            --router-image "$ROUTER" --http-router-image "$HTTP_ROUTER" --postgres-image "$POSTGRES" \
+            --router-image "$ROUTER_IMAGE" --http-router-image "$HTTP_ROUTER_IMAGE" --postgres-image "$POSTGRES_IMAGE" \
             --containerd parts/node/containerd \
-            --analytics "parts/backend/oxa-analytics-$V-linux-amd64"
+            --analytics "parts/backend/oxa-analytics-$V_BACKEND-linux-amd64"
           cat out/SHA256SUMS | tee -a "$GITHUB_STEP_SUMMARY"
           jq . "out/$name/manifest.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -199,12 +217,12 @@ jobs:
             echo "On your own machine, to deploy to it:"
             echo
             echo '```sh'
-            echo "curl -fsSL https://github.com/oxarium/cli/releases/download/v$V/install.sh | sh"
+            echo "curl -fsSL https://github.com/oxarium/cli/releases/download/v$V_CLI/install.sh | sh"
             echo '```'
             echo
             echo "[Installing](https://github.com/oxarium/oxarium/blob/v$V/docs/install.md) · [Using it](https://github.com/oxarium/oxarium/blob/v$V/docs/usage.md)"
             echo
-            echo "Components: oxarium/backend, node, router, http-router, dashboard and cli at v$V."
+            echo "Components: oxarium/backend v$V_BACKEND, node v$V_NODE, router v$V_ROUTER, http-router v$V_HTTP_ROUTER, dashboard v$V_DASHBOARD, cli v$V_CLI."
             echo
             echo "SHA256SUMS:"
             echo '```'
