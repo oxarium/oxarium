@@ -12,6 +12,8 @@ each on a fresh machine of its own, and measures what the install added. The tab
 3. The install, as the platform's own documentation says, with its defaults (`measure.sh` has the commands and the links).
 4. Ten minutes of rest after the console answers. Nothing is clicked, set up or deployed.
 5. A look, ten more minutes, a last look.
+6. The machine is restarted, and once the console answers again, steps 4 and 5 are repeated. What the install
+   itself left in memory is gone then: this is the number to compare, the first one stands beside it.
 
 Memory is the sum of **PSS** over all processes of the machine: a page that several processes share is split between
 them, so the numbers add up, for one process as for thirty containers. The fresh machine's own use is taken off. Page
@@ -24,11 +26,21 @@ cache that no process maps is not counted, because the kernel gives it back when
 - **They are not the same product.** Coolify, Dokploy and CapRover are deployment panels: sign-in for your users,
   billing and analytics are apps you add yourself. Supabase is a backend without a place to run your app. Each line
   is what that project ships as its default.
-- **It is the state after the install,** the lowest that each of them has. Coolify starts its proxy when its
-  first server is set up in the console, so the proxy is not in its number.
+- **It is the state after the install,** the lowest that each of them has. Every one of them grows with what you
+  run on it; Oxarium's own services take about 100 MiB with an app, a database and sign-in in use
+  ([docs/benchmarks.md](../../docs/benchmarks.md)).
 - **Install times are not compared yet.** Oxarium has no release: its parts come from this repository's release dry
   runs and lie next to the machine, while the others download theirs from the internet.
 - The versions are the newest on the day of the run; the run's report names every image.
+
+## The charts
+
+`charts.py` draws the two charts of the front page from the result files, never from typed numbers:
+
+```sh
+python3 tests/compare/charts.py platforms docs/images compare-*/result.json
+python3 tests/compare/charts.py server docs/images one-server-*/result.json
+```
 
 ## Repeat it
 
