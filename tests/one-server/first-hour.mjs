@@ -16,6 +16,7 @@
 // The run fails when a step cannot be done with what the console shows (help from outside included).
 import { spawnSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
+import { lookup as dnsLookup } from 'node:dns/promises';
 import { chmodSync, copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -512,6 +513,12 @@ await step('approved, and open at its address', async (s) => {
 			}
 			await press(/^Approve|^Confirm/, dialog);
 		}
+		// The console sends an approval after a few seconds in which it can be undone: stay until it went.
+		const sent = await page
+			.waitForResponse((r) => /\/approvals\/[^/]+\/approve/.test(r.url()) && r.request().method() === 'POST', { timeout: 15_000 })
+			.catch(() => null);
+		s.approval_sent = sent ? sent.status() : null;
+		if (!sent) deadEnd('Approve answered, but no approval reached the server within 15 s');
 	}
 	await page.goto(base + project);
 	const open = visible(main().getByRole('link', { name: /^Open / }));
@@ -520,9 +527,15 @@ await step('approved, and open at its address', async (s) => {
 	noteAddresses('the project page', [href]);
 	appHost = new URL(href).host;
 	s.app = href;
+	// "Open app" is there before the app runs: the address answers once the deployment is released and started.
 	const visit = await context.newPage();
-	const answer = await visit.goto(href, { timeout: 120_000 });
-	s.answer = `${answer?.status()} ${(await visit.textContent('body'))?.slice(0, 80)}`;
+	const until = Date.now() + 600_000;
+	do {
+		const answer = await visit.goto(href, { timeout: 120_000 }).catch(() => null);
+		s.answer = `${answer?.status()} ${(await visit.textContent('body').catch(() => ''))?.slice(0, 80)}`;
+		if (/runs/.test(s.answer)) break;
+		await page.waitForTimeout(10_000);
+	} while (Date.now() < until);
 	await visit.close();
 	return /runs/.test(s.answer);
 });
@@ -597,19 +610,34 @@ await step("sign-in for the app's users", async (s) => {
 	noteAddresses('the sign-in page', lines.map((l) => l.value));
 	s.shown = lines.map((l) => l.label + ': ' + l.value);
 	const end = Date.now() + 300_000;
-	while ((await login.count()) === 0 && Date.now() < end) {
+	const hasCopy = async () => (await copyables()).some((l) => /\/signin\?/.test(l.value));
+	while ((await login.count()) === 0 && !(await hasCopy()) && Date.now() < end) {
 		await page.waitForTimeout(10_000);
 		await page.reload();
 		await settled();
 	}
-	if ((await login.count()) === 0) return deadEnd('the sign-in page for the app never shows') && false;
-	const href = await login.first().getAttribute('href');
+	// The page may offer the address to copy instead of a link: that is what somebody opens then.
+	const copiedLine = (await copyables()).map((l) => l.value).find((v) => /\/signin\?/.test(v));
+	if ((await login.count()) === 0 && !copiedLine) return deadEnd('the sign-in page for the app never shows') && false;
+	const href = (await login.count()) > 0 ? await login.first().getAttribute('href') : copiedLine;
+	if ((await login.count()) === 0) s.from = 'the copied sign-in link';
 	noteAddresses('the sign-in page', [href]);
 	const visit = await context.newPage();
 	s.answer = (await visit.goto(href, { timeout: 120_000 }).catch(() => null))?.status() ?? 'no answer';
 	await visit.close();
 	return s.answer === 200;
 });
+
+/** Whether one of the records shown leads to this server: its address, or a name that resolves to it. */
+async function leadsHere(records) {
+	if (records.some((r) => r.includes(address))) return true;
+	const names = records.flatMap((r) => r.match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi) ?? []);
+	for (const name of names) {
+		const found = await dnsLookup(name, { all: true }).catch(() => []);
+		if (found.some((a) => a.address === address)) return true;
+	}
+	return false;
+}
 
 await step('a domain of its own', async (s) => {
 	// A domain is for a service with an address: the app of step 5 (or 6, from outside).
@@ -639,7 +667,8 @@ await step('a domain of its own', async (s) => {
 	s.domain = own;
 	s.records = (await reading()).lines;
 	noteAddresses('the domains page', s.records);
-	if (address && !s.records.some((r) => r.includes(address))) deadEnd(`the records shown do not name the server's address ${address}`);
+	// An A record with the address, or a CNAME to a name that resolves to it, both lead here.
+	if (address && !(await leadsHere(s.records))) deadEnd(`the records shown lead neither to the server's address ${address} nor to a name of it`);
 	const end = Date.now() + 300_000;
 	while (Date.now() < end && (await page.getByText(/Active|Certificate until/).count()) === 0) {
 		await press(/^Check now/);
