@@ -283,6 +283,7 @@ jobs:
             ${{ runner.temp }}/one-server/restart.json
             ${{ runner.temp }}/one-server/backup-after-restart.json
             ${{ runner.temp }}/one-server/console.log
+            ${{ runner.temp }}/one-server/console/
             ${{ runner.temp }}/one-server/speed/compare.json
             ${{ runner.temp }}/one-server/speed/speed.jsonl
             ${{ runner.temp }}/one-server/speed/speed.md

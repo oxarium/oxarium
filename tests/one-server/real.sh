@@ -218,6 +218,16 @@ for _ in $(seq 1 60); do
 done
 vm "sed -n 's/^containerd_idle_stop_seconds *= *\([0-9]*\)\$/\1/p' /etc/oxarium-node/config.toml" > idle-stop.txt
 [ -s idle-stop.txt ] || echo 0 > idle-stop.txt
+
+browser() { # part, test: the console in Chrome (console.sh); the run goes on when something is wrong
+  local ok=true said
+  "$here/console.sh" "$work" "$repo" "$1" 2>&1 | tee "real/console-$1.txt" || ok=false
+  said=$(grep -A 3 '^FAIL' "real/console-$1.txt" | head -n 12 | tr '\n' ' ' || true)
+  note --arg t "$2" --argjson ok "$ok" --arg said "$said" '{test: $t, ok: $ok, said: $said}'
+}
+echo "== the first visit to the console, in a browser"
+browser first "the console in a browser: sign in, two-step verification, a project, a database, a query"
+
 "$here/site.sh" "$work" "$repo"
 site_ready=$(date +%s)
 app="web-$(jq -r .ref state.json).apps.$DOMAIN"
@@ -250,6 +260,8 @@ SQL
   echo "$1: internet, database, encoding ($encoding), packet size of the apps' network ${mtus% }, $ufw"
 }
 checks "after the install"
+echo "== every page of the console, in a browser"
+browser pages "the console in a browser: every page it links to"
 echo "the installer's list of certificates:"
 vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-before-restart.txt || true
 

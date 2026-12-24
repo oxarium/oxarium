@@ -174,11 +174,14 @@ def make_site(owner, workspace, name):
 def setup(state_path):
     email = os.environ["ADMIN_EMAIL"]
     password = open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip()
-    owner = sign_in(email, password)
     # The API creates nothing for an account without a second factor.
-    enrol = owner.call("POST", "/v1/me/mfa/totp")
-    secret = enrol["secret"]
-    owner.call("POST", "/v1/me/mfa/totp/enable", {"code": totp(secret)})
+    if os.path.exists("totp-secret"):  # turned on in the browser already (console.sh)
+        secret = open("totp-secret").read().strip()
+    else:
+        owner = sign_in(email, password)
+        enrol = owner.call("POST", "/v1/me/mfa/totp")
+        secret = enrol["secret"]
+        owner.call("POST", "/v1/me/mfa/totp/enable", {"code": totp(secret)})
     owner = sign_in(email, password, secret)
     me = owner.call("GET", "/v1/me")
     workspace = me["workspaces"][0]["id"]

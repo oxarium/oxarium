@@ -255,7 +255,14 @@ server:
 - **Typed answers**: `curl … | sudo sh` over `ssh -tt`, the questions answered in a terminal: the
   domain, Let's Encrypt (Enter), its e-mail, the admin, backups on this server, the rest skipped.
 
-Then the installer's last lines must say that the console has its certificate; the console, the
+Then the console in a browser, the runner's Chrome (`console.sh`, `console.mjs`), as the dashboard's
+own browser tests run against made-up data: the first visit (sign in with the password of the install,
+two-step verification, a project, a database, a query, out and in again) and, with the site running,
+every page that the console links to. An uncaught error, an error in the browser's console, an answer
+of 500 or more, a page without its heading or one that keeps loading is wrong. Results and pictures in
+`console/`.
+
+The installer's last lines must say that the console has its certificate; the console, the
 site's app (`site.sh`) and the workspace's sign-in host must each serve a certificate for exactly
 their name that verifies against Pebble's root, the app's and the sign-in host's within 5 minutes;
 the app reaches the internet (`/internet` of the site's app), its database and its own project's API
