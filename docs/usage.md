@@ -69,6 +69,19 @@ not be archived yet. Restores run
 from the console or with `oxa db restore`. Without object storage there are no backups: add a bucket
 before you keep data you can't lose.
 
+### If the server is lost
+
+The backups in your bucket are encrypted, each database with a key of its own. Those keys are in the platform's own database, which is
+not in the bucket yet. Losing a database is covered; losing the whole server is not. A recovery key and a restore onto a new
+server come before 0.1.0. Until then keep these two somewhere else, and renew them after you add a database:
+
+```sh
+sudo tar czf oxarium-etc.tgz /etc/oxarium                        # settings and the key that opens the secrets
+sudo -u postgres pg_dump -Fc oxarium > oxarium-platform.dump      # accounts, projects, backup keys
+```
+
+Both files together open everything on the server. Store them as you store passwords.
+
 ## Upgrades
 
 ```sh

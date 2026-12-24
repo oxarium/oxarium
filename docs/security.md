@@ -43,7 +43,8 @@
 
 ## What it does not protect against
 
-- **The loss of the server.** Everything is on one machine. What you can get back is what is in your backup bucket.
+- **The loss of the server.** Everything is on one machine, also the keys that open the backups in your bucket.
+  [What to keep somewhere else](usage.md#if-the-server-is-lost) until the platform does it for you.
 - **Whoever is root on the server, or an owner of the workspace.** Both can read the data by design; the audit log shows what
   a person or an agent did through the console, the API or the CLI.
 - **A flood of traffic larger than the server's network connection.** Put a CDN or a DDoS filter in front if you expect one.
