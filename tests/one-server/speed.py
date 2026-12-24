@@ -168,6 +168,19 @@ done
 """)
 
 
+def settled(name):
+    """Until the agent has carried out what this control plane asks of it: another version may word a
+    router's or a database's spec differently, and then the agent starts that container again."""
+    since, seen = 0, None
+    for _ in range(150):
+        now = machine("for d in /sys/fs/cgroup/oxarium/*/; do echo \"$(basename \"$d\") $(head -n 1 \"$d/cgroup.procs\")\"; done").stdout
+        since, seen = (since + 1, seen) if now == seen else (0, now)
+        if since == 15:
+            return
+        time.sleep(1)
+    raise RuntimeError(f"{name}: the agent's containers keep changing")
+
+
 def switch(variant):
     """The machine runs this variant from here on: its binary, its settings, its Postgres."""
     env = "".join(f"{k}={v}\n" for k, v in variant.get("env", {}).items())
@@ -195,11 +208,13 @@ systemctl start oxarium-backend
         except OSError:
             return False
 
+    drive.wait(f"the control plane as {variant['name']}", healthy, seconds=120, every=1)
+    settled(variant["name"])
     cpu_caps(variant.get("cpu_caps", True))
     db_memory(variant.get("db_memory_mb"))
     track_edge(variant.get("track_edge", True))
     sysctls(variant.get("sysctl", {}))
-    drive.wait(f"the control plane as {variant['name']}", healthy, seconds=120, every=1)
+    drive.wait(f"the edge as {variant['name']}", healthy, seconds=60, every=1)
     for name, value in variant.get("postgres", {}).items():
         said = machine(f"runuser -u postgres -- psql -XqAt -c 'SHOW {name}' </dev/null").stdout.strip()
         if said != str(value):
