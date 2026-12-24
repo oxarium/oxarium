@@ -24,16 +24,16 @@ vm 'sudo sh /root/one-server/install.sh uninstall --purge --yes' 2>&1 | tail -5
 vm 'sudo sh -s' <<'LEFT' > left.txt
 ps -eo comm=,args= | grep -E "oxarium|containerd|runsc|runc|garage|postgres:" | grep -v -E "one-server|grep" | sed "s/^/process: /"
 systemctl list-unit-files --no-legend "oxarium*" "containerd*" | sed "s/^/unit: /"
-for path in /opt/oxarium /etc/oxarium /etc/oxarium-node /etc/containerd /var/lib/oxarium /var/lib/oxarium-node \
-  /var/lib/containerd /var/log/oxarium-node /run/oxarium-node /run/containerd /usr/local/bin/containerd /usr/local/bin/oxarium-node \
-  /usr/local/sbin/oxarium-install /etc/postgresql/18/main/conf.d/oxarium.conf /etc/tmpfiles.d/oxarium.conf /etc/systemd/resolved.conf.d/oxarium.conf \
-  /var/tmp/oxarium-install.* /run/oxarium-setup.* /run/oxarium-install.* /tmp/oxarium-setup.*; do
+for path in /opt/oxarium /etc/oxarium* /var/lib/oxarium* /var/log/oxarium* /var/cache/oxarium* /run/oxarium* /var/tmp/oxarium* /tmp/oxarium* \
+  /usr/local/bin/oxarium* /usr/local/sbin/oxarium* /usr/local/libexec/oxarium* /etc/containerd /var/lib/containerd /run/containerd \
+  /usr/local/bin/containerd* /usr/local/bin/ctr /usr/local/bin/runsc /usr/local/bin/gvisor-bin \
+  /etc/postgresql/18/main/conf.d/oxarium.conf /etc/tmpfiles.d/oxarium.conf /etc/systemd/resolved.conf.d/oxarium.conf; do
   [ ! -e "$path" ] || echo "path: $path"
 done
 findmnt -rno TARGET | grep -E "oxarium|containerd" | sed "s/^/mount: /"
 ip -o link show | grep -E "oxa" | sed "s/^/link: /"
 nft list tables | grep oxarium | sed "s/^/firewall: /"
-getent passwd oxarium oxarium-garage oxarium-analytics | sed "s/^/user: /"
+getent passwd | grep "^oxarium" | sed "s/^/user: /"
 true
 LEFT
 if [ -s left.txt ]; then
