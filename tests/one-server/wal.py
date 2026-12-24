@@ -104,12 +104,12 @@ curl -fsS -H "Authorization: Bearer $(cat /root/one-server/garage-admin)" http:/
 class Database:
     """One variant's database: its project, logins, cgroup and data directory on the machine."""
 
-    def __init__(self, owner, workspace, v, scale):
+    def __init__(self, owner, workspace, v, scale, tag=""):
         self.v = v
         # The size of the next new cluster, before the agent first sees it.
         machine(f"install -d /etc/oxarium; echo '* {v.get('segment', 1)}' >> /etc/oxarium/bench-wal")
         slug = re.sub(r"[^a-z0-9]+", "-", v["name"].lower()).strip("-")
-        project = owner.call("POST", f"/v1/workspaces/{workspace}/projects", {"name": f"wal {slug}"[:40]})
+        project = owner.call("POST", f"/v1/workspaces/{workspace}/projects", {"name": f"wal {tag}{slug}"[:40]})
         envs = owner.call("GET", f"/v1/projects/{project['id']}/environments")["data"]
         env = next(e for e in envs if e["kind"] == "production")
         owner.call("POST", f"/v1/environments/{env['id']}/database")
@@ -303,11 +303,11 @@ def phase(db, bucket, workload, clients, seconds, drain_seconds):
     }
 
 
-def setup(state, p):
+def setup(state, p, tag=""):
     owner = drive.sign_in(os.environ["ADMIN_EMAIL"], open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip(),
                           state["totp_secret"])
     machine("umask 077; : > /root/one-server/wal-pgpass")
-    dbs = [Database(owner, state["workspace"], v, p["scale"]) for v in p["variants"]]
+    dbs = [Database(owner, state["workspace"], v, p["scale"], tag) for v in p["variants"]]
     # pgbench -i with the archive off left nothing waiting; the base backups the agent plans come now.
     time.sleep(60)
     return owner, dbs
@@ -315,6 +315,9 @@ def setup(state, p):
 
 def run(state_path, plan_path, out_path):
     state, p = json.load(open(state_path)), plan(plan_path)
+    if not p["workloads"]:
+        print("no workloads in the plan: only the quiet databases", flush=True)
+        return
     owner, dbs = setup(state, p)
     bucket = Bucket()
     print(f"the bucket's counters: {'read' if bucket.ok else 'not readable'}", flush=True)
@@ -336,7 +339,8 @@ def run(state_path, plan_path, out_path):
 def idle(state_path, plan_path, out_path):
     """Thirty small requests a minute for idle_minutes on each variant at once: disk written, memory."""
     state, p = json.load(open(state_path)), plan(plan_path)
-    owner, dbs = setup(state, dict(p, scale=1))
+    # Databases of their own: the busy ones of `run` keep their projects' names.
+    owner, dbs = setup(state, dict(p, scale=1), tag="idle ")
     minutes = int(p["idle_minutes"])
 
     def look(db):
