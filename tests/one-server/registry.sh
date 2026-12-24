@@ -84,7 +84,7 @@ deploy() { # n
     if ! python3 -I -B "$here/registry.py" wait registry-secrets.json "$(jq -r .id "$out")"; then
       vm 'sudo journalctl --no-pager -o cat --since "-20 min" -u oxarium-node -u oxarium-backend' |
         grep -iE 'pull|image|deploy|instance|registry|error|fail' | tail -n 60 |
-        sed -E 's/eyJ[A-Za-z0-9_-]{4,}(\.[A-Za-z0-9_-]+){1,2}/<jwt>/g; s/(oxa_|Bearer |Basic )[A-Za-z0-9+\/=_.-]+/\1<hidden>/g' >&2 || true
+        sed -E 's/eyJ[A-Za-z0-9_-]{4,}(\.[A-Za-z0-9_-]+){1,2}/<jwt>/g; s/(ox[a-z]_|Bearer |Basic )[A-Za-z0-9+\/=_.-]+/\1<hidden>/g' >&2 || true
       exit 1
     fi
     status=ready
