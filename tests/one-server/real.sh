@@ -218,19 +218,34 @@ for _ in $(seq 1 60); do
 done
 vm "sed -n 's/^containerd_idle_stop_seconds *= *\([0-9]*\)\$/\1/p' /etc/oxarium-node/config.toml" > idle-stop.txt
 [ -s idle-stop.txt ] || echo 0 > idle-stop.txt
+
+browser() { # part, test: the console in Chrome (console.sh); the run goes on when something is wrong
+  local ok=true said
+  "$here/console.sh" "$work" "$repo" "$1" 2>&1 | tee "real/console-$1.txt" || ok=false
+  said=$(grep -A 3 '^FAIL' "real/console-$1.txt" | head -n 12 | tr '\n' ' ' || true)
+  note --arg t "$2" --argjson ok "$ok" --arg said "$said" '{test: $t, ok: $ok, said: $said}'
+}
+echo "== the first visit to the console, in a browser"
+browser first "the console in a browser: sign in, two-step verification, a project, a database, a query"
+
 "$here/site.sh" "$work" "$repo"
 site_ready=$(date +%s)
 app="web-$(jq -r .ref state.json).apps.$DOMAIN"
+api="$(jq -r .ref state.json).apps.$DOMAIN"
+edge=$(vm 'ip -4 route get 10.0.2.2' | sed -n 's/.* src \([0-9.]*\).*/\1/p')
 signin=$(python3 -I -B "$here/real.py" signin-host state.json)
 check_cert "an app" "$app" 300 "$site_ready"
 check_cert "the workspace's sign-in host" "$signin" 300 "$site_ready"
 
-checks() { # when: the app (internet, database), the platform's database, ufw
+checks() { # when: the app (internet, database, its own project's API), the platform's database, ufw
   local said encoding ufw
   said=$(curl -sS --max-time 60 --cacert ca.pem "https://$app/internet" 2>&1 || true)
   note --arg w "$1" --arg said "$said" '{test: ("the app reaches the internet with ufw on, " + $w), ok: ($said == "internet 200"), said: $said}'
   said=$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' --cacert ca.pem "https://$app/new" 2>&1 || true)
   note --arg w "$1" --arg said "$said" '{test: ("the app reaches its database with ufw on, " + $w), ok: ($said == "200"), said: $said}'
+  # As the server side of an app calls it: by the public name, which leads back to this server.
+  said=$(curl -sS --max-time 60 --cacert ca.pem "https://$app/own-api?host=$api&address=$edge" 2>&1 || true)
+  note --arg w "$1" --arg said "$said" '{test: ("the app reaches its own project'"'"'s API with ufw on, " + $w), ok: ($said | startswith("own api 200 ")), said: $said}'
   encoding=$(vm 'cd / && sudo -u postgres psql -XAt -F " " -d postgres' 2>/dev/null <<'SQL' || true
 SELECT pg_encoding_to_char(encoding), datcollate, datctype FROM pg_database WHERE datname = 'oxarium'
 SQL
@@ -245,6 +260,8 @@ SQL
   echo "$1: internet, database, encoding ($encoding), packet size of the apps' network ${mtus% }, $ufw"
 }
 checks "after the install"
+echo "== every page of the console, in a browser"
+browser pages "the console in a browser: every page it links to"
 echo "the installer's list of certificates:"
 vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-before-restart.txt || true
 

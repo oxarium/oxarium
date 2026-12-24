@@ -6,7 +6,7 @@ curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.s
 
 > [!NOTE]
 > This line works from 0.1.0 on. The trial release has its own on
-> [its page](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.1).
+> [its page](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.2).
 
 The script is attached to every release next to the release archive and its `SHA256SUMS`. To read
 it before running it:
@@ -136,7 +136,7 @@ keep the key away from the server. The install shows the key once at its end (wi
 names the command instead).
 
 Every upgrade makes a backup first: a migration cannot be undone. A server installed with
-0.1.0-rc.1 gets its recovery key and its first backup with its first upgrade through
+0.1.0-rc.2 gets its recovery key and its first backup with its first upgrade through
 `sh install.sh upgrade`; before that upgrade changes anything, a plain dump of the control-plane
 database goes to `/var/lib/oxarium/platform-backups/`, deleted after the first good backup. A
 server that an older `oxarium-install upgrade` brought to a newer release makes its key with

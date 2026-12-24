@@ -6,7 +6,9 @@ edge only (with the installer's own CA; nothing is fetched without checking the 
                                  creates anything), one project with a database and a web app
                                  that reads it, analytics on, an API token for the token calls
   drive.py check STATE.json      each page of the site once, before anything is measured: a site
-                                 that does not reach its database measures nothing
+                                 that does not reach its database measures nothing; and a call of
+                                 the site's server side to its own project's API, whose public name
+                                 leads back to the same machine
   drive.py quiet STATE.json SECONDS PHASES.jsonl
   drive.py normal STATE.json SECONDS PHASES.jsonl
                                  35 requests a minute at random moments: page views that read the
@@ -55,6 +57,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 DOMAIN = os.environ.get("DOMAIN", "")
@@ -171,11 +174,14 @@ def make_site(owner, workspace, name):
 def setup(state_path):
     email = os.environ["ADMIN_EMAIL"]
     password = open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip()
-    owner = sign_in(email, password)
     # The API creates nothing for an account without a second factor.
-    enrol = owner.call("POST", "/v1/me/mfa/totp")
-    secret = enrol["secret"]
-    owner.call("POST", "/v1/me/mfa/totp/enable", {"code": totp(secret)})
+    if os.path.exists("totp-secret"):  # turned on in the browser already (console.sh)
+        secret = open("totp-secret").read().strip()
+    else:
+        owner = sign_in(email, password)
+        enrol = owner.call("POST", "/v1/me/mfa/totp")
+        secret = enrol["secret"]
+        owner.call("POST", "/v1/me/mfa/totp/enable", {"code": totp(secret)})
     owner = sign_in(email, password, secret)
     me = owner.call("GET", "/v1/me")
     workspace = me["workspaces"][0]["id"]
@@ -383,7 +389,11 @@ def check(state_path):
     printed: a page that only works later is a finding too."""
     state = json.load(open(state_path))
     opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls()))
-    for path in ("/plain", "/", "/new"):
+    own_address = re.search(r" src ([0-9.]+)", on_machine("ip", "-4", "route", "get", "10.0.2.2"))
+    if not own_address:
+        sys.exit("the machine's own address is not known")
+    api = urllib.parse.urlencode({"host": state["api_host"].removeprefix("https://"), "address": own_address[1]})
+    for path in ("/plain", "/", "/new", f"/own-api?{api}"):
         began, said = time.monotonic(), None
         while True:
             try:

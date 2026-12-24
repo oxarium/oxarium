@@ -22,7 +22,7 @@ curl -fsSL https://github.com/oxarium/cli/releases/latest/download/install.sh | 
 ```
 
 It goes into `~/.local/bin` and needs no root. (The trial release has its own line on
-[its page](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.1).) Create an API token in the
+[its page](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.2).) Create an API token in the
 console, then:
 
 ```sh
@@ -70,7 +70,7 @@ jobs:
           project: shop
 ```
 
-With the trial release the action is `oxarium/cli/deploy-action@v0.1.0-rc.1`.
+With the trial release the action is `oxarium/cli/deploy-action@v0.1.0-rc.2`.
 
 **A deployment to production waits for a person.** An API token cannot change production on its own,
 so a push to `main` builds and pushes the images, and the deployment then waits until an admin

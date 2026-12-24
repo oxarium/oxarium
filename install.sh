@@ -573,7 +573,7 @@ cmd_restore() {
   /usr/local/sbin/oxarium-install status >&2 || true
 }
 
-# A release whose installer has the platform backup (0.1.0-rc.1 has not): it takes --yes and
+# A release whose installer has the platform backup (0.1.0-rc.2 has not): it takes --yes and
 # --no-backup.
 knows_backup() { grep -q 'cmd_recovery_key' "$1/selfhost/oxarium-install"; }
 

@@ -102,7 +102,7 @@ Supabase is a backend without a place for your app. Each line is what that proje
 you run on it.
 
 Measured on 24 December 2026: Coolify 4.7.13, Dokploy 0.31.13, CapRover 1.17.0, Supabase's self-hosted setup of that day, and Oxarium as built that
-day, a few commits before v0.1.0-rc.1. [How it is measured](../tests/compare/README.md), [the run](https://github.com/oxarium/oxarium/actions/runs/51516090311) with every image and
+day, a few commits before v0.1.0-rc.2. [How it is measured](../tests/compare/README.md), [the run](https://github.com/oxarium/oxarium/actions/runs/51516090311) with every image and
 its version, and [the one of Oxarium](https://github.com/oxarium/oxarium/actions/runs/51550340777). Is something unfair? Please open an issue.
 
 ## Installing
