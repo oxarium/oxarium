@@ -199,7 +199,12 @@ def wait_ready(reg_path, deployment):
 
     status = drive.wait("deployment", done, seconds=900)
     print(f"deployment {status}")
-    sys.exit(0 if status == "ready" else 1)
+    if status != "ready":
+        # Why, as the console would show it (no secrets in a deployment's answer).
+        d = c.call("GET", f"/v1/deployments/{deployment}")
+        keep = ("status", "status_message", "status_detail", "builds", "migrations", "release_command")
+        print(json.dumps({k: d.get(k) for k in keep}, indent=1)[:4000])
+        sys.exit(1)
 
 
 def approve(state_path, reg_path, deployment):

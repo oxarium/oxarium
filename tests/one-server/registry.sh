@@ -81,7 +81,12 @@ deploy() { # n
   status=$(jq -r '.status // empty' "$out" 2>/dev/null || true)
   if [ "$status" = awaiting_approval ]; then
     python3 -I -B "$here/registry.py" approve state.json registry-secrets.json "$(jq -r .id "$out")" >> "$results"
-    python3 -I -B "$here/registry.py" wait registry-secrets.json "$(jq -r .id "$out")"
+    if ! python3 -I -B "$here/registry.py" wait registry-secrets.json "$(jq -r .id "$out")"; then
+      vm 'sudo journalctl --no-pager -o cat --since "-20 min" -u oxarium-node -u oxarium-backend' |
+        grep -iE 'pull|image|deploy|instance|registry|error|fail' | tail -n 60 |
+        sed -E 's/eyJ[A-Za-z0-9_-]{4,}(\.[A-Za-z0-9_-]+){1,2}/<jwt>/g; s/(oxa_|Bearer |Basic )[A-Za-z0-9+\/=_.-]+/\1<hidden>/g' >&2 || true
+      exit 1
+    fi
     status=ready
   fi
   [ "$status" = ready ] || { tail -n 30 "registry/deploy-$1.log" >&2; echo "deployment $1: ${status:-no answer}" >&2; exit 1; }
