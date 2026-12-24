@@ -303,6 +303,15 @@ let stepToken = '';
 let apiAddress = '';
 
 /**
+ * A permission's box on the token form, found by its scope: the box's `data-scope` (any layout),
+ * or, on a console without it, the label that names the scope.
+ */
+function scopeBox(sheet, scope) {
+	const tagged = sheet.locator(`[data-scope="${scope}"]`);
+	return tagged.or(sheet.locator('label', { hasText: scope }).getByRole('checkbox')).first();
+}
+
+/**
  * A token as somebody makes it on the page the card's link opened: the form as it comes (open, or
  * opened with its own button), "Create token", the token from the sheet. The script ticks no box;
  * a box that deploying needs and the form left empty is a dead end, then ticked (once it may be)
@@ -323,7 +332,7 @@ async function consoleToken(s) {
 	}
 	s.permissions_for = (await sheet.getByRole('radio', { checked: true }).allTextContents().catch(() => [])).map((t) => t.trim());
 	for (const scope of DEPLOY_SCOPES) {
-		const box = sheet.locator('label', { hasText: scope }).getByRole('checkbox');
+		const box = scopeBox(sheet, scope);
 		if ((await box.count()) === 0) {
 			deadEnd(`the form offers no \`${scope}\``);
 			continue;
@@ -338,7 +347,10 @@ async function consoleToken(s) {
 	}
 	s.scopes = [];
 	for (const box of await sheet.getByRole('checkbox', { checked: true }).all())
-		s.scopes.push(((await box.locator('xpath=ancestor::label[1]').textContent()) ?? '').trim().split(/\s/)[0]);
+		s.scopes.push(
+			(await box.getAttribute('data-scope')) ??
+				((await box.locator('xpath=ancestor::label[1]').textContent()) ?? '').trim().split(/\s/)[0]
+		);
 	if (!(await press(/^Create token/, sheet))) return deadEnd('the form has no "Create token"') && '';
 	const copy = visible(page.getByRole('dialog').getByRole('button', { name: /^Copy/ })).first();
 	await copy.waitFor({ timeout: 60_000 }).catch(() => {});
