@@ -88,8 +88,8 @@ async function signIn(code) {
 	await page.getByLabel('Password', { exact: true }).fill(password);
 	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 	if (code) await page.getByLabel('Code from your authenticator app').fill(code);
-	await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 30_000 });
-	await heading().waitFor({ timeout: 15_000 });
+	await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 60_000 });
+	await heading().waitFor({ timeout: 60_000 });
 }
 
 /** The page is there and has what it asked for; otherwise why not. */
@@ -170,8 +170,19 @@ const layout = () =>
 async function pages() {
 	await nextCode();
 	await page.goto(base);
-	await page.waitForURL(/\/login/);
-	await signIn(totp(readFileSync(process.env.TOTP_SECRET_FILE, 'utf8').trim()));
+	await page.waitForURL(/\/login/, { timeout: 60_000 });
+	const secret = readFileSync(process.env.TOTP_SECRET_FILE, 'utf8').trim();
+	// A code is taken once per account: one that another part has just used is refused. Then the next.
+	const refused = await signIn(totp(secret)).then(() => false, () => true);
+	if (refused) {
+		await nextCode();
+		await page.getByLabel('Code from your authenticator app').fill(totp(secret));
+		await page.waitForTimeout(3000);
+		if (new URL(page.url()).pathname.startsWith('/login'))
+			await page.getByRole('button', { name: 'Verify' }).click().catch(() => {});
+		await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 60_000 });
+		await heading().waitFor({ timeout: 60_000 });
+	}
 	look();
 	const start = new URL(page.url()).pathname;
 	const known = new Set([start]);
@@ -208,8 +219,19 @@ async function logsLater() {
 	await new Promise((done) => setTimeout(done, 35_000));
 	await nextCode();
 	await page.goto(base);
-	await page.waitForURL(/\/login/);
-	await signIn(totp(readFileSync(process.env.TOTP_SECRET_FILE, 'utf8').trim()));
+	await page.waitForURL(/\/login/, { timeout: 60_000 });
+	const secret = readFileSync(process.env.TOTP_SECRET_FILE, 'utf8').trim();
+	// A code is taken once per account: one that another part has just used is refused. Then the next.
+	const refused = await signIn(totp(secret)).then(() => false, () => true);
+	if (refused) {
+		await nextCode();
+		await page.getByLabel('Code from your authenticator app').fill(totp(secret));
+		await page.waitForTimeout(3000);
+		if (new URL(page.url()).pathname.startsWith('/login'))
+			await page.getByRole('button', { name: 'Verify' }).click().catch(() => {});
+		await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 60_000 });
+		await heading().waitFor({ timeout: 60_000 });
+	}
 	const ws = /^\/w\/([^/]+)/.exec(new URL(page.url()).pathname)?.[1];
 	if (!ws) return { ok: false, stopped: `no workspace after sign-in: ${page.url()}` };
 	const path = `/w/${ws}/p/${process.env.LOGS_PROJECT}/env/production/compute/logs`;

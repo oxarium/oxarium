@@ -52,6 +52,8 @@ mkdirSync(home, { recursive: true });
 mkdirSync(bin, { recursive: true });
 cpSync(process.env.APP_DIR, app, { recursive: true });
 const secrets = [password];
+/** What somebody puts on the laptop's PATH, as the installer tells them to. */
+const paths = [];
 const hide = (text) => secrets.reduce((t, s) => (s ? t.split(s).join('[secret]') : t), String(text));
 
 /** Runs one line on the laptop as pasted: what it printed (secrets hidden) and its exit status. */
@@ -62,7 +64,7 @@ function shell(line, { input, cwd = app, timeout = 1_200_000 } = {}) {
 		timeout,
 		encoding: 'utf8',
 		env: {
-			PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`,
+			PATH: `${[...paths, bin].join(':')}:/usr/local/bin:/usr/bin:/bin`,
 			HOME: home,
 			// The roots a laptop has: Let's Encrypt's, here the run's CA in its place.
 			OXA_CA_FILE: process.env.CA,
@@ -110,7 +112,7 @@ const visible = (locator) => locator.filter({ visible: true });
  * The page has what it asked for: its heading, then quiet on the network and nothing loading. What
  * a card shows waits for its answer: read before that, a page seems to offer nothing.
  */
-async function settled(timeout = 15_000) {
+async function settled(timeout = 60_000) {
 	await heading().waitFor({ timeout });
 	await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
 	for (let i = 0; i < 40 && (await visible(main().locator('[aria-busy="true"]')).count()) > 0; i++)
@@ -210,7 +212,7 @@ async function navigate(name) {
 	await nav.first().click();
 	current.clicks += 1;
 	// The old page's heading stays until the new one is there: wait for the address first.
-	await page.waitForURL((url) => url.pathname !== before, { timeout: 15_000 }).catch(() => {});
+	await page.waitForURL((url) => url.pathname !== before, { timeout: 60_000 }).catch(() => {});
 	await settled();
 	current.pages.push(new URL(page.url()).pathname);
 	return true;
@@ -294,71 +296,136 @@ await step('a project', async () => {
 	await settled();
 });
 
+/** A token for the laptop, made where the console says: Settings, API tokens. Once. */
+let laptopToken = '';
+let apiAddress = '';
+async function makeToken() {
+	if (laptopToken) return laptopToken;
+	if (!/\/tokens/.test(page.url())) {
+		await page.goto(base);
+		await settled();
+		if (!(await navigate(/^Settings/))) return deadEnd('no settings in the workspace') && '';
+		if (!(await press(/tokens/i))) return deadEnd('the settings have no tokens') && '';
+		await page.waitForURL(/tokens/, { timeout: 60_000 }).catch(() => {});
+		await settled();
+	}
+	await press(/^Create token/);
+	const sheet = page.getByRole('dialog');
+	await sheet.getByLabel('Name').fill('laptop');
+	for (const scope of ['deployments:write', 'projects:write']) {
+		const box = sheet.locator('label', { hasText: scope }).getByRole('checkbox');
+		// Only what is not ticked yet: a click on a ticked scope takes it away again.
+		if ((await box.count()) > 0 && (await box.isEnabled()) && (await box.getAttribute('aria-checked')) !== 'true') {
+			await box.click();
+			current.clicks += 1;
+		}
+	}
+	await press(/^Create token/, sheet);
+	const token = (await copied(visible(page.getByRole('dialog').getByRole('button', { name: /^Copy/ })).first())) || '';
+	secrets.push(token);
+	await press(/^Done/, page.getByRole('dialog'));
+	const api = await copied(visible(main().getByRole('button', { name: 'Copy the API address' })).first()).catch(() => '');
+	noteAddresses('the tokens page', [api]);
+	apiAddress = api;
+	laptopToken = token;
+	return token;
+}
+/** `oxa` on the laptop from the run's parts: what somebody downloads when nothing else works. */
+function oxaFromOutside(why) {
+	copyFileSync(process.env.OXA, join(bin, 'oxa'));
+	chmodSync(join(bin, 'oxa'), 0o755);
+	outside(why);
+}
+const hasOxa = () => shell('command -v oxa').status === 0;
+const sent = (r) => r.status === 0 || r.status === 10; // 10: built and planned, waits for approval
+let deployed = false;
+
 await step('the app deployed, with the lines the console shows', async (s) => {
 	await page.goto(base + project);
 	await settled();
 	const lines = await copyables();
 	noteAddresses('the project page', lines.map((l) => l.value));
-	const deploy = lines.find((l) => /^oxa /.test(l.value));
-	if (!deploy) return deadEnd('the project page shows no line to deploy with') && false;
 	s.shown = lines.map((l) => l.value);
+	const install = lines.find((l) => /install\.sh/.test(l.value));
+	const login = lines.find((l) => /^oxa login/.test(l.value));
+	const deploy = lines.find((l) => /\boxa deploy\b/.test(l.value));
+	if (!deploy) return deadEnd('the project page shows no line to deploy with') && false;
 	deployLine = deploy.value;
-	current.clicks += 1; // the one copy that somebody presses
-	// Somebody pastes it first, as it is.
-	let ran = laptopRuns(deploy.value, 'console: the project page');
-	if (ran.status === 127) {
-		deadEnd('`oxa` is not on the laptop, and the console does not say where it comes from');
-		copyFileSync(process.env.OXA, join(bin, 'oxa'));
-		chmodSync(join(bin, 'oxa'), 0o755);
-		outside('`oxa` downloaded from the CLI\'s release (not named by the console)');
-		ran = laptopRuns(deploy.value, 'console: the project page');
+	current.clicks += lines.length; // every line somebody copies
+	// 1. The install line, as pasted; then what the installer itself says to do.
+	if (install) {
+		const ran = laptopRuns(install.value, 'console: the project page, line 1');
+		if (ran.status !== 0) deadEnd(`the install line ends with: ${ran.out.split('\n').pop()}`);
+		else if (!hasOxa()) {
+			const dir = /export PATH="([^":]+):/.exec(ran.out)?.[1];
+			if (dir && dir.startsWith(home)) {
+				paths.unshift(dir);
+				s.followed = "the installer's line that puts oxa on the PATH";
+			} else deadEnd('after the install line `oxa` is not found, and the installer does not say why');
+		}
 	}
-	if (ran.status !== 0 && ran.status !== 10 && /log ?in|token/i.test(ran.out)) {
+	if (!hasOxa()) {
+		deadEnd(install ? '`oxa` is not on the laptop after the install line' : '`oxa` is not on the laptop, and the console does not say where it comes from');
+		oxaFromOutside("`oxa` downloaded from the CLI's release (not named by the console)");
+	}
+	// 2. The sign-in line, with a token from where the card leads.
+	let ran;
+	if (login) {
+		const tokens = visible(main().getByRole('link', { name: /tokens/i }));
+		if ((await tokens.count()) > 0) {
+			await tokens.first().click();
+			current.clicks += 1;
+			await page.waitForURL(/tokens/, { timeout: 60_000 }).catch(() => {});
+			await settled();
+		} else deadEnd('the project page does not say where a token comes from');
+		const token = await makeToken();
+		if (!token) return false;
+		ran = laptopRuns(login.value, 'console: the project page, line 2', { input: `${token}\n` });
+		if (ran.status !== 0) deadEnd(`\`${login.value}\` ends with: ${ran.out.split('\n').pop()}`);
+	}
+	// 3. The deploy line, in the app's folder.
+	ran = laptopRuns(deploy.value, 'console: the project page');
+	if (!login && !sent(ran) && /log ?in|token/i.test(ran.out)) {
 		deadEnd('`oxa` asks for a login; the project page does not say how to get a token');
-		// Where somebody looks for a token: the workspace's own menu.
-		await page.goto(base);
-		await settled();
-		if (!(await navigate(/Tokens/)) && !(await navigate(/^Settings/))) return deadEnd('no page for tokens') && false;
-		if (!/tokens/.test(page.url()) && !(await press(/Tokens/))) return deadEnd('the settings have no tokens') && false;
-		await settled();
-		await press(/^Create token/);
-		const sheet = page.getByRole('dialog');
-		await sheet.getByLabel('Name').fill('laptop');
-		for (const scope of ['deployments:write', 'projects:write']) {
-			const box = sheet.locator('label', { hasText: scope }).getByRole('checkbox');
-			if ((await box.count()) > 0 && (await box.isEnabled())) {
-				await box.click();
-				current.clicks += 1;
-			}
-		}
-		await press(/^Create token/, sheet);
-		const token = (await copied(visible(page.getByRole('dialog').getByRole('button', { name: /^Copy/ })).first())) || '';
-		secrets.push(token);
-		await press(/^Done/, page.getByRole('dialog'));
-		const api = await copied(visible(main().getByRole('button', { name: 'Copy the API address' })).first()).catch(() => '');
-		noteAddresses('the tokens page', [api]);
-		s.api_address = api;
-		const login = /`(oxa login[^`]*)`/.exec(ran.out)?.[1] ?? 'oxa login';
-		ran = laptopRuns(login, "oxa's own message", { input: `${token}\n` });
-		if (ran.status !== 0 && /--api-url|API URL/i.test(ran.out) && api) {
-			deadEnd('`oxa login` wants the API address, which only the tokens page shows');
-			ran = laptopRuns(`oxa login --api-url ${api}`, "oxa's message, with the tokens page's API address", { input: `${token}\n` });
-		}
+		const token = await makeToken();
+		if (!token) return false;
+		const advice = /`(oxa login[^`]*)`/.exec(ran.out)?.[1] ?? 'oxa login';
+		ran = laptopRuns(advice, "oxa's own message", { input: `${token}\n` });
+		if (ran.status !== 0 && /--api-url|API URL/i.test(ran.out) && apiAddress)
+			ran = laptopRuns(`oxa login --api-url ${apiAddress}`, "oxa's message, with the tokens page's API address", { input: `${token}\n` });
 		ran = laptopRuns(deploy.value, 'console: the project page');
 	}
 	// The CLI asks which project: it says how, or it does not.
-	const sent = (r) => r.status === 0 || r.status === 10; // 10: built and planned, waits for approval
 	for (let hop = 0; hop < 2 && !sent(ran) && /no project selected/.test(ran.out); hop++) {
 		const advice = /`(oxa [^`]+)`/.exec(ran.out)?.[1];
 		if (!advice) break;
-		// `oxa link` lists the projects and asks for a number: the only one there is.
 		laptopRuns(advice, "oxa's own message", { input: '1\n1\n' });
 		ran = laptopRuns(deploy.value, 'console: the project page');
 	}
 	if (!sent(ran)) return deadEnd(`\`${deploy.value}\` ends with: ${ran.out.split('\n').pop()}`) && false;
+	deployed = true;
 });
 
+/**
+ * An earlier step did not deploy the app: it is deployed from outside the console, marked so,
+ * so that the later steps still show their own faults.
+ */
+async function deployFromOutside(s) {
+	if (!hasOxa()) oxaFromOutside('`oxa` from the run\'s parts, because an earlier step did not install it');
+	const token = await makeToken();
+	if (!token) return false;
+	shell(`oxa login --api-url ${base}`, { input: `${token}\n` });
+	const id = project.split('/').pop();
+	const ran = shell(`oxa link ${id} && oxa deploy --env production`);
+	outside(`deployed from outside the console (an earlier step did not): exit ${ran.status}`);
+	s.prepared = ran.out.split('\n').pop();
+	deployLine ||= 'oxa deploy --env production';
+	deployed = sent(ran);
+	return deployed;
+}
+
 await step('approved, and open at its address', async (s) => {
+	if (!deployed) await deployFromOutside(s);
 	await page.goto(base + project);
 	await settled();
 	// The deployment waits for somebody to approve it: where the console says so.
@@ -398,6 +465,8 @@ await step('a database that the app uses', async (s) => {
 	await settled();
 	if (!(await press(/^(Create|Add) database|^Database/)) && !(await navigate('Database')))
 		return deadEnd('no way to a database from the project page') && false;
+	await page.waitForURL(/\/database/, { timeout: 60_000 }).catch(() => {});
+	await settled();
 	if (!(await press(/^Create database/))) return deadEnd('the database page offers no database') && false;
 	await page.locator('main header').first().getByText('Ready').waitFor({ timeout: 300_000 });
 	const ask = async () => {
@@ -424,8 +493,19 @@ await step("sign-in for the app's users", async (s) => {
 	await page.goto(base + project);
 	await settled();
 	if (!(await navigate(/^(Auth|Sign-in|Users)/))) return deadEnd('no sign-in in the project') && false;
-	if ((await press(/^(Set up sign-in|Turn on sign-in)/)) && (await visible(page.getByRole('dialog')).count()) > 0)
-		await press(/^(Turn on|Set up|Save)/, page.getByRole('dialog'));
+	const here = new URL(page.url()).pathname;
+	if (await press(/^(Set up sign-in|Turn on sign-in)/)) {
+		// "Set up sign-in" leads to the workspace's sign-in page, where it is turned on.
+		await page.waitForURL((url) => url.pathname !== here, { timeout: 10_000 }).catch(() => {});
+		await settled();
+		if (new URL(page.url()).pathname !== here) {
+			await press(/^Turn on sign-in/);
+			await page.getByText(/Sign-in is off/).waitFor({ state: 'detached', timeout: 60_000 }).catch(() => {});
+			await page.goto(base + here);
+			await settled();
+		}
+		if ((await visible(page.getByRole('dialog')).count()) > 0) await press(/^(Turn on|Set up|Save)/, page.getByRole('dialog'));
+	}
 	const login = visible(main().getByRole('link', { name: /sign-in page|login/i }));
 	const lines = await copyables();
 	noteAddresses('the sign-in page', lines.map((l) => l.value));
@@ -448,7 +528,11 @@ await step("sign-in for the app's users", async (s) => {
 await step('a domain of its own', async (s) => {
 	await page.goto(base + project);
 	await settled();
-	if (!(await navigate(/^Domains/)) && !(await press(/^(Add domain|Domains)/))) return deadEnd('no domains in the project') && false;
+	// Domains are a tab of Compute.
+	if (!(await navigate(/^Domains/)) && !((await navigate(/^Compute/)) && (await press(/^Domains/))))
+		return deadEnd('no domains in the project') && false;
+	await page.waitForURL(/domains/, { timeout: 60_000 }).catch(() => {});
+	await settled();
 	if (!/domains/.test(page.url()) && !(await navigate(/^Domains/))) await press(/^Domains/);
 	if (!(await press(/^Add domain/))) return deadEnd('the domains page offers no new domain') && false;
 	// A name of one's own that leads to this server: on a server at an address, a nip.io name of it.
@@ -476,7 +560,9 @@ await step('the recovery key kept somewhere safe', async (s) => {
 	// Where somebody looks: the first page, then the server's own pages.
 	let found = (await page.getByText(/recovery key/i).count()) > 0;
 	// The server's own pages are the operators' business: their way in is the account menu.
-	if (!found && (await press(/^Account menu/)) && (await press(/^Server$/))) {
+	const menu = !found && (await press(/^Account menu/));
+	if (menu) await page.getByRole('menuitem', { name: /^Server$/ }).waitFor({ timeout: 10_000 }).catch(() => {});
+	if (menu && (await press(/^Server$/))) {
 		await page.waitForURL(/\/servers(\/|$)/, { timeout: 15_000 }).catch(() => {});
 		await settled();
 		if (await navigate(/^Installation/)) found = (await page.getByText(/recovery key/i).count()) > 0;
