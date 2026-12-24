@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: shellcheck
-        run: shellcheck -S warning install.sh tests/run.sh tests/one-server/*.sh tests/compare/*.sh
+        run: shellcheck -S warning install.sh release/*.sh tests/run.sh tests/one-server/*.sh tests/compare/*.sh
       - name: The one-server scripts parse
         run: |
           for f in tests/one-server/*.py tests/one-server/site/*.py tests/compare/*.py; do

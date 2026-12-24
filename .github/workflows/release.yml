@@ -5,7 +5,8 @@
 # - oxarium/backend: the control plane (oxarium-backend-*) and oxa-analytics;
 # - oxarium/node: the node agent, the containerd build and the Postgres image (IMAGES);
 # - oxarium/router, oxarium/http-router: their images (release notes "Image: …@sha256:…");
-# - oxarium/dashboard: the console (oxarium-dashboard-<version>.tar.gz).
+# - oxarium/dashboard: the console (oxarium-dashboard-<version>.tar.gz);
+# - oxarium/cli: `oxa`, which people install from its own release; the notes name it.
 # Every download is checked against the SHA256SUMS of the release it comes from. The archive is
 # made by node's dist/selfhost/make-release.sh at the same tag, packed by release/package.sh.
 #
@@ -81,6 +82,8 @@ jobs:
           get node node "oxarium-node-$V-linux-amd64" containerd containerd.LICENSE containerd.NOTICE \
             IMAGES LICENSE THIRD-PARTY-NOTICES.md SHA256SUMS
           get dashboard dashboard "oxarium-dashboard-$V.tar.gz" SHA256SUMS
+          gh release download "v$V" --repo oxarium/cli --pattern install.sh --output - | grep -x "VERSION=$V" >/dev/null ||
+            { echo "oxarium/cli's release v$V has no install.sh for $V" >&2; exit 1; }
           # A sums file may list more than was downloaded here: every downloaded file must be listed
           # and match.
           check() { # dir sums-file files...
@@ -184,14 +187,24 @@ jobs:
         run: |
           set -euo pipefail
           cd out
+          # Both lines name this version: install.sh would take the latest plain release otherwise.
           {
-            echo "Install on a fresh Debian 12/13 or Ubuntu 22.04/24.04 server:"
+            if [ -f "../front/release/notes/$V.md" ]; then cat "../front/release/notes/$V.md"; echo; fi
+            echo "On a fresh Debian 13 server (x86_64, 1 GB of RAM or more):"
             echo
-            echo '```'
-            echo "curl -fsSL https://github.com/oxarium/oxarium/releases/download/v$V/install.sh | sudo sh"
+            echo '```sh'
+            echo "curl -fsSL https://github.com/oxarium/oxarium/releases/download/v$V/install.sh | sudo sh -s -- --version $V"
             echo '```'
             echo
-            echo "Components: oxarium/backend, node, router, http-router and dashboard at v$V."
+            echo "On your own machine, to deploy to it:"
+            echo
+            echo '```sh'
+            echo "curl -fsSL https://github.com/oxarium/cli/releases/download/v$V/install.sh | sh"
+            echo '```'
+            echo
+            echo "[Installing](https://github.com/oxarium/oxarium/blob/v$V/docs/install.md) · [Using it](https://github.com/oxarium/oxarium/blob/v$V/docs/usage.md)"
+            echo
+            echo "Components: oxarium/backend, node, router, http-router, dashboard and cli at v$V."
             echo
             echo "SHA256SUMS:"
             echo '```'
