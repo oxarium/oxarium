@@ -153,28 +153,16 @@ Not before the first release. What it has to pass on the way there runs in publi
 Secrets are encrypted in the database, the console asks for a second factor, and every change is in the audit log:
 [docs/security.md](docs/security.md).
 
-**Not there yet:** a release; more than one server; ARM; file storage (planned for 1.1); a REST API over your tables with row-level
-security (being built); a security audit by somebody else.
+**Not there yet:** a release; bringing everything back after the server itself is lost, not only a database
+([what to keep until then](docs/usage.md#if-the-server-is-lost)); more than one server; ARM; file storage (planned for 1.1); a REST API
+over your tables with row-level security (being built); a security audit by somebody else.
 
 ## How it works
 
-```mermaid
-flowchart LR
-  visitors([Visitors]) --> edge
-  people([You, CI, AI agents]) --> edge
-  subgraph server [Your server]
-    edge[HTTP router<br>TLS, wakes sleeping apps]
-    edge --> apps[Your apps<br>gVisor sandboxes]
-    edge --> control[Control plane<br>console, API, sign-in, payments, analytics]
-    apps --> pg[Postgres router<br>pools connections, wakes databases]
-    control --> pg
-    pg --> db[(Postgres,<br>one per environment)]
-    control --- own[(Its own Postgres)]
-    agent[Node agent] -. starts, stops, limits .-> apps
-    agent -.-> db
-  end
-  db -- backups and WAL --> bucket[(Your S3 bucket)]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-dark.svg">
+  <img src="docs/images/how-it-works-light.svg" alt="Visitors, you, your CI and AI agents reach the HTTP router. It passes requests to your apps, each in a gVisor sandbox, and to the control plane, which has a Postgres of its own. Both reach your databases, one for each environment, through the Postgres router. Backups go to your S3 bucket. The node agent starts, stops and limits apps, databases and routers.">
+</picture>
 
 There is no Docker daemon and no Kubernetes. The control plane is one program that systemd runs; the node agent starts apps, databases and
 both routers through containerd, which itself stops while nobody deploys. If the control plane is down, apps, databases and routers keep
