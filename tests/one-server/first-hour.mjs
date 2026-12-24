@@ -106,6 +106,17 @@ page.on('response', (response) => {
 const main = () => page.locator('main');
 const heading = () => page.locator('main h1').first();
 const visible = (locator) => locator.filter({ visible: true });
+/**
+ * The page has what it asked for: its heading, then quiet on the network and nothing loading. What
+ * a card shows waits for its answer: read before that, a page seems to offer nothing.
+ */
+async function settled(timeout = 15_000) {
+	await heading().waitFor({ timeout });
+	await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
+	for (let i = 0; i < 40 && (await visible(main().locator('[aria-busy="true"]')).count()) > 0; i++)
+		await page.waitForTimeout(250);
+	await page.waitForTimeout(300);
+}
 
 /** What the page says, as somebody reads it: its heading, its cards, its first lines, its notices. */
 const reading = () =>
@@ -195,9 +206,12 @@ async function press(name, where = page) {
 async function navigate(name) {
 	const nav = visible(page.locator('nav, aside').getByRole('link', { name }));
 	if ((await nav.count()) === 0) return false;
+	const before = new URL(page.url()).pathname;
 	await nav.first().click();
 	current.clicks += 1;
-	await heading().waitFor({ timeout: 15_000 });
+	// The old page's heading stays until the new one is there: wait for the address first.
+	await page.waitForURL((url) => url.pathname !== before, { timeout: 15_000 }).catch(() => {});
+	await settled();
 	current.pages.push(new URL(page.url()).pathname);
 	return true;
 }
@@ -248,7 +262,7 @@ await step('sign in with the e-mail address and password of the install', async 
 	await page.getByLabel('Password', { exact: true }).fill(password);
 	await press('Sign in');
 	await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 30_000 });
-	await heading().waitFor({ timeout: 15_000 });
+	await settled();
 });
 await step('set the second factor', async (s) => {
 	if (!page.url().includes('/account/security') && !(await press(/Set it up|Turn on|two-step/i)))
@@ -263,7 +277,7 @@ await step('set the second factor', async (s) => {
 	writeFileSync(process.env.TOTP_SECRET_FILE, secret, { mode: 0o600 });
 	await press('Done');
 	await page.waitForURL((url) => !url.pathname.startsWith('/account/security'));
-	await heading().waitFor();
+	await settled();
 	s.lands_on = new URL(page.url()).pathname;
 });
 await step('a project', async () => {
@@ -277,12 +291,12 @@ await step('a project', async () => {
 	await press(/^Create project/, dialog);
 	await page.waitForURL(/\/p\/[^/]+$/, { timeout: 30_000 });
 	project = new URL(page.url()).pathname;
-	await heading().waitFor();
+	await settled();
 });
 
 await step('the app deployed, with the lines the console shows', async (s) => {
 	await page.goto(base + project);
-	await heading().waitFor();
+	await settled();
 	const lines = await copyables();
 	noteAddresses('the project page', lines.map((l) => l.value));
 	const deploy = lines.find((l) => /^oxa /.test(l.value));
@@ -303,10 +317,10 @@ await step('the app deployed, with the lines the console shows', async (s) => {
 		deadEnd('`oxa` asks for a login; the project page does not say how to get a token');
 		// Where somebody looks for a token: the workspace's own menu.
 		await page.goto(base);
-		await heading().waitFor();
+		await settled();
 		if (!(await navigate(/Tokens/)) && !(await navigate(/^Settings/))) return deadEnd('no page for tokens') && false;
 		if (!/tokens/.test(page.url()) && !(await press(/Tokens/))) return deadEnd('the settings have no tokens') && false;
-		await heading().waitFor();
+		await settled();
 		await press(/^Create token/);
 		const sheet = page.getByRole('dialog');
 		await sheet.getByLabel('Name').fill('laptop');
@@ -346,7 +360,7 @@ await step('the app deployed, with the lines the console shows', async (s) => {
 
 await step('approved, and open at its address', async (s) => {
 	await page.goto(base + project);
-	await heading().waitFor();
+	await settled();
 	// The deployment waits for somebody to approve it: where the console says so.
 	let approved = await press(/^Approve/);
 	if (!approved) {
@@ -381,7 +395,7 @@ await step('approved, and open at its address', async (s) => {
 
 await step('a database that the app uses', async (s) => {
 	await page.goto(base + project);
-	await heading().waitFor();
+	await settled();
 	if (!(await press(/^(Create|Add) database|^Database/)) && !(await navigate('Database')))
 		return deadEnd('no way to a database from the project page') && false;
 	if (!(await press(/^Create database/))) return deadEnd('the database page offers no database') && false;
@@ -408,7 +422,7 @@ await step('a database that the app uses', async (s) => {
 
 await step("sign-in for the app's users", async (s) => {
 	await page.goto(base + project);
-	await heading().waitFor();
+	await settled();
 	if (!(await navigate(/^(Auth|Sign-in|Users)/))) return deadEnd('no sign-in in the project') && false;
 	if ((await press(/^(Set up sign-in|Turn on sign-in)/)) && (await visible(page.getByRole('dialog')).count()) > 0)
 		await press(/^(Turn on|Set up|Save)/, page.getByRole('dialog'));
@@ -420,7 +434,7 @@ await step("sign-in for the app's users", async (s) => {
 	while ((await login.count()) === 0 && Date.now() < end) {
 		await page.waitForTimeout(10_000);
 		await page.reload();
-		await heading().waitFor();
+		await settled();
 	}
 	if ((await login.count()) === 0) return deadEnd('the sign-in page for the app never shows') && false;
 	const href = await login.first().getAttribute('href');
@@ -433,7 +447,7 @@ await step("sign-in for the app's users", async (s) => {
 
 await step('a domain of its own', async (s) => {
 	await page.goto(base + project);
-	await heading().waitFor();
+	await settled();
 	if (!(await navigate(/^Domains/)) && !(await press(/^(Add domain|Domains)/))) return deadEnd('no domains in the project') && false;
 	if (!/domains/.test(page.url()) && !(await navigate(/^Domains/))) await press(/^Domains/);
 	if (!(await press(/^Add domain/))) return deadEnd('the domains page offers no new domain') && false;
@@ -458,12 +472,13 @@ await step('a domain of its own', async (s) => {
 
 await step('the recovery key kept somewhere safe', async (s) => {
 	await page.goto(base);
-	await heading().waitFor();
+	await settled();
 	// Where somebody looks: the first page, then the server's own pages.
 	let found = (await page.getByText(/recovery key/i).count()) > 0;
 	// The server's own pages are the operators' business: their way in is the account menu.
 	if (!found && (await press(/^Account menu/)) && (await press(/^Server$/))) {
-		await heading().waitFor({ timeout: 15_000 });
+		await page.waitForURL(/\/servers(\/|$)/, { timeout: 15_000 }).catch(() => {});
+		await settled();
 		if (await navigate(/^Installation/)) found = (await page.getByText(/recovery key/i).count()) > 0;
 	}
 	if (!found) return deadEnd('the console never names the recovery key') && false;
@@ -475,7 +490,7 @@ await step('the recovery key kept somewhere safe', async (s) => {
 // What a server without mail promises: an invitation by mail.
 await step('invite somebody (the server has no mail)', async (s) => {
 	await page.goto(base);
-	await heading().waitFor();
+	await settled();
 	// The sidebar calls the members "Team".
 	if (!(await navigate(/^(Team|Members)$/))) return deadEnd('no members page') && false;
 	if (!(await press(/^Invite/))) return deadEnd('the members page offers no invitation') && false;
