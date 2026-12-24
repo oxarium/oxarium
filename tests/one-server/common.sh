@@ -5,12 +5,15 @@
 #   new_password        admin-password: the admin's password, only on the runner and in the machine
 #   serve_release REPO  the release of dist/ served as GitHub serves one; sets version, site, url
 #   published VERSION   that release on GitHub instead; sets the same (url empty)
+#   trust_releases DIR  the machine trusts the release server that serve_release in DIR started, and keeps
+#                       install.sh and the admin's password as serve_release does (a second machine)
 #   mail_to_files       the control plane writes mail to files on the machine instead of sending it
 #   left                what of Oxarium is on the machine, one line each (nothing after a refused install)
 #
-# env: DOMAIN, MAIL_DIR (mail_to_files)
+# env: DOMAIN, MAIL_DIR (mail_to_files); SSH_PORT (2222; 2223 for the second machine of vm.sh)
 
-ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+ssh_port=${SSH_PORT:-2222}
+ssh_opts=(-i key -p "$ssh_port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
 # The commands are written here and run on the machine: expanding them on this side is meant.
 # shellcheck disable=SC2029
 vm() { ssh "${ssh_opts[@]}" debian@127.0.0.1 "$@"; }
@@ -39,10 +42,15 @@ serve_release() { # repo
     -extfile <(printf 'subjectAltName=IP:10.0.2.2\nextendedKeyUsage=serverAuth\n') -out releases.pem 2>/dev/null
   python3 -I -B "$1/tests/one-server/release_server.py" releases "$version" releases.pem releases.key 4443 \
     > release-server.log 2>&1 &
+  trust_releases .
+}
+
+
+trust_releases() { # dir of serve_release
   site=https://10.0.2.2:4443   # as https://github.com/oxarium/oxarium
   url=$site/releases
-  scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-    releases-ca.pem admin-password debian@127.0.0.1:/tmp/
+  scp -q -i key -P "$ssh_port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+    "$1/releases-ca.pem" admin-password debian@127.0.0.1:/tmp/
   vm "sudo install -m 0644 /tmp/releases-ca.pem /usr/local/share/ca-certificates/one-server-releases.crt &&
       sudo update-ca-certificates >/dev/null && sudo install -d -m 0700 /root/one-server &&
       sudo install -m 0600 /tmp/admin-password /root/one-server/admin-password && rm -f /tmp/admin-password /tmp/releases-ca.pem"
@@ -54,7 +62,7 @@ serve_release() { # repo
 # A published release: install.sh, the archive and the images come from GitHub, as for everybody.
 published() { # version
   version=$1 site=https://github.com/oxarium/oxarium url=""
-  scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+  scp -q -i key -P "$ssh_port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
     admin-password debian@127.0.0.1:/tmp/
   vm "sudo install -d -m 0700 /root/one-server && sudo install -m 0600 /tmp/admin-password /root/one-server/admin-password &&
       rm -f /tmp/admin-password && curl -fsSL -o /tmp/install.sh $site/releases/download/v$version/install.sh &&

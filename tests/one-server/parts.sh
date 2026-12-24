@@ -14,10 +14,12 @@
 #        newest successful dry run on main; RUN_CLI=none: without `oxa`), GH_TOKEN (read-only).
 #        PUBLISHED (a version): that release comes from GitHub and GHCR, so nothing is gathered; only
 #        the registry runs, for the test's own app.
+#        PARTS_BRANCH: the newest successful dry run on this branch where a repository has one, else main.
+#        RELEASE_VERSION: the version of the package (default 0.0.0-one-server).
 # Writes WORKDIR/dist (the release as GitHub would serve it: its package, install.sh and SHA256SUMS)
 # and WORKDIR/parts.json.
 set -euo pipefail
-RELEASE_VERSION=0.0.0-one-server
+RELEASE_VERSION=${RELEASE_VERSION:-0.0.0-one-server}
 work=${1:?usage: parts.sh WORKDIR}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 mkdir -p "$work/parts"
@@ -33,8 +35,13 @@ fi
 
 run_of() { # repo given-run-id
   if [ -n "$2" ]; then echo "$2"; return; fi
-  gh run list -R "oxarium/$1" --workflow release.yml --branch main --event workflow_dispatch \
-    --status success -L 1 --json databaseId --jq '.[0].databaseId'
+  local branch id=""
+  for branch in ${PARTS_BRANCH:-} main; do
+    id=$(gh run list -R "oxarium/$1" --workflow release.yml --branch "$branch" --event workflow_dispatch \
+      --status success -L 1 --json databaseId --jq '.[0].databaseId // empty')
+    [ -z "$id" ] || break
+  done
+  echo "$id"
 }
 echo '{}' > parts.json
 fetch() { # repo given-run-id
