@@ -54,7 +54,7 @@ Something wrong or out of date? Please [open an issue](https://github.com/oxariu
 | Audit log | yes | [yes](https://coolify.io/docs/core/team/audit-log) | [paid edition](https://docs.dokploy.com/docs/core/enterprise/audit-logs) | – | – |
 | Teams and roles | yes | [yes](https://coolify.io/docs/core/team/roles-and-permissions) | [yes](https://docs.dokploy.com/docs/core/differences) | [no](https://caprover.com/compare/coolify/) | [no, a single project](https://supabase.com/docs/guides/self-hosting) |
 | Licence | AGPL-3.0; CLI, SDK and installer Apache-2.0 | [Apache-2.0](https://github.com/coollabsio/coolify/blob/v4.7.13/LICENSE) | [Apache-2.0](https://github.com/Dokploy/dokploy/blob/v0.31.13/LICENSE.MD) and [a source-available part](https://github.com/Dokploy/dokploy/blob/v0.31.13/LICENSE_PROPRIETARY.md) | [Apache-2.0](https://github.com/caprover/caprover/blob/v1.17.0/LICENSE) | [Apache-2.0](https://github.com/supabase/supabase/blob/master/LICENSE) |
-| First release | a trial, [December 2026](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.1) | [2021](https://github.com/coollabsio/coolify/releases/tag/v1.0.0) | [2024](https://github.com/Dokploy/dokploy/releases/tag/v0.0.1) | [2017](https://github.com/caprover/caprover/releases/tag/v0.1.2) | [2020](https://github.com/supabase/supabase/releases/tag/0.0.4) |
+| First release | not yet | [2021](https://github.com/coollabsio/coolify/releases/tag/v1.0.0) | [2024](https://github.com/Dokploy/dokploy/releases/tag/v0.0.1) | [2017](https://github.com/caprover/caprover/releases/tag/v0.1.2) | [2020](https://github.com/supabase/supabase/releases/tag/0.0.4) |
 
 How much memory and CPU time each of them takes is measured, not quoted: [benchmarks](benchmarks.md#next-to-other-platforms).
 

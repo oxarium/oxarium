@@ -96,9 +96,15 @@ The CPU time is the whole server's: TLS, routing, database and kernel. [How it w
 
 ## Comparison
 
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/memory-platforms-dark.svg">
+  <img src="docs/images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it: Oxarium 69 MiB, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
+</picture>
+</p>
+
 | | Oxarium | Coolify | Dokploy | CapRover | Supabase, self-hosted |
 | --- | --- | --- | --- | --- | --- |
-| RAM at rest | **69 MiB** | 937 MiB | 545 MiB | 356 MiB | 1,730 MiB |
 | CPU at rest, of one core | **0.3 %** | 10 % | 0.7 % | 0.4 % | 15 % |
 | Runs your apps | yes | yes | yes | yes | functions |
 | Idle apps sleep | yes | – | – | – | functions |
@@ -112,7 +118,7 @@ The CPU time is the whole server's: TLS, routing, database and kernel. [How it w
 | Several servers | no | yes | yes | yes | up to you |
 | File storage, realtime | not yet | extra app | extra app | extra app | yes |
 
-RAM and CPU are [measured](docs/benchmarks.md#next-to-other-platforms). A dash: we found nothing about it in their docs. [More rows, with a source for each cell](docs/comparison.md)
+Memory and CPU are [measured](docs/benchmarks.md#next-to-other-platforms), three times each. A dash: we found nothing about it in their docs. [More rows, with a source for each cell](docs/comparison.md)
 
 ## Battle-tested
 
@@ -122,7 +128,7 @@ RAM and CPU are [measured](docs/benchmarks.md#next-to-other-platforms). A dash: 
 - **43 to 61 seconds** to bring a small database back to a chosen moment
 - **No `unsafe`** in our Rust code: the compiler refuses it
 
-**Not there yet:** a release that is not a trial, [a backup of the platform itself](docs/usage.md#if-the-server-is-lost), several servers, ARM, file storage, a REST API over your tables,
+**Not there yet:** a release, [a backup of the platform itself](docs/usage.md#if-the-server-is-lost), several servers, ARM, file storage, a REST API over your tables,
 a security audit by somebody else.
 
 ## How it works
