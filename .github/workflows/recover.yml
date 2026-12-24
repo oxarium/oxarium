@@ -87,6 +87,7 @@ jobs:
           for id in $RUNS; do [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::not a run id: $id"; exit 1; }; done
           [[ "$FROM_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::from_version is not a version"; exit 1; }
           [[ "$TO_VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)?$ ]] || { echo "::error::to_version is not a version"; exit 1; }
+          [ -z "$TO_VERSION" ] || [ -z "${RUNS// /}" ] || { echo "::error::to_version takes no run ids"; exit 1; }
           [[ "$PARTS_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::odd branch name"; exit 1; }
           {
             echo "WORK=$RUNNER_TEMP/one-server"
@@ -97,8 +98,9 @@ jobs:
       - name: Boot the first machine
         run: tests/one-server/vm.sh "$WORK"
 
-      - name: Gather this build's parts from the release dry runs
+      - name: Gather this build's parts from the release dry runs, or the published release
         env:
+          PUBLISHED: ${{ inputs.to_version }}
           RUN_BACKEND: ${{ inputs.backend_run }}
           RUN_NODE: ${{ inputs.node_run }}
           RUN_ROUTER: ${{ inputs.router_run }}

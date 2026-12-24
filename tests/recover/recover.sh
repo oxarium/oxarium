@@ -91,9 +91,11 @@ export CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-pa
 # --- the bucket, the app's image ---------------------------------------------------------------
 s3_env=""
 if ! skipped; then
+  # The release on the runner as well: its installer names the bucket's Garage, its backend makes the wrong key.
   package=$(cd dist && ls oxarium-*-linux-amd64.tar.gz)
-  tar -xzf "dist/$package" --wildcards '*/selfhost/oxarium-install' -O > release-installer
-  "$here/bucket.sh" "$work" release-installer
+  mkdir release
+  tar -xzf "dist/$package" -C release --strip-components=1
+  "$here/bucket.sh" "$work" release/selfhost/oxarium-install
   set -a
   # shellcheck disable=SC1091
   . ./bucket.env
@@ -328,8 +330,7 @@ MACHINE=2 SPEED_NET=$speed_net PUBLIC_ADDRESS=$second_address "$repo/tests/one-s
   { tail -n 30 "$out/vm-b.log"; exit 1; }
 if at_address; then edge=$second_address; else edge=$(MACHINE=2 "$repo/tests/one-server/card.sh" "$work/b"); fi
 if [ -n "${TO_VERSION:-}" ]; then on_b published "$TO_VERSION"; else on_b trust_releases ..; fi
-backend_bin=$(compgen -G 'parts/backend/oxarium-backend-linux-amd64/oxarium-backend-*-linux-amd64' | head -n 1)
-"$backend_bin" recovery-key --new wrong.key >/dev/null
+release/oxarium-backend recovery-key --new wrong.key >/dev/null
 scp -q -i b/key -P 2223 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
   recovery.key wrong.key bucket.secret debian@127.0.0.1:/tmp/
 other 'sudo install -m 0600 /tmp/recovery.key /tmp/wrong.key /root/one-server/ &&
