@@ -48,6 +48,13 @@ address of the sign-in pages under the names that the server has now.
 3. Then this server moves to a domain: a last backup, `uninstall --purge`, and the same restore with
    `-- --domain moved.test`.
 
+**A server at a domain without a bucket**
+
+Nothing is lost here. The published release is installed by somebody who skips the backups, and leaves the databases,
+the apps' sign-in and billing off for it. `sh install.sh upgrade --yes` to this build has to bring them without a
+question: they are on, a first project gets a database with its rows, its app runs, an end user signs up and in, and
+`oxarium-install status` says that the platform's own backup waits for a bucket.
+
 `WORKDIR/recover/summary.md` has the checks and the times; the run's artifact keeps the logs, also what the services
 wrote on each machine (`server-*.log`), which must hold no password, key or token. Secrets (the recovery key, the
 bucket's key, the end user's password, tokens) stay in the work directory, never in the artifact or the log.
