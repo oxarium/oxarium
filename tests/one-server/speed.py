@@ -23,7 +23,7 @@ to the control plane's own Postgres. `cpu_caps: false` takes the CPU caps off th
 the connections to ports 80 and 443 out of the firewall's table of connections. `sysctl` sets the
 machine's kernel; another variant gets the machine's own values back. `db_memory_mb` is the memory limit
 of the user databases, their cache of the disk included. `huge_pages` (always, madvise or never) restarts the
-whole machine with that setting of the kernel. A variant may name its own `workloads`.
+whole machine with that setting of the kernel; "madvise+64kB" also gives every program pages of that size. A variant may name its own `workloads`.
 `database_scale` (beside `rounds`, default 2) is the size of `database`'s tables, 15 MB each: 45 is a
 database larger than the memory a small one gets.
 
@@ -107,7 +107,7 @@ def comparison(path):
         for name, value in v.get("sysctl", {}).items():
             if not re.fullmatch(r"net(\.[a-z0-9_]+)+", name) or not re.fullmatch(r"[0-9]+", str(value)):
                 raise SystemExit(f"{v['name']}: sysctl {name}")
-        if v.get("huge_pages", "always") not in ("always", "madvise", "never"):
+        if not re.fullmatch(r"(always|madvise|never)(\+(16|32|64|128|256|512|1024)kB)*", v.get("huge_pages", "always")):
             raise SystemExit(f"{v['name']}: huge_pages")
         for key in ("cpu_caps", "track_edge"):
             if not isinstance(v.get(key, True), bool):
@@ -200,8 +200,12 @@ def settled(name):
 def reboot(mode):
     """Restarts the machine; its kernel gives out transparent huge pages like this from the start, to every program."""
     boot = "cat /proc/sys/kernel/random/boot_id"
+    thp = "/sys/kernel/mm/transparent_hugepage"
+    mode, *sizes = mode.split("+")
+    wants = {f"{thp}/enabled": mode, **{f"{thp}/hugepages-{size}/enabled": "always" for size in sizes}}
+    lines = "\n".join(f"w {path} - - - - {value}" for path, value in wants.items())
     before = machine(f"""set -eu
-echo 'w /sys/kernel/mm/transparent_hugepage/enabled - - - - {mode}' > /etc/tmpfiles.d/zz-one-server-speed.conf
+echo '{lines}' > /etc/tmpfiles.d/zz-one-server-speed.conf
 {boot}
 sync
 systemd-run -q --on-active=1 systemctl reboot
@@ -228,9 +232,11 @@ exit 1""", timeout=230)
     said = machine("""set -eu
 card=$(grep -l 52:54:00:09:00:02 /sys/class/net/*/address | cut -d/ -f5)
 ip addr add 10.9.0.2/24 dev "$card" && ip link set "$card" up
-cat /sys/kernel/mm/transparent_hugepage/enabled""").stdout
-    if f"[{mode}]" not in said:
-        raise RuntimeError(f"huge pages are {said.strip()}, not {mode}")
+grep -H . /sys/kernel/mm/transparent_hugepage/enabled /sys/kernel/mm/transparent_hugepage/hugepages-*/enabled""").stdout
+    has = dict(line.split(":", 1) for line in said.splitlines())
+    others = [path for path in has if "hugepages-" in path and "hugepages-2048kB" not in path and path not in wants]
+    if any(f"[{value}]" not in has.get(path, "") for path, value in wants.items()) or any("[never]" not in has[p] for p in others):
+        raise RuntimeError(f"huge pages are not {wants}:\n{said}")
 
 
 def switch(variant):
