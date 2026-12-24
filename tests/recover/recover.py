@@ -300,15 +300,14 @@ def probe(path, out, stop):
     def admin_sign_in():
         # One per TOTP step: a code used twice is refused as a replay.
         time.sleep(30 - time.time() % 30 + 1)
-        s, r = request(CONSOLE + "/v1/auth/login", {"email": os.environ["ADMIN_EMAIL"], "password": password},
-                       headers={"Origin": CONSOLE})
+        page = {"Origin": CONSOLE, "Sec-Fetch-Site": "same-origin"}   # what a browser says of a request by the console's page
+        s, r = request(CONSOLE + "/v1/auth/login", {"email": os.environ["ADMIN_EMAIL"], "password": password}, headers=page)
         if s != 200 or not isinstance(r, dict):
             return False
         if r.get("status") != "mfa_required":
             return r.get("status") == "ok"
         s, _ = request(CONSOLE + "/v1/auth/login/mfa",
-                       {"mfa_ticket": r["mfa_ticket"], "code": drive.totp(state["totp_secret"])},
-                       headers={"Origin": CONSOLE})
+                       {"mfa_ticket": r["mfa_ticket"], "code": drive.totp(state["totp_secret"])}, headers=page)
         return s == 200
 
     checks = [
