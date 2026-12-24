@@ -7,6 +7,7 @@ the load phase exercises the Postgres router's connection path (it is never publ
 `/own-api?host=HOST&address=ADDRESS` calls the project's own API as the server side of an app does:
 by its public name, which leads back to this machine. The test's names are in no public DNS: the
 request brings the machine's address, or none, and then the name has to be in the app's hosts file.
+`/say?word=WORD` prints the word: a line of output, for the console's logs (later.py).
 """
 import html
 import http.client
@@ -78,6 +79,10 @@ def own_api(asked):
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
+        if url.path == "/say":
+            print(urllib.parse.parse_qs(url.query)["word"][0], flush=True)
+            self.answer(200, "text/plain", b"said")
+            return
         if url.path in ("/internet", "/own-api"):
             try:
                 said = internet() if url.path == "/internet" else own_api(urllib.parse.parse_qs(url.query))

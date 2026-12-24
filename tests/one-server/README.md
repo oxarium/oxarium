@@ -258,8 +258,8 @@ server:
 - **apt busy**: a process holds dpkg's and apt's locks (fcntl, as apt does) for 45 s from the start
   of the install; the installer has to wait and say so.
 - **Typed answers**: `curl … | sudo sh` over `ssh -tt`, the questions answered in a terminal. With
-  `address` an e-mail address and a password are typed, and everything else is Enter; otherwise the way
-  in, the account, and of what is optional backups on this server.
+  `address` an e-mail address and a password are typed, and everything else is Enter, so there is no
+  bucket; otherwise the way in, the account, and of what is optional backups on this server.
 
 Then the console in a browser, the runner's Chrome (`console.sh`, `console.mjs`), as the dashboard's
 own browser tests run against made-up data: the first visit (sign in with the password of the install,
@@ -279,6 +279,14 @@ packet size of the server's way out (the input `mtu`, e.g. 1450, else 1500); the
 again. With `address` the console's certificate is one for the address, which lives for six days: the next
 one has to be due at half of that, and asked for early it has to reach the edge without a refused visit.
 Results in `real/` with the installer's output; the summary has how long each certificate took.
+
+After an install with only Enter the bucket comes later (`later.py`). Before it: databases, sign-in and
+billing work, backups are off and say so, and no output of the apps waits on the server's disk. Then `oxa
+settings storage`, typed in a terminal on the runner, stores a bucket (Garage on the runner, as in
+`tests/recover`), and nobody does anything else: both databases that were there before have to have a first
+backup and be healthy, a line that the app prints has to show in the console's logs, a row written now has to
+be in a preview restored from a full backup, and the platform has to back itself up. The summary has the
+seconds of each.
 
 With the input `published`, a version, the machine installs that release from GitHub by the line of its page, and pulls its
 images from GHCR without a login, as everybody does. Only the certificates still come from Pebble.

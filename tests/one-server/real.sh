@@ -27,6 +27,8 @@
 # - First try: refused because of the firewall before any question, nothing left behind; then the
 #   commands it printed, as printed.
 # - The install, typed (real.py), while a process holds apt's and dpkg's locks for 45 s from its start.
+# - With only Enter there is no bucket: it is set after the tour of the console with `oxa settings
+#   storage` (later.py), and the databases that exist, the app's logs and the platform's backup follow.
 # - Then: the certificates of the console, an app (site.sh) and the workspace's sign-in host verify
 #   against Pebble's root and name exactly their host; the app reaches the internet and its database with
 #   the firewall on; the platform's database is UTF8 with C.UTF-8; all of it again after a restart of the
@@ -396,6 +398,23 @@ echo "== every page of the console, in a browser"
 browser pages "the console in a browser: every page it links to"
 echo "the installer's list of certificates:"
 vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-before-restart.txt || true
+
+if at_address && [ -z "${NAT:-}" ]; then   # the install with only Enter (real.py)
+  echo "== the bucket that comes later: from the runner, with oxa"
+  if [ -n "${PUBLISHED:-}" ]; then   # as its page says, each part with a version of its own
+    oxa_version=$(sed -n 's/^cli=//p' "$repo/release/components/$version")
+    curl -fsSL "https://github.com/oxarium/cli/releases/download/v${oxa_version:-$version}/install.sh" | OXA_INSTALL_DIR="$work/laptop-bin" sh
+    oxa=laptop-bin/oxa
+  else
+    oxa=$(find parts/cli -type f -name 'oxa-*-x86_64-unknown-linux-musl' | head -n 1)
+    chmod +x "$oxa"
+  fi
+  vm 'sudo cat /usr/local/sbin/oxarium-install' > installer.sh
+  "$repo/tests/recover/bucket.sh" "$work" "$work/installer.sh"
+  later=true
+  python3 -I -B "$here/later.py" state.json "$results" "$oxa" 2>&1 | tee real/later.txt || later=false
+  note --argjson ok "$later" --arg said "$(tail -n 3 real/later.txt)" '{test: "the bucket that comes later: looked at to the end", ok: $ok, said: $said}'
+fi
 
 echo "== a restart of the machine"
 boot=$(vm 'cat /proc/sys/kernel/random/boot_id')
