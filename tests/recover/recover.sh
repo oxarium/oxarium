@@ -198,7 +198,7 @@ VIEW
 
 # --- the upgrade to this build -----------------------------------------------------------------
 upgrade() {
-  local probe start status key objects left_dump timer ok
+  local probe start status key objects left_dump timer ok forgiven=0
   py view state.json "$out/view-before.json" >/dev/null
   machine_view > "$out/machine-before.txt"
   serve_release "$repo"
@@ -237,7 +237,14 @@ upgrade() {
   check "the backup timer runs" [ "$timer" = active ]
   jq -e '.app.failed == 0 and .app.tries > 0' "$out/probe.json" >/dev/null && ok=true || ok=false
   result "the app answered all through the upgrade" "$ok" "$(jq -c '{app: .app}' "$out/probe.json")"
-  jq -e 'del(.app) | length > 0 and all(.[]; .tries > 0 and .failed == 0)' "$out/probe.json" >/dev/null && ok=true || ok=false
+  # While the control plane is replaced, the HTTP router of the release before is still in front. The one of
+  # 0.1.0-rc.2 retries a GET once and may take another connection that is ending at the same moment: one such
+  # 502 is let through. Releases after it have to answer everything.
+  [ "$FROM_VERSION" != 0.1.0-rc.2 ] || forgiven=1
+  jq -e --argjson forgiven "$forgiven" --arg session "end user's session" 'del(.app) | length > 0 and (to_entries
+    | all(.value.tries > 0 and .value.failed <=
+        (if .key == $session and all(.value.failures[]; .[1] == 502) then $forgiven else 0 end)))' \
+    "$out/probe.json" >/dev/null && ok=true || ok=false
   result "so did the console, every sign-in and every request of a signed-in user" "$ok" "$(jq -c 'with_entries(select(.value.failed > 0))' "$out/probe.json")"
   py view state.json "$out/view-after.json" >/dev/null
   machine_view > "$out/machine-after.txt"

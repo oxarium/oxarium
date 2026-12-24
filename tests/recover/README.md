@@ -28,7 +28,9 @@ address of the sign-in pages under the names that the server has now.
    signed-in end user asks without a pause, so that a request is under way whenever a part is replaced.
    Checked: the recovery key exists (root, 0600), with `--yes` the key is never printed but its command is named,
    the first platform backup is in the bucket, the dump made before the upgrade is gone, the timer runs, the app,
-   the console and every sign-in answered all through, and nothing else changed (the console's view of the project, the names and hashes of
+   the console and every sign-in answered all through (coming from 0.1.0-rc.2 one `502` of the signed-in end user is
+   let through: that release's HTTP router can lose one GET while the control plane is replaced), and nothing else
+   changed (the console's view of the project, the names and hashes of
    `backend.env` and `node.env`, the units, what listens).
 3. The key is read as somebody writes it down, a last backup is made, the machine is killed (no shutdown) and its
    disk is taken away.
