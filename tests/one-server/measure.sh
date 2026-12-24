@@ -77,3 +77,6 @@ fi
 vm 'sudo systemctl stop one-server-pss'
 vm 'sudo cat /root/one-server/pss.jsonl' > pss.jsonl
 vm 'sudo systemctl --no-pager --failed; sudo journalctl --no-pager -k | grep -i -E "out of memory|oom" || true' > machine-after.txt
+# What the services said, for a run that is no measurement: the agent's own words, whole.
+vm 'sudo sh -c "tail -n 400 /var/log/oxarium-node/*.log; journalctl --no-pager -o short-iso-precise -u oxarium-node;
+  journalctl --no-pager -u oxarium-backend | grep -v \"request completed\" | tail -n 1000"' > services.log 2>&1 || true
