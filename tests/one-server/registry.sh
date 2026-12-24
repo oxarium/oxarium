@@ -166,6 +166,7 @@ layers() { # image reference: its layer digests, one per line
 }
 old=$(python3 -I -B "$here/registry.py" images registry-secrets.json "$first" | jq -r .web)
 new=$(python3 -I -B "$here/registry.py" images registry-secrets.json "$(jq -r .id registry/deploy-2.json)" | jq -r .web)
+case "$old $new" in *"$host/"*"$host/"*) ;; *) echo "the deployments name no image of this server: '$old' '$new'" >&2; exit 1 ;; esac
 mapfile -t old_layers < <(layers "$old")
 mapfile -t new_layers < <(layers "$new")
 gone=() kept=()
