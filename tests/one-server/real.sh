@@ -328,6 +328,8 @@ browser() { # part, test: the console in Chrome (console.sh); the run goes on wh
   note --arg t "$2" --argjson ok "$ok" --arg said "$said" '{test: $t, ok: $ok, said: $said}'
 }
 echo "== the first hour, in a browser and on a laptop's shell (first-hour.mjs)"
+# The laptop finds the console by DNS. A domain made up for the test is in none.
+at_address || echo "127.0.0.1 $CONSOLE" | sudo tee -a /etc/hosts >/dev/null
 # The laptop trusts the run's CA as it would Let's Encrypt; Docker too, for the registry at the console.
 sudo install -d "/etc/docker/certs.d/$CONSOLE"
 sudo install -m 0644 ca.pem "/etc/docker/certs.d/$CONSOLE/ca.crt"
