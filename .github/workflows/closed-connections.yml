@@ -28,6 +28,6 @@ jobs:
           MODE: ${{ matrix.mode }}
         run: |
           sudo /opt/gvisor/runsc --network=sandbox --platform=systrap do -ip 192.168.10.2 \
-            python3 "$PWD/tests/closed-connections/app.py" 192.168.10.1 > app.log 2>&1 &
-          sudo python3 -I tests/closed-connections/drive.py 192.168.10.2 192.168.10.1 "$MODE" 60 120 200 | tee result.txt
+            python3 "$PWD/tests/closed-connections/app.py" 192.168.10.3 > app.log 2>&1 &
+          sudo python3 -I tests/closed-connections/drive.py 192.168.10.2 192.168.10.3 "$MODE" 60 120 200 | tee result.txt
           grep '^RESULT' result.txt >> "$GITHUB_STEP_SUMMARY" || { cat app.log; exit 1; }
