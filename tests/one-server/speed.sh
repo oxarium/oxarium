@@ -5,9 +5,8 @@
 #   tests/one-server/speed.sh WORKDIR REPO_ROOT
 #   env: COMPARE (the comparison, JSON), DOMAIN, ADMIN_EMAIL, MAIL_DIR, GH_TOKEN (read-only)
 #
-# A variant's control plane is the installed one unless it says otherwise, here with two keys that
-# speed.py does not know: `backend_run` (a release dry run of oxarium/backend) and `profile`
-# (`selfhost`, or `release`: the build of the same run for larger servers).
+# A variant's control plane is the installed one unless it names another release dry run of
+# oxarium/backend: `backend_run`, a key that speed.py does not know.
 set -euo pipefail
 work=${1:?usage: speed.sh WORKDIR REPO_ROOT}
 repo=${2:?usage: speed.sh WORKDIR REPO_ROOT}
@@ -34,24 +33,17 @@ export EDGE
 # The variants' binaries, each once.
 mkdir -p speed
 jq -e '.variants | length > 0' <<<"$COMPARE" >/dev/null
-jq '.variants[] |= (if .backend_run or .profile
-      then .backend = ((.backend_run // "installed" | tostring) + "-" + (.profile // "selfhost")) else . end)' \
-  <<<"$COMPARE" > speed/compare.json
+jq '.variants[] |= (if .backend_run then .backend = (.backend_run | tostring) else . end)' <<<"$COMPARE" > speed/compare.json
 vm 'sudo install -d -m 0755 /opt/oxarium-speed'
-while read -r name; do
-  [[ "$name" =~ ^([0-9]+|installed)-(selfhost|release)$ ]] || { echo "no such build: $name" >&2; exit 1; }
-  run=${BASH_REMATCH[1]} profile=${BASH_REMATCH[2]} from=parts/backend
-  if [ "$run" != installed ]; then
-    from=speed/backend-$run
-    [ -d "$from" ] || echo "oxarium/backend run $run: $("$here/dryrun.sh" backend "$run" "$from")"
-  fi
-  if [ "$profile" = release ]; then glob="$from/oxarium-backend-linux-amd64/oxarium-backend-*-linux-amd64"
-  else glob="$from/oxarium-backend-selfhost-linux-amd64/oxarium-backend-selfhost-*-linux-amd64"; fi
+while read -r run; do
+  [[ "$run" =~ ^[0-9]+$ ]] || { echo "no such run: $run" >&2; exit 1; }
+  echo "oxarium/backend run $run: $("$here/dryrun.sh" backend "$run" "speed/backend-$run")"
+  glob="speed/backend-$run/oxarium-backend-linux-amd64/oxarium-backend-*-linux-amd64"
   mapfile -t found < <(compgen -G "$glob" || true)
   [ "${#found[@]}" -eq 1 ] || { echo "expected one binary for $glob, found ${#found[@]}" >&2; exit 1; }
   scp -q -i key -P 2222 "${ssh_opts[@]}" "${found[0]}" debian@127.0.0.1:/tmp/variant
-  vm "sudo install -D -m 0755 /tmp/variant /opt/oxarium-speed/$name/oxarium-backend && rm /tmp/variant"
-  echo "$name: $(basename "${found[0]}"), $(stat -c %s "${found[0]}") bytes"
+  vm "sudo install -D -m 0755 /tmp/variant /opt/oxarium-speed/$run/oxarium-backend && rm /tmp/variant"
+  echo "$run: $(basename "${found[0]}"), $(stat -c %s "${found[0]}") bytes"
 done < <(jq -r '.variants[].backend // empty' speed/compare.json | sort -u)
 
 scp -q -i key -P 2222 "${ssh_opts[@]}" "$here/pss.py" debian@127.0.0.1:/tmp/pss.py

@@ -100,7 +100,7 @@ printf 'router %s\nhttp-router %s\npostgres %s\n' "$ROUTER" "$HTTP_ROUTER" "$POS
 mkdir -p parts/dashboard/out
 tar -C parts/dashboard/out --no-same-owner -xzf "$(one 'parts/dashboard/*/oxarium-dashboard-*.tar.gz')"
 images/node-src/dist/selfhost/make-release.sh --version 0.0.0-one-server --out release \
-  --backend "$(one 'parts/backend/oxarium-backend-selfhost-linux-amd64/oxarium-backend-selfhost-*-linux-amd64')" \
+  --backend "$(one 'parts/backend/oxarium-backend-linux-amd64/oxarium-backend-*-linux-amd64')" \
   --node "$(one 'parts/node/oxarium-node-linux-amd64/oxarium-node-*-linux-amd64')" \
   --dashboard parts/dashboard/out \
   --router-image "$ROUTER" --http-router-image "$HTTP_ROUTER" --postgres-image "$POSTGRES" \

@@ -2,7 +2,7 @@
 #
 # Every component is released first, each by its own repository's workflow, with the same tag
 # v<version>. This workflow then assembles them:
-# - oxarium/backend: the self-host control plane (oxarium-backend-selfhost-*) and oxa-analytics;
+# - oxarium/backend: the control plane (oxarium-backend-*) and oxa-analytics;
 # - oxarium/node: the node agent, the containerd build and the Postgres image (IMAGES);
 # - oxarium/router, oxarium/http-router: their images (release notes "Image: …@sha256:…");
 # - oxarium/dashboard: the console (oxarium-dashboard-<version>.tar.gz).
@@ -76,14 +76,13 @@ jobs:
             for p in "$@"; do args+=(-p "$p"); done
             gh release download "v$V" --repo "oxarium/$repo" --dir "$dir" "${args[@]}"
           }
-          get backend backend "oxarium-backend-selfhost-$V-linux-amd64" SHA256SUMS-selfhost \
-            "oxa-analytics-$V-linux-amd64" THIRD-PARTY-NOTICES-oxa-analytics.md SHA256SUMS-oxa-analytics \
-            LICENSE THIRD-PARTY-NOTICES.md SHA256SUMS
+          get backend backend "oxarium-backend-$V-linux-amd64" LICENSE THIRD-PARTY-NOTICES.md SHA256SUMS \
+            "oxa-analytics-$V-linux-amd64" THIRD-PARTY-NOTICES-oxa-analytics.md SHA256SUMS-oxa-analytics
           get node node "oxarium-node-$V-linux-amd64" containerd containerd.LICENSE containerd.NOTICE \
             IMAGES LICENSE THIRD-PARTY-NOTICES.md SHA256SUMS
           get dashboard dashboard "oxarium-dashboard-$V.tar.gz" SHA256SUMS
-          # Each sums file lists more than was downloaded here (e.g. the backend's cloud binary):
-          # every downloaded file must be listed and match.
+          # A sums file may list more than was downloaded here: every downloaded file must be listed
+          # and match.
           check() { # dir sums-file files...
             local dir="$1" sums="$2"; shift 2
             for f in "$@"; do
@@ -92,9 +91,8 @@ jobs:
               (cd "$dir" && printf '%s\n' "$line" | sha256sum -c --quiet -)
             done
           }
-          check parts/backend SHA256SUMS-selfhost "oxarium-backend-selfhost-$V-linux-amd64"
+          check parts/backend SHA256SUMS "oxarium-backend-$V-linux-amd64" LICENSE THIRD-PARTY-NOTICES.md
           check parts/backend SHA256SUMS-oxa-analytics "oxa-analytics-$V-linux-amd64" THIRD-PARTY-NOTICES-oxa-analytics.md
-          check parts/backend SHA256SUMS LICENSE THIRD-PARTY-NOTICES.md
           check parts/node SHA256SUMS "oxarium-node-$V-linux-amd64" containerd containerd.LICENSE \
             containerd.NOTICE IMAGES LICENSE THIRD-PARTY-NOTICES.md
           check parts/dashboard SHA256SUMS "oxarium-dashboard-$V.tar.gz"
@@ -137,7 +135,7 @@ jobs:
           set -euo pipefail
           name="oxarium-$V-linux-amd64"
           node/dist/selfhost/make-release.sh --version "$V" --out "out/$name" \
-            --backend "parts/backend/oxarium-backend-selfhost-$V-linux-amd64" \
+            --backend "parts/backend/oxarium-backend-$V-linux-amd64" \
             --node "parts/node/oxarium-node-$V-linux-amd64" \
             --dashboard parts/dashboard/out \
             --router-image "$ROUTER" --http-router-image "$HTTP_ROUTER" --postgres-image "$POSTGRES" \

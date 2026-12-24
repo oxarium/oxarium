@@ -168,17 +168,16 @@ The requests come over a second network card between the runner and the machine:
 above go through QEMU's own TCP, and with 600 connections that is what would be measured. The
 Postgres router is measured with `pgbench` on the machine itself, as the app's own login.
 
-For example, the installed build against the one for larger servers, and ten connections to the
-control plane's Postgres instead of five:
+For example, the installed control plane against another dry run of it, and ten connections to its
+Postgres instead of five:
 
 ```json
 {"rounds": 3, "seconds": 12, "clients": [10, 60, 600], "workloads": ["api", "user"],
  "variants": [{"name": "as installed"},
-              {"name": "release build", "profile": "release"},
+              {"name": "another build", "backend_run": "<run id>"},
               {"name": "ten connections", "env": {"DB_MAX_CONNECTIONS": "10"}}]}
 ```
 
-A variant may name another dry run of the control plane, too (`"backend_run": "<run id>"`), and
 `"cpu_caps": false` takes the CPU caps off both routers, the databases and the app, and
 `"track_edge": false` keeps connections to the edge out of the firewall's table of connections, and
 `"sysctl": {…}` sets the machine's kernel. `"db_memory_mb"` is the user databases' memory limit; with
