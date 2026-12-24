@@ -24,7 +24,8 @@ address of the sign-in pages under the names that the server has now.
 
 1. The first machine gets the published release (`from_version`, from GitHub and GHCR as for everybody).
 2. `sh install.sh upgrade --yes` to this build, while the runner asks, as often as each may: the console's health,
-   the signed-in console session, end-user sign-ins, admin sign-ins (one per second-factor step) and the app.
+   the signed-in console session, end-user sign-ins, admin sign-ins (one per second-factor step) and the app; and a
+   signed-in end user asks without a pause, so that a request is under way whenever a part is replaced.
    Checked: the recovery key exists (root, 0600), with `--yes` the key is never printed but its command is named,
    the first platform backup is in the bucket, the dump made before the upgrade is gone, the timer runs, the app,
    the console and every sign-in answered all through, and nothing else changed (the console's view of the project, the names and hashes of
@@ -47,6 +48,6 @@ address of the sign-in pages under the names that the server has now.
 3. Then this server moves to a domain: a last backup, `uninstall --purge`, and the same restore with
    `-- --domain moved.test`.
 
-`WORKDIR/recover/summary.md` has the checks and the times; the run's artifact keeps the logs. Secrets (the
-recovery key, the bucket's key, the end user's password, tokens) stay in the work directory, never in the
-artifact or the log.
+`WORKDIR/recover/summary.md` has the checks and the times; the run's artifact keeps the logs, also what the services
+wrote on each machine (`server-*.log`), which must hold no password, key or token. Secrets (the recovery key, the
+bucket's key, the end user's password, tokens) stay in the work directory, never in the artifact or the log.

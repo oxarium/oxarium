@@ -10,7 +10,8 @@
   recover.py view STATE.json OUT.json   what the console says of the project (for "nothing else changed")
   recover.py probe STATE.json OUT.json STOP
                                         until the file STOP exists: the console, a signed-in console session,
-                                        end-user sign-ins, admin sign-ins and the app, each as often as it may
+                                        end-user sign-ins, admin sign-ins and the app, each as often as it may,
+                                        and a signed-in end user's requests, one after another without a pause
   recover.py first STATE.json START OUT.json
                                         from START (epoch seconds): the app's first answer, its first answer
                                         with all its rows and its secret, an end user's first sign-in
@@ -273,6 +274,10 @@ def probe(path, out, stop):
     state = json.load(open(path))
     password = admin_password()
     sid = console_session(state)
+    status, session = end_user_sign_in(state)
+    if status != 200:
+        raise RuntimeError(f"end-user sign-in before the upgrade: {status}")
+    token = session["access_token"]   # good for ten minutes
     log, lock = {}, threading.Lock()
     open(out + ".started", "w").close()
 
@@ -310,6 +315,8 @@ def probe(path, out, stop):
         ("console", 0.2, lambda: request(CONSOLE + "/healthz", timeout=3)[0]),
         ("console session", 0.5, lambda: me(sid, timeout=5)),
         ("end-user sign-in", 1.0, lambda: end_user_sign_in(state)[0]),
+        # Always one under way: also at the moment when a part of the server is replaced.
+        ("end user's session", 0.0, lambda: end_user(state, "/auth/v1/user", bearer=token)[0]),
         ("admin sign-in", 0.0, admin_sign_in),
         ("app", 0.5, lambda: request(app(state) + "/", timeout=5)[0]),
     ]
@@ -326,14 +333,19 @@ def probe(path, out, stop):
     print(json.dumps(result))
 
 
+def utc(moment):
+    return datetime.datetime.fromtimestamp(moment, datetime.timezone.utc).strftime("%H:%M:%S.%f")[:-3]
+
+
 def outages(samples):
     """How many tries, how many failed, and the longest time without an answer (from the last good try
     before a failure to the first good one after it); each failure with its time (from the first try),
-    what it said (HTTP status, 0 for no connection, or the exception) and how long it took."""
+    what it said (HTTP status, 0 for no connection, or the exception), how long it took, and when that
+    was (UTC, for the server's log)."""
     samples.sort()
     failed = sum(1 for s in samples if not s[1])
     first = samples[0][0] if samples else 0.0
-    failures = [[round(s[0] - first, 2), s[2], s[3]] for s in samples if not s[1]][:50]
+    failures = [[round(s[0] - first, 2), s[2], s[3], utc(s[0])] for s in samples if not s[1]][:50]
     longest, last_ok, down_since = 0.0, None, None
     for t, ok, *_ in samples:
         if ok:
