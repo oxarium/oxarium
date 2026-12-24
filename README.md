@@ -23,7 +23,7 @@
 </table>
 
 > [!NOTE]
-> **A trial release is out: [v0.1.0-rc.3](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.3)**, with its own two install commands. The ones below work from 0.1.0 on.
+> **A trial release is out: [v0.1.0-rc.3.1](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.3.1)**, with its own two install commands. The ones below work from 0.1.0 on.
 
 ## What you get
 
