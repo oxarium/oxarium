@@ -177,11 +177,15 @@ Results: `registry.json` and `registry/`. The tokens stay in `registry-secrets.j
 
 Then, with an app, its database and the registry in use (`ports.sh`, `ports.py`):
 
-- the machine's listening sockets (`ss -Hltnup`), and those not on loopback as a table;
+- the machine's listening sockets (`ss -Hltnup`), and those not on loopback as a table that says
+  which the machine brings itself (ssh, the DHCP client, a time client) and which are Oxarium's, and
+  what the scans saw of each;
 - from outside, every TCP port of the machine's own address and of its second network card, and of
   its IPv6 addresses there: only 22, 80 and 443 may be open. The runner reaches the machine through
   that card (vm.sh, `SCAN_NET`) as another machine on its network would; the user network only
   forwards three ports and would show nothing;
+- from outside, the UDP ports that `ss` lists on wide addresses (`open`, `open|filtered` or `closed`):
+  none of Oxarium's may be `open`. WireGuard's 51820 looks `open|filtered`: it answers no stranger;
 - from inside the app's sandbox, every listening TCP port of the machine on its address and on the
   sandbox's gateway, the services the gate names (8080, 8081, 5432, 5050, 3903, 8443) and
   169.254.169.254: none may answer, except the database's router and `api.internal`, which must.

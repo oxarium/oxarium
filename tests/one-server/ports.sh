@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # What listens where (self-host.md), after registry.sh, with an app, its database and the registry in use:
 # the machine's listening sockets; every TCP port of the machine's addresses scanned from the runner, where
-# only 22, 80 and 443 may be open; and from inside the app's sandbox, only its database's router and
-# api.internal may answer. Results in ports/.
+# only 22, 80 and 443 may be open, and its UDP sockets on wide addresses, none of ours open; from inside the
+# app's sandbox, only its database's router and api.internal may answer. Results in ports/.
 #
 #   tests/one-server/ports.sh WORKDIR REPO_ROOT
 #   env: DOMAIN; the machine's second network card (vm.sh, SCAN_NET): the runner reaches the machine's
@@ -24,7 +24,7 @@ echo "== listening sockets of the machine"
 # The registry runs while it is used: a request wakes it for the listing.
 curl -s -o /dev/null --cacert ca.pem "https://console.$DOMAIN/v2/" || true
 vm 'sudo ss -Hltnup' > ports/listeners.txt
-python3 -I -B "$here/ports.py" wide ports/listeners.txt | tee ports/wide.md
+sed 's/^/    /' ports/listeners.txt
 
 echo "== from outside: every TCP port"
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nmap >/dev/null
@@ -35,10 +35,17 @@ for _ in $(seq 1 20); do ping -c 1 -W 1 10.9.0.2 >/dev/null && break; done
 edge=$(vm 'ip -4 route get 10.0.2.2' | sed -n 's/.* src \([0-9.]*\).*/\1/p')
 [[ "$edge" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the machine's own address is not known" >&2; exit 1; }
 [ -n "$(ip route show "$edge/32")" ] || sudo ip route add "$edge/32" via 10.9.0.2
-scans=()
+# UDP: the ports that ss lists on wide addresses (a scan of all 65,535 would take hours, as closed UDP
+# ports answer slowly); open|filtered is what a silent socket, WireGuard's too, looks like.
+udp=$(python3 -I -B "$here/ports.py" udp-ports ports/listeners.txt)
+scans=() udp_scans=()
 for target in "$edge" 10.9.0.2; do
   sudo nmap -Pn -n -sS -p- --min-rate 2000 --max-retries 2 -oG "ports/scan-$target.txt" "$target" >/dev/null
   scans+=("ports/scan-$target.txt")
+  if [ -n "$udp" ]; then
+    sudo nmap -Pn -n -sU -p "$udp" --max-retries 2 -oG "ports/scan-udp-$target.txt" "$target" >/dev/null
+    udp_scans+=("ports/scan-udp-$target.txt")
+  fi
 done
 # IPv6: the machine's link-local address on the card, and its global ones routed through it.
 vm "sudo ip link set $card up"
@@ -46,13 +53,25 @@ local6=$(vm "ip -6 -o addr show dev $card scope link" | awk '{print $4}' | cut -
 if [ -n "$local6" ]; then
   sudo nmap -6 -Pn -n -sS -p- --min-rate 2000 --max-retries 2 -e oxa-speed -oG ports/scan-v6-link.txt "$local6%oxa-speed" >/dev/null
   scans+=(ports/scan-v6-link.txt)
+  if [ -n "$udp" ]; then
+    sudo nmap -6 -Pn -n -sU -p "$udp" --max-retries 2 -e oxa-speed -oG ports/scan-udp-v6-link.txt "$local6%oxa-speed" >/dev/null
+    udp_scans+=(ports/scan-udp-v6-link.txt)
+  fi
   for global in $(vm "ip -6 -o addr show scope global" | awk '{print $4}' | cut -d/ -f1); do
     sudo ip -6 route replace "$global/128" via "$local6" dev oxa-speed
     sudo nmap -6 -Pn -n -sS -p- --min-rate 2000 --max-retries 2 -oG "ports/scan-v6-$global.txt" "$global" >/dev/null
     scans+=("ports/scan-v6-$global.txt")
+    if [ -n "$udp" ]; then
+      sudo nmap -6 -Pn -n -sU -p "$udp" --max-retries 2 -oG "ports/scan-udp-v6-$global.txt" "$global" >/dev/null
+      udp_scans+=("ports/scan-udp-v6-$global.txt")
+    fi
   done
 fi
 python3 -I -B "$here/ports.py" scan "${scans[@]}" --edge "$edge" | tee ports/scan.txt || status=1
+if [ "${#udp_scans[@]}" -gt 0 ]; then
+  python3 -I -B "$here/ports.py" udp ports/listeners.txt "${udp_scans[@]}" | tee -a ports/scan.txt || status=1
+fi
+python3 -I -B "$here/ports.py" wide ports/listeners.txt "${scans[@]}" "${udp_scans[@]}" | tee ports/wide.md
 
 echo "== from inside the app's sandbox"
 targets=$(python3 -I -B "$here/ports.py" targets ports/listeners.txt "$edge")
