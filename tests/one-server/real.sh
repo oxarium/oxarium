@@ -238,9 +238,10 @@ elif [ -n "$(left)" ]; then
 else
   ok=true
 fi
-# The commands it printed: the indented lines after the one that says so, up to an empty line.
-mapfile -t commands < <(awk '/Let Oxarium through/ {on = 1; next} on && /^[[:space:]]*$/ {if (n) exit; next}
-  on && /^[[:space:]]+/ {sub(/^[[:space:]]+(\$ )?(sudo )?/, ""); print; n++; next} on && n {exit}' real/first-try.txt)
+# The commands it printed: the indented lines after the one that says so, up to an empty line. A terminal ends its
+# lines with a carriage return.
+mapfile -t commands < <(tr -d '\r' < real/first-try.txt | awk '/Let Oxarium through/ {on = 1; next} on && /^[[:space:]]*$/ {if (n) exit; next}
+  on && /^[[:space:]]+/ {sub(/^[[:space:]]+(\$ )?(sudo )?/, ""); print; n++; next} on && n {exit}')
 [ "${#commands[@]}" -gt 0 ] || { echo "::error::the refusal printed no commands"; ok=false; }
 note --arg w "$wall" --argjson ok "$ok" --argjson n "${#commands[@]}" \
   '{test: ("refused while " + $w + " is on, before any question, nothing left, with the commands to run"), ok: $ok, commands: $n}'
