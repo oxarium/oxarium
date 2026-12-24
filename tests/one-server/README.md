@@ -261,10 +261,21 @@ server:
   `address` an e-mail address and a password are typed, and everything else is Enter; otherwise the way
   in, the account, and of what is optional backups on this server.
 
-Then the console in a browser, the runner's Chrome (`console.sh`, `console.mjs`), as the dashboard's
-own browser tests run against made-up data: the first visit (sign in with the password of the install,
-two-step verification, a project, a database, a query, out and in again) and, with the site running,
-every page that the console links to. An uncaught error, an error in the browser's console, an answer
+Then the first hour (`first-hour.mjs`, through `console.sh`): somebody with an app on their laptop
+(`first-hour-app/`) who has never seen the console signs in, sets the second factor, makes a project,
+deploys the app with the line the project page shows, approves it and opens it at its address, gives it
+a database that it uses, turns on sign-in for its users, adds a domain of their own (a nip.io name of
+the server's address) and looks for the recovery key; and on a server without mail, invites somebody.
+The browser does only what the page offers; the laptop's shell runs exactly the lines the console
+copies. What the console does not say is a dead end, and where somebody would look elsewhere the step
+goes on with help from outside, named as such; a step that cannot be done fails the run. Each step's
+page, what stands out on it, its clicks, the lines and their answers, and what it says about mail and
+backups that are not set up are in `console/first-hour/steps.md` (and `real/first-hour.md`), with a
+picture at 1440 and at 390 px. The laptop (`laptop/`, its stored token) is never uploaded.
+
+Then, as the dashboard's own browser tests run against made-up data, the console in a browser, the
+runner's Chrome (`console.sh`, `console.mjs`): with the site running, every page that the console
+links to. An uncaught error, an error in the browser's console, an answer
 of 500 or more, a page without its heading, one that the server does not have or one that keeps loading
 is wrong. Results and pictures, light and dark, in `console/`; the lines `layout:` name what stands on
 the page's paper instead of a card, or against a card's edge.

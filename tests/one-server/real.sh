@@ -314,8 +314,12 @@ browser() { # part, test: the console in Chrome (console.sh); the run goes on wh
   said=$(grep -A 3 '^FAIL' "real/console-$1.txt" | head -n 12 | tr '\n' ' ' || true)
   note --arg t "$2" --argjson ok "$ok" --arg said "$said" '{test: $t, ok: $ok, said: $said}'
 }
-echo "== the first visit to the console, in a browser"
-browser first "the console in a browser: sign in, two-step verification, a project, a database, a query"
+echo "== the first hour, in a browser and on a laptop's shell (first-hour.mjs)"
+# The laptop trusts the run's CA as it would Let's Encrypt; Docker too, for the registry at the console.
+sudo install -d "/etc/docker/certs.d/$CONSOLE"
+sudo install -m 0644 ca.pem "/etc/docker/certs.d/$CONSOLE/ca.crt"
+browser first-hour "the first hour with what the console shows: second factor, a project, the app deployed and approved, its database, sign-in, a domain, the recovery key"
+cp console/first-hour/steps.md real/first-hour.md 2>/dev/null || true
 
 "$here/site.sh" "$work" "$repo"
 site_ready=$(date +%s)
