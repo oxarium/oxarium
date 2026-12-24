@@ -217,7 +217,7 @@ def point(names):
 
 
 def says(url, salt):
-    return ask(url + "/")[::2] == (200, f"registry app {salt}")
+    return ask(url + "/")[::2] == (200, f"registry app {salt}\n")
 
 
 # ---------------------------------------------------------------- the move

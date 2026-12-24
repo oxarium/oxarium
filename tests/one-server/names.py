@@ -45,7 +45,9 @@ def main():
     def serve(query, asker):
         try:
             server.sendto(answer(query, domains), asker)
-        except (OSError, IndexError, struct.error) as error:   # whoever asked asks again
+        except TimeoutError:   # the runner's resolver knows no such name and says nothing: whoever asked asks again
+            pass
+        except (OSError, IndexError, struct.error) as error:
             print(f"{asker}: {error}", file=sys.stderr, flush=True)
 
     while True:
