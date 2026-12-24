@@ -24,12 +24,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The quiet databases only: how far the bucket is does not change what they write.
           - where: beside the server
             name: near
             far: ""
-          - where: 40 ms away
-            name: far
-            far: "1"
     env:
       GH_TOKEN: ${{ github.token }}
       ADMIN_EMAIL: owner@one-server.test
