@@ -109,7 +109,7 @@ def platforms(out, paths):
     rows = sorted((statistics.median(v), p) for p, v in results.items())
     write(out, "memory-platforms", lambda c: bars(
         c, "Memory a platform takes before anybody uses it",
-        "Installed with its defaults on a fresh 4 GB Debian 13 machine, left alone for 20 minutes",
+        "Installed with its defaults on a fresh 4 GB Debian 13 machine, restarted and left alone",
         [(NAMES[p], v, p == "oxarium") for v, p in rows], "MiB"))
 
 

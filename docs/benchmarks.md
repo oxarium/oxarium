@@ -77,6 +77,34 @@ The 600 clients of the database share 20 connections to Postgres (`pgbench`, its
 same two vCPUs as the database, so it takes part of them for itself, and its CPU time is in the 0.08 ms. Everything else goes through the HTTPS router, over connections that stay open except
 where the table says otherwise.
 
+## Next to other platforms
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/memory-platforms-dark.svg">
+  <img src="images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it, in MiB: Oxarium 69, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
+</picture>
+
+Five self-hosted platforms before anybody uses them. Each was installed with its defaults, as its own documentation says, on a fresh Debian 13 machine
+with 4 GB of memory and 2 vCPUs, three times on three machines. Then the machine was restarted, because a server runs for months after a restart and
+not after an install, left alone for ten minutes and measured for ten more. The numbers are what the platform added to the fresh machine: the median, with
+the lowest and the highest in brackets.
+
+| | Memory after a restart, MiB | Right after the install, MiB | CPU at rest, % of one core | Disk, MiB | Processes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Oxarium | 69 (69–71) | 75 (74–76) | 0.3 | 1,011 (1,011–1,014) | 12 |
+| Coolify | 937 (926–939) | 1,017 (1,011–1,032) | 10.1 (10.1–11.2) | 3,287 (3,286–3,289) | 65 |
+| Dokploy | 545 (542–546) | 578 (571–578) | 0.7 (0.6–2.8) | 3,002 | 25 (25–26) |
+| CapRover | 356 (349–360) | 390 (389–390) | 0.4 | 1,776 (1,775–1,776) | 18 |
+| Supabase (self-hosted) | 1,730 (1,726–1,741) | 1,737 (1,728–1,750) | 15.4 (13.7–17.3) | 9,551 (9,500–9,581) | 71 (71–72) |
+
+They are not the same kind of product. Coolify, Dokploy and CapRover run your apps, and sign-in, payments and analytics are apps that you add to them.
+Supabase is a backend without a place for your app. Each line is what that project installs by default, and every one of them grows with what
+you run on it.
+
+Measured on 24 December 2026: Coolify 4.7.13, Dokploy 0.31.13, CapRover 1.17.0, Supabase's self-hosted setup of that day, and Oxarium as built that
+day, a few commits before v0.1.0-rc.1. [How it is measured](../tests/compare/README.md), [the run](https://github.com/oxarium/oxarium/actions/runs/51516090311) with every image and
+its version, and [the one of Oxarium](https://github.com/oxarium/oxarium/actions/runs/51550340777). Is something unfair? Please open an issue.
+
 ## Installing
 
 The console answered through the server's own HTTPS address 65 to 96 seconds after the start of the installer, in the test runs of this month.
