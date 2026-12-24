@@ -249,18 +249,20 @@ def probe(path, out, stop):
     log, lock = {}, threading.Lock()
     open(out + ".started", "w").close()
 
-    def record(kind, ok):
+    def record(kind, start, ok, said):
         with lock:
-            log.setdefault(kind, []).append((time.time(), ok))
+            log.setdefault(kind, []).append((start, ok, said, round(time.time() - start, 2)))
 
     def loop(kind, every, check):
         while not os.path.exists(stop):
             start = time.time()
             try:
-                ok = check()
-            except Exception:  # noqa: BLE001 - a failure is what is counted
-                ok = False
-            record(kind, ok)
+                # A check answers its HTTP status (0: no connection), or True/False.
+                said = check()
+            except Exception as error:  # noqa: BLE001 - a failure is what is counted
+                said = type(error).__name__
+            ok = said is True or said == 200
+            record(kind, start, ok, said)
             time.sleep(max(0.0, every - (time.time() - start)))
 
     def admin_sign_in():
@@ -278,14 +280,13 @@ def probe(path, out, stop):
         return s == 200
 
     checks = [
-        ("console", 0.2, lambda: request(CONSOLE + "/healthz", timeout=3)[0] == 200),
+        ("console", 0.2, lambda: request(CONSOLE + "/healthz", timeout=3)[0]),
         ("console session", 0.5, lambda: request(CONSOLE + "/v1/me", headers={"Cookie": f"__Host-sid={sid}"},
-                                                 timeout=5)[0] == 200),
+                                                 timeout=5)[0]),
         ("end-user sign-in", 1.0, lambda: end_user(state, "/auth/v1/token?grant_type=password",
-                                                   {"email": END_USER, "password": state["end_user_password"]})[0]
-         == 200),
+                                                   {"email": END_USER, "password": state["end_user_password"]})[0]),
         ("admin sign-in", 0.0, admin_sign_in),
-        ("app", 0.5, lambda: request(state["app"] + "/", timeout=5)[0] == 200),
+        ("app", 0.5, lambda: request(state["app"] + "/", timeout=5)[0]),
     ]
     threads = [threading.Thread(target=loop, args=c, daemon=True) for c in checks]
     for t in threads:
@@ -302,11 +303,14 @@ def probe(path, out, stop):
 
 def outages(samples):
     """How many tries, how many failed, and the longest time without an answer (from the last good try
-    before a failure to the first good one after it)."""
+    before a failure to the first good one after it); each failure with its time (from the first try),
+    what it said (HTTP status, 0 for no connection, or the exception) and how long it took."""
     samples.sort()
-    failed = sum(1 for _, ok in samples if not ok)
+    failed = sum(1 for s in samples if not s[1])
+    first = samples[0][0] if samples else 0.0
+    failures = [[round(s[0] - first, 2), s[2], s[3]] for s in samples if not s[1]][:50]
     longest, last_ok, down_since = 0.0, None, None
-    for t, ok in samples:
+    for t, ok, *_ in samples:
         if ok:
             if down_since is not None:
                 longest = max(longest, t - (last_ok if last_ok is not None else down_since))
@@ -317,7 +321,8 @@ def outages(samples):
     open_end = down_since is not None
     if open_end:
         longest = max(longest, samples[-1][0] - (last_ok if last_ok is not None else down_since))
-    return {"tries": len(samples), "failed": failed, "longest_s": round(longest, 1), "down_at_the_end": open_end}
+    return {"tries": len(samples), "failed": failed, "longest_s": round(longest, 1), "down_at_the_end": open_end,
+            "failures": failures}
 
 
 # ---------------------------------------------------------------- the second machine
