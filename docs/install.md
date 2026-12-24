@@ -55,8 +55,22 @@ The installer's first question. It fills in the server's address, so Enter is an
   asks Cloudflare's 1.1.1.1 which address others see and offers that. For use inside one network alone, type the
   server's own; it then has a self-signed certificate, because Let's Encrypt cannot look in.
 
-From an address to a domain later: a backup of the server [restored](#the-platforms-own-backup-and-a-lost-server)
-under the new names, with `sh install.sh restore -- --domain example.com`. It needs a bucket.
+### A domain later
+
+Start with the address, and give the server a domain when you have one. Set the three A records first, then on the server:
+
+```sh
+sudo oxarium-install domain example.com
+```
+
+It checks that the names lead to this server, shows the old and the new ones, and asks once. Projects, databases, users and
+apps stay as they are; the apps start again one after another, new beside old. If the server cannot take the new names, it goes
+back to its old ones by itself.
+
+- **The old names go on for 90 days.** A page opened there leads to its new address; webhooks, API calls and `oxa` are answered
+  as before. At the end the command lists what you have to change elsewhere, for example the callback address at Google.
+- **You sign in to the console once more.** Your apps' users stay signed in.
+- The same command moves the server to another domain, or back: `sudo oxarium-install domain 203.0.113.5`.
 
 ## What it does
 
