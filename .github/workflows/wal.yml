@@ -45,7 +45,7 @@ jobs:
       SCAN_NET: "1"
       LAYER_MB: "300"
       FAR: ${{ matrix.far }}
-      IDLE: ""
+      IDLE: "1"
       # The parts: the release dry runs of rc.3's gates, and the agent's test build.
       RUN_BACKEND: "51635831110"
       RUN_NODE: "51647795791"
