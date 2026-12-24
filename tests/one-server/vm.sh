@@ -13,8 +13,9 @@
 # HTTPS edge (443, and 80) on the same ports of 127.0.0.1. The Postgres router is not forwarded:
 # a server never publishes it, and the load reaches it through the app.
 #
-# MACHINE=2 boots a second machine beside the first on the same runner (tests/compare/speed.sh): its SSH is on
-# 127.0.0.1:2223, its second network card on 10.9.1.0/24, and nothing else of it is forwarded.
+# MACHINE=2 boots a second machine beside the first on the same runner: its SSH is on 127.0.0.1:2223, its
+# second network card on 10.9.1.0/24, and nothing else of it is forwarded.
+# AGAIN=1 boots the disk that WORKDIR holds already (a machine that was killed comes back as it was).
 set -euo pipefail
 work=${1:?usage: vm.sh WORKDIR}
 mkdir -p "$work"
@@ -58,6 +59,9 @@ sudo udevadm trigger --name-match=kvm
 for _ in $(seq 1 40); do [ -w /dev/kvm ] && break; sleep 0.25; done
 [ -w /dev/kvm ] || { echo "no usable /dev/kvm on this runner" >&2; exit 1; }
 
+if [ -n "${AGAIN:-}" ]; then
+  [ -f disk.qcow2 ] && [ -f seed.iso ] && [ -f key ] || { echo "AGAIN: no machine in $work" >&2; exit 1; }
+else
 sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
   qemu-system-x86 qemu-utils genisoimage >/dev/null
@@ -80,6 +84,7 @@ ssh_pwauth: false
 EOF
 printf 'instance-id: one-server\nlocal-hostname: one-server\n' > meta-data
 genisoimage -quiet -output seed.iso -volid cidata -joliet -rock user-data meta-data
+fi
 
 # The edge keeps its own port numbers (443, 80) on the runner's loopback.
 sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
@@ -123,4 +128,4 @@ ssh "${ssh_opts[@]}" debian@127.0.0.1 true || { echo "the machine did not come u
 
 # What the machine is, for the report: no swap, its memory and CPUs.
 ssh "${ssh_opts[@]}" debian@127.0.0.1 'sudo swapoff -a; grep -E "^(MemTotal|SwapTotal):" /proc/meminfo; nproc; . /etc/os-release; echo "$PRETTY_NAME"; uname -r' |
-  tee machine.txt
+  tee "machine${AGAIN:+-again}.txt"
