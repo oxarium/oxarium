@@ -13,6 +13,7 @@
 #   sh install.sh upgrade   [--version V | --from DIR]
 #   sh install.sh status
 #   sh install.sh uninstall [--purge] [--yes]
+#   sh install.sh restore   [--version V | --from DIR] [--at TIME | --file OBJECT] [--yes] [-- <options>]
 #
 # --yes answers from the environment instead of asking (docs/install.md lists the variables:
 # OXARIUM_DOMAIN, OXARIUM_ADMIN_EMAIL, OXARIUM_ADMIN_PASSWORD_FILE, ...). Secrets are read
@@ -493,6 +494,73 @@ cmd_install() {
   /usr/local/sbin/oxarium-install status >&2 || true
 }
 
+# self-host.md "Getting a server back": the bucket and the recovery key bring the whole platform
+# back on a fresh server. oxarium-install opens the backup before it changes anything.
+cmd_restore() {
+  version="" from="" at="" file=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --version) version=${2:?--version needs a value}; shift 2 ;;
+      --from) from=${2:?--from needs a value}; shift 2 ;;
+      --at) at=${2:?--at needs a time}; shift 2 ;;
+      --file) file=${2:?--file needs a file}; shift 2 ;;
+      --yes | -y) INTERACTIVE=false; shift ;;
+      --) shift; break ;;
+      *) die "unknown option: $1 (oxarium-install options go after --)" ;;
+    esac
+  done
+  precheck
+  workdir
+  ARGS_FILE="$WORK/args"; : > "$ARGS_FILE"
+  tty_open
+  if [ "$INTERACTIVE" = true ]; then
+    outln ""; outln "-- Restore Oxarium from its backup --"
+    ask_secret "$WORK/recovery.key" "Recovery key (OXR1-..., not shown)"
+    if [ -z "$file" ]; then
+      ask_required s3_endpoint "Bucket endpoint URL" "${OXARIUM_S3_ENDPOINT:-}"
+      ask_required s3_region "Region" "${OXARIUM_S3_REGION:-auto}"
+      ask_required s3_bucket "Bucket" "${OXARIUM_S3_BUCKET:-}"
+      ask_required s3_key "Access key id" "${OXARIUM_S3_ACCESS_KEY_ID:-}"
+      ask_secret "$WORK/s3-secret" "Secret access key (not shown)"
+      ask s3_prefix "Prefix inside the bucket (empty: none)" "${OXARIUM_S3_PREFIX:-}"
+      arg --s3-endpoint "$s3_endpoint" --s3-region "$s3_region" --s3-bucket "$s3_bucket" \
+        --s3-access-key-id "$s3_key" --s3-secret-access-key-file "$WORK/s3-secret"
+      [ -z "$s3_prefix" ] || arg --s3-prefix "$s3_prefix"
+      if yes_no "Path-style addressing (MinIO, Garage, Ceph; not R2 or AWS)?" n; then arg --s3-path-style; fi
+    fi
+  else
+    secret_env OXARIUM_RECOVERY_KEY_FILE "$WORK/recovery.key" "the recovery key"
+    if [ -n "${OXARIUM_S3_ENDPOINT:-}" ]; then
+      secret_env OXARIUM_S3_SECRET_ACCESS_KEY_FILE "$WORK/s3-secret" "the S3 secret key"
+      arg --s3-endpoint "$OXARIUM_S3_ENDPOINT" --s3-region "${OXARIUM_S3_REGION:-auto}" \
+        --s3-bucket "${OXARIUM_S3_BUCKET:?set OXARIUM_S3_BUCKET}" \
+        --s3-access-key-id "${OXARIUM_S3_ACCESS_KEY_ID:?set OXARIUM_S3_ACCESS_KEY_ID}" \
+        --s3-secret-access-key-file "$WORK/s3-secret"
+      [ -z "${OXARIUM_S3_PREFIX:-}" ] || arg --s3-prefix "$OXARIUM_S3_PREFIX"
+      case "${OXARIUM_S3_PATH_STYLE:-false}" in true | 1) arg --s3-path-style ;; esac
+    else
+      [ -n "$file" ] || die "set OXARIUM_S3_ENDPOINT (and the other OXARIUM_S3_* of the bucket), or give --file"
+    fi
+    arg --yes
+  fi
+  arg --recovery-key-file "$WORK/recovery.key"
+  [ -z "$at" ] || arg --at "$at"
+  [ -z "$file" ] || arg --file "$file"
+  step "Getting the release"
+  [ -n "$from" ] || bigdir
+  rel=$(get_release "$version" "$from")
+  arg --from "$rel"
+  for x in "$@"; do arg "$x"; done
+  step "Restoring (the backup is opened first; nothing changes before it is whole)"
+  start=$(date +%s)
+  set --
+  while IFS= read -r x; do set -- "$@" "$x"; done < "$ARGS_FILE"
+  bash "$rel/selfhost/oxarium-install" restore "$@"
+  say ""
+  say "Restored in $(( $(date +%s) - start )) s. Health:"
+  /usr/local/sbin/oxarium-install status >&2 || true
+}
+
 cmd_upgrade() {
   version="" from=""
   while [ $# -gt 0 ]; do
@@ -541,14 +609,15 @@ cmd_uninstall() {
 main() {
   cmd=install
   case "${1:-}" in
-    install | upgrade | status | uninstall) cmd=$1; shift ;;
-    -h | --help) sed -n '4,22p' "$0" 2>/dev/null || say "See https://github.com/oxarium/oxarium"; exit 0 ;;
+    install | upgrade | status | uninstall | restore) cmd=$1; shift ;;
+    -h | --help) sed -n '4,23p' "$0" 2>/dev/null || say "See https://github.com/oxarium/oxarium"; exit 0 ;;
   esac
   case "$cmd" in
     install) cmd_install "$@" ;;
     upgrade) cmd_upgrade "$@" ;;
     status) [ -x /usr/local/sbin/oxarium-install ] || die "Oxarium is not installed here"; /usr/local/sbin/oxarium-install status ;;
     uninstall) cmd_uninstall "$@" ;;
+    restore) cmd_restore "$@" ;;
   esac
 }
 
