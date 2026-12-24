@@ -30,6 +30,9 @@ sudo sh install.sh
    - installs containerd, runc and the CNI plugins from pinned downloads with checksums;
    - creates the control-plane database with fresh random secrets;
    - installs the image registry that `oxa deploy` pushes to ([below](#the-image-registry-on-this-server));
+   - turns off LLMNR and mDNS in systemd-resolved, where it runs
+     (`/etc/systemd/resolved.conf.d/oxarium.conf`): they answer name queries from the whole network
+     on every address, and a server has no use for them; a file of yours that sorts after it wins;
    - starts the control plane and the node agent, and waits until the console answers through the
      server's own HTTPS edge.
 5. **Creates your admin account and prints a health summary.**

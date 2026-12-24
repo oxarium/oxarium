@@ -62,6 +62,12 @@ jobs:
           oxa-download-url: https://github.com/oxarium/cli/releases/download/v0.1.0/oxa-0.1.0-x86_64-unknown-linux-musl
 ```
 
+**A deployment to production waits for a person.** An API token cannot change production on its own,
+so a push to `main` builds and pushes the images, and the deployment then waits until an admin
+approves it in the console (the workspace overview shows what waits). The step ends successfully
+with the output `status: held`. Previews and other environments deploy without waiting: set
+`environment: staging` (an environment of the project) to have pushes go there instead.
+
 A console with a self-signed certificate needs the server's CA on the runner first, for Docker
 (`/etc/docker/certs.d/console.<domain>/ca.crt`) and for `oxa` (`OXA_CA_FILE`). Let's Encrypt needs
 nothing.
