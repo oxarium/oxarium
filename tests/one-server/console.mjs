@@ -9,9 +9,11 @@
 //                           to, from its first page on
 //
 // env: DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD_FILE, TOTP_SECRET_FILE, BROWSER_DIR (where playwright-core is)
-// DIR gets result.json and a picture of each step or page. Wrong is: a step that does not work, an
-// uncaught error, an error in the browser's console, an answer of 500 or more, a page without its
-// heading or with an error in its place, or one that is still loading after 15 seconds.
+// DIR gets result.json and a picture of each step or page (of a page also a dark one, in dark/).
+// Wrong is: a step that does not work, an uncaught error, an error in the browser's console, an answer
+// of 500 or more, a page without its heading or with an error in its place, one that this server does
+// not have although a link leads to it, or one that is still loading after 15 seconds. What stands on
+// the page's paper instead of a card, or against a card's edge, is listed as `layout`.
 import { createHmac } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -23,7 +25,7 @@ const base = `https://console.${process.env.DOMAIN}`;
 const email = process.env.ADMIN_EMAIL;
 const password = readFileSync(process.env.ADMIN_PASSWORD_FILE, 'utf8').trim();
 const MOST_PAGES = 150;
-mkdirSync(dir, { recursive: true });
+mkdirSync(join(dir, 'dark'), { recursive: true });
 
 /** RFC 6238: SHA-1, 6 digits, 30-second steps. */
 function totp(secret) {
@@ -92,15 +94,65 @@ async function signIn(code) {
 async function settled() {
 	const problems = [];
 	await heading().waitFor({ timeout: 15_000 }).catch(() => problems.push('no heading after 15 s'));
-	const loading = page.locator('main [aria-busy="true"], main [data-slot="skeleton"]');
+	// A tab that nobody has opened keeps its skeleton: only what can be seen counts.
+	const loading = () =>
+		page
+			.locator('main [aria-busy="true"], main [data-slot="skeleton"]')
+			.evaluateAll((all) => all.filter((one) => !one.closest('[hidden]')).length);
 	const end = Date.now() + 15_000;
 	do await page.waitForTimeout(400);
-	while ((await loading.count()) > 0 && Date.now() < end);
-	if ((await loading.count()) > 0) problems.push('still loading after 15 s');
-	for (const text of ['Something went wrong', "Couldn't load", 'Page not found'])
+	while ((await loading()) > 0 && Date.now() < end);
+	if ((await loading()) > 0) problems.push('still loading after 15 s');
+	for (const text of ['Something went wrong', "Couldn't load", 'Page not found', "isn't on this server yet"])
 		if ((await page.getByText(text).count()) > 0) problems.push(`says "${text}"`);
+	// The print at the page's end shows once the page has settled.
+	await page
+		.waitForFunction(
+			() => {
+				const print = document.querySelector('main .page-art');
+				if (!print || getComputedStyle(print).display === 'none') return true;
+				return print.classList.contains('settled') && print.querySelector('img').naturalWidth > 0;
+			},
+			null,
+			{ timeout: 8_000 }
+		)
+		.catch(() => problems.push('the print at the end of the page does not show'));
+	await page.waitForTimeout(450);
 	return problems;
 }
+
+/** What is read on the page's paper instead of on a card, and what stands against a card's edge. */
+const layout = () =>
+	page.evaluate(() => {
+		const main = document.querySelector('main');
+		if (!main) return [];
+		const found = [];
+		const seen = (el) => {
+			const box = el.getBoundingClientRect();
+			return box.width >= 4 && box.height >= 4 && getComputedStyle(el).visibility !== 'hidden';
+		};
+		const say = (el) => `"${(el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 60)}"`;
+		const bare = 'table, ul, ol, dl, form, input, select, textarea, [role=status], [role=alert], .empty';
+		const own = 'header, nav, [role=tablist], [role=dialog], [role=menu], .sr-only, .headline, .bar';
+		for (const el of main.querySelectorAll(bare)) {
+			if (!seen(el) || el.closest(own) || el.querySelector('[data-card], [data-surface]')) continue;
+			if (!el.closest('[data-card], [data-surface], .notice')) found.push(`on the paper: ${say(el)}`);
+		}
+		for (const card of main.querySelectorAll('[data-card]')) {
+			const edge = card.getBoundingClientRect().left;
+			const texts = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+			while (texts.nextNode()) {
+				const text = texts.currentNode;
+				const el = text.parentElement;
+				if (!text.data.trim() || !seen(el) || el.closest('.sr-only, svg') || el.closest('[data-card]') !== card) continue;
+				const range = document.createRange();
+				range.selectNodeContents(text);
+				const { left, width } = range.getBoundingClientRect();
+				if (width > 0 && left < edge + 8) found.push(`against the card's edge: ${say(el)}`);
+			}
+		}
+		return [...new Set(found)];
+	});
 
 async function first() {
 	const steps = [];
@@ -190,8 +242,13 @@ async function pages() {
 		const alerts = (await page.locator('main [role="alert"]').allTextContents()).map((t) => t.trim()).filter(Boolean);
 		const name = `${String(seen.length + 1).padStart(3, '0')}${path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, 'id').replace(/[^a-z0-9]+/gi, '-')}`;
 		await picture(name.replace(/-$/, ''));
+		const placed = await layout();
+		await page.emulateMedia({ colorScheme: 'dark' });
+		await page.waitForTimeout(150);
+		await picture(`dark/${name.replace(/-$/, '')}`);
+		await page.emulateMedia({ colorScheme: 'light' });
 		now.errors.push(...problems);
-		seen.push({ path, title, ok: now.errors.length === 0, alerts, ...now });
+		seen.push({ path, title, ok: now.errors.length === 0, alerts, layout: placed, ...now });
 		const links = await page.locator('a[href^="/"]').evaluateAll((all) => all.map((a) => new URL(a.href).pathname));
 		for (const link of links)
 			if (!known.has(link) && !/^\/(v1|v2|login|_app)(\/|$)/.test(link)) {
@@ -213,8 +270,13 @@ await browser.close();
 writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 1));
 for (const row of result.steps ?? result.pages ?? []) {
 	console.log(`${row.ok ? 'ok  ' : 'FAIL'} ${row.step ?? `${row.path} (${row.title})`}${row.said ? `: ${row.said}` : ''}`);
-	for (const line of [...row.errors, ...row.refused.map((r) => `refused: ${r}`), ...(row.alerts ?? []).map((a) => `alert: ${a}`)])
-		console.log(`       ${line.slice(0, 400)}`);
+	const lines = [
+		...row.errors,
+		...row.refused.map((r) => `refused: ${r}`),
+		...(row.alerts ?? []).map((a) => `alert: ${a}`),
+		...(row.layout ?? []).map((l) => `layout: ${l}`)
+	];
+	for (const line of lines) console.log(`       ${line.slice(0, 400)}`);
 }
 if (result.stopped) console.log(`FAIL ${result.stopped}`);
 if (result.left) console.log(`${result.left} more pages were linked and not opened`);

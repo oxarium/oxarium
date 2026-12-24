@@ -259,8 +259,9 @@ Then the console in a browser, the runner's Chrome (`console.sh`, `console.mjs`)
 own browser tests run against made-up data: the first visit (sign in with the password of the install,
 two-step verification, a project, a database, a query, out and in again) and, with the site running,
 every page that the console links to. An uncaught error, an error in the browser's console, an answer
-of 500 or more, a page without its heading or one that keeps loading is wrong. Results and pictures in
-`console/`.
+of 500 or more, a page without its heading, one that the server does not have or one that keeps loading
+is wrong. Results and pictures, light and dark, in `console/`; the lines `layout:` name what stands on
+the page's paper instead of a card, or against a card's edge.
 
 The installer's last lines must say that the console has its certificate; the console, the
 site's app (`site.sh`) and the workspace's sign-in host must each serve a certificate for exactly
