@@ -246,8 +246,16 @@ class EndUser:
         if token:
             headers["Authorization"] = f"Bearer {token}"
         req = urllib.request.Request(self.state["api_host"] + path, data=json.dumps(body).encode(), method=method, headers=headers)
-        with self.opener.open(req, timeout=30) as resp:
-            return json.loads(resp.read())
+        for left in range(4, -1, -1):
+            try:
+                with self.opener.open(req, timeout=30) as resp:
+                    return json.loads(resp.read())
+            except urllib.error.HTTPError as e:
+                said = e.read(300).decode(errors="replace")
+                print(f"{method} {path}: {e.code} {said} (server {e.headers.get('Server')}, retry after {e.headers.get('Retry-After')})", flush=True)
+                if e.code != 503 or not left:
+                    raise
+                time.sleep(1)
 
     def fresh(self):
         self.session = self.call("POST", "/auth/v1/token?grant_type=refresh_token", {"refresh_token": self.session["refresh_token"]})
@@ -272,7 +280,7 @@ def cpu():
     return json.loads(machine("python3 -I -B /root/one-server/pss.py --cpu").stdout)
 
 
-def wrk(url, headers, clients, seconds, body=None, tokens=None):
+def wrk(url, headers, clients, seconds, body=None, tokens=None, say=False):
     with tempfile.TemporaryDirectory() as d:  # 0700
         files = {"WRK_HEADERS": "".join(f"{k}: {v}\n" for k, v in headers.items())}
         if body:
@@ -285,12 +293,14 @@ def wrk(url, headers, clients, seconds, body=None, tokens=None):
         done = subprocess.run(
             ["wrk", "-t", str(min(2, clients)), "-c", str(clients), "-d", f"{seconds}s", "--timeout", "10s",
              "-s", os.path.join(HERE, "speed.lua"), url],
-            env={**os.environ, **{name: os.path.join(d, name) for name in files}},
+            env={**os.environ, **{name: os.path.join(d, name) for name in files}, **({"WRK_SAY": "1"} if say else {})},
             capture_output=True, text=True, timeout=seconds + 60,
         )
     line = next((x for x in done.stdout.splitlines() if x.startswith("RESULT ")), None)
     if line is None:
         raise RuntimeError(f"wrk: {done.stdout[-500:]} {done.stderr[-500:]}")
+    for said in (x for x in done.stdout.splitlines() if x.startswith("REFUSED ")):
+        print(f"  {said}", flush=True)
     r = json.loads(line.removeprefix("RESULT "))
     return {
         "ok": r["requests"] - r["refused"], "refused": r["refused"], "broken": r["broken"], "seconds": r["seconds"],
@@ -368,14 +378,14 @@ def run(state_path, compare_path, out_path):
             grant = "password" if workload == "signin" else "refresh_token"
             return wrk(f"{state['api_host']}/auth/v1/token?grant_type={grant}",
                        {"apikey": state["ref"], "Content-Type": "application/json", "User-Agent": drive.BROWSER},
-                       clients, seconds, **extra)
+                       clients, seconds, say=True, **extra)
         url, headers = {
             "api": (f"{drive.CONSOLE}/v1/projects/{state['project']}", {"Authorization": f"Bearer {state['token']}"}),
             "user": (f"{state['api_host']}/auth/v1/user", {"apikey": state["ref"], "Authorization": f"Bearer {token}"}),
             "meta": (f"{drive.CONSOLE}/v1/meta", {}),
             "connect": (f"{drive.CONSOLE}/v1/meta", {"Connection": "close"}),
         }[workload]
-        return wrk(url, headers, clients, seconds)
+        return wrk(url, headers, clients, seconds, say=workload == "user")
 
     with open(out_path, "a", buffering=1) as out:
         for turn in range(c["rounds"]):

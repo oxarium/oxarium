@@ -11,13 +11,23 @@ local body, tokens = os.getenv("WRK_BODY"), os.getenv("WRK_TOKENS")
 if body then
   wrk.method, wrk.body = "POST", io.open(body):read("*a")
 end
-if tokens then
-  local threads = 0
-  function setup(thread)
-    thread:set("number", threads)
-    threads = threads + 1
-  end
 
+local threads = {}
+function setup(thread)
+  thread:set("number", #threads)
+  table.insert(threads, thread)
+end
+
+-- The first refusal of each thread, for the log. Only where WRK_SAY is set: wrk then hands every
+-- answer to Lua, which costs it a few microseconds each.
+local function note(status, headers, answer)
+  if status >= 400 and not refusal then
+    refusal = status .. " " .. (headers["Server"] or "-") .. " " .. answer:sub(1, 300):gsub("%s+", " ")
+  end
+end
+if os.getenv("WRK_SAY") then response = note end
+
+if tokens then
   local mine, first, last = {}, 1, 0
   local function keep(token)
     last = last + 1
@@ -40,7 +50,8 @@ if tokens then
     return wrk.format("POST", nil, nil, '{"refresh_token":"' .. token .. '"}')
   end
 
-  function response(status, _, answer)
+  function response(status, headers, answer)
+    note(status, headers, answer)
     local token = status == 200 and answer:match('"refresh_token"%s*:%s*"([^"]+)"')
     if token then keep(token) end
   end
@@ -52,4 +63,8 @@ function done(summary, latency)
     'RESULT {"requests": %d, "seconds": %.3f, "refused": %d, "broken": %d, "p50": %d, "p95": %d, "p99": %d, "max": %d}\n',
     summary.requests, summary.duration / 1e6, e.status, e.connect + e.read + e.write + e.timeout,
     latency:percentile(50), latency:percentile(95), latency:percentile(99), latency.max))
+  for _, thread in ipairs(threads) do
+    local said = thread:get("refusal")
+    if said then io.write("REFUSED ", said, "\n") end
+  end
 end
