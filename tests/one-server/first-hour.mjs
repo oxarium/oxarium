@@ -461,9 +461,10 @@ await step('the recovery key kept somewhere safe', async (s) => {
 	await heading().waitFor();
 	// Where somebody looks: the first page, then the server's own pages.
 	let found = (await page.getByText(/recovery key/i).count()) > 0;
-	if (!found && (await navigate(/^(Servers|Installation)/))) {
-		await navigate(/^Installation/);
-		found = (await page.getByText(/recovery key/i).count()) > 0;
+	// The server's own pages are the operators' business: their way in is the account menu.
+	if (!found && (await press(/^Account menu/)) && (await press(/^Server$/))) {
+		await heading().waitFor({ timeout: 15_000 });
+		if (await navigate(/^Installation/)) found = (await page.getByText(/recovery key/i).count()) > 0;
 	}
 	if (!found) return deadEnd('the console never names the recovery key') && false;
 	s.question = (await page.getByText(/recovery key/i).allTextContents()).slice(0, 3);
@@ -475,7 +476,8 @@ await step('the recovery key kept somewhere safe', async (s) => {
 await step('invite somebody (the server has no mail)', async (s) => {
 	await page.goto(base);
 	await heading().waitFor();
-	if (!(await navigate(/^Members/))) return deadEnd('no members page') && false;
+	// The sidebar calls the members "Team".
+	if (!(await navigate(/^(Team|Members)$/))) return deadEnd('no members page') && false;
 	if (!(await press(/^Invite/))) return deadEnd('the members page offers no invitation') && false;
 	s.dialog = ((await visible(page.getByRole('dialog')).first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').slice(0, 400);
 	await page.keyboard.press('Escape');
