@@ -10,7 +10,7 @@
 # script upgrades, shows the status and uninstalls:
 #
 #   sh install.sh [install] [--version V | --from DIR] [--yes] [-- <oxarium-install options>]
-#   sh install.sh upgrade   [--version V | --from DIR]
+#   sh install.sh upgrade   [--version V | --from DIR] [--no-backup] [--yes]
 #   sh install.sh status
 #   sh install.sh uninstall [--purge] [--yes]
 #   sh install.sh restore   [--version V | --from DIR] [--at TIME | --file OBJECT] [--yes] [-- <options>]
@@ -492,6 +492,8 @@ cmd_install() {
   [ -n "$from" ] || bigdir
   rel=$(get_release "$version" "$from")
   arg --domain "$domain" --from "$rel"
+  # Unattended: the recovery key is not printed into a log, the installer names the command.
+  if [ "$INTERACTIVE" = false ] && knows_backup "$rel"; then arg --yes; fi
   for x in "$@"; do arg "$x"; done
   step "Installing (a few minutes: packages, container runtime, database, edge)"
   start=$(date +%s)
@@ -571,12 +573,18 @@ cmd_restore() {
   /usr/local/sbin/oxarium-install status >&2 || true
 }
 
+# A release whose installer has the platform backup (0.1.0-rc.1 has not): it takes --yes and
+# --no-backup.
+knows_backup() { grep -q 'cmd_recovery_key' "$1/selfhost/oxarium-install"; }
+
 cmd_upgrade() {
-  version="" from=""
+  version="" from="" no_backup=false
   while [ $# -gt 0 ]; do
     case "$1" in
       --version) version=${2:?--version needs a value}; shift 2 ;;
       --from) from=${2:?--from needs a value}; shift 2 ;;
+      --no-backup) no_backup=true; shift ;;
+      --yes | -y) INTERACTIVE=false; shift ;;
       *) die "unknown option: $1" ;;
     esac
   done
@@ -585,8 +593,16 @@ cmd_upgrade() {
   workdir
   [ -n "$from" ] || bigdir
   rel=$(get_release "$version" "$from")
-  # The new release's own installer: it knows what the new release needs.
-  bash "$rel/selfhost/oxarium-install" upgrade --from "$rel"
+  # The new release's own installer: it knows what the new release needs (the first upgrade of a
+  # server from before the platform backup gets the recovery key and its first backup from it).
+  set -- upgrade --from "$rel"
+  if knows_backup "$rel"; then
+    ! $no_backup || set -- "$@" --no-backup
+    [ "$INTERACTIVE" = true ] || set -- "$@" --yes
+  else
+    ! $no_backup || die "release at $rel has no platform backup: leave out --no-backup"
+  fi
+  bash "$rel/selfhost/oxarium-install" "$@"
 }
 
 cmd_uninstall() {
@@ -605,6 +621,10 @@ cmd_uninstall() {
     if $purge; then
       outln "This removes Oxarium AND its data: the control-plane database, settings and secrets,"
       outln "every app and database on this server. Object storage is not touched."
+      if [ -f /etc/oxarium/recovery.key ]; then
+        outln "The recovery key goes too: without it nobody can open the platform's backups in the bucket."
+        outln "Keep it first: sudo oxarium-install recovery-key"
+      fi
       ask confirm "Type 'delete everything' to go on" ""
       [ "$confirm" = "delete everything" ] || die "nothing removed"
     else
