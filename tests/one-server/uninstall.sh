@@ -26,7 +26,8 @@ ps -eo comm=,args= | grep -E "oxarium|containerd|runsc|runc|garage|postgres:" | 
 systemctl list-unit-files --no-legend "oxarium*" "containerd*" | sed "s/^/unit: /"
 for path in /opt/oxarium /etc/oxarium /etc/oxarium-node /etc/containerd /var/lib/oxarium /var/lib/oxarium-node \
   /var/lib/containerd /var/log/oxarium-node /run/oxarium-node /run/containerd /usr/local/bin/containerd /usr/local/bin/oxarium-node \
-  /usr/local/sbin/oxarium-install /etc/postgresql/18/main/conf.d/oxarium.conf; do
+  /usr/local/sbin/oxarium-install /etc/postgresql/18/main/conf.d/oxarium.conf /etc/tmpfiles.d/oxarium.conf \
+  /var/tmp/oxarium-install.* /run/oxarium-setup.* /run/oxarium-install.* /tmp/oxarium-setup.*; do
   [ ! -e "$path" ] || echo "path: $path"
 done
 findmnt -rno TARGET | grep -E "oxarium|containerd" | sed "s/^/mount: /"

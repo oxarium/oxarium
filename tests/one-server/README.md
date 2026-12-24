@@ -46,8 +46,16 @@ The summary prints the digest of each image. The release is assembled with node'
 
 ## The install (the gate)
 
-`install.sh --from DIR --yes` with the default answers, timed (`gate.sh`). `--yes` cannot default
-three answers:
+The machine installs as a user does, timed with the download (`gate.sh`):
+
+```sh
+curl -fsSL "$URL/releases/latest/download/install.sh" | sudo env OXARIUM_RELEASES_URL="$URL" … sh -s -- --yes
+```
+
+The release is packed by the release workflow's own script (`release/package.sh`) and served by the
+runner as GitHub serves a release (`release_server.py`: `/releases/latest` redirects to the tag,
+`/releases/download/v<version>/…`), over HTTPS with a certificate of a throwaway CA that the machine
+trusts in `/usr/local/share/ca-certificates`. `--yes` cannot default three answers:
 
 | Answer | Here | Why |
 | --- | --- | --- |
@@ -59,11 +67,21 @@ The admin account comes from `OXARIUM_ADMIN_*`, with a random password kept only
 The registry is passed with `--insecure-registry 10.0.2.2:5000`, so only those pulls use plain
 HTTP.
 
-Before the real install the same command runs once with a `docker.service` on the machine: it must
-refuse, and nothing may have changed.
+Before the real install, four installs must be refused and leave nothing behind (no unit, user or
+directory): a package with one changed byte, a `SHA256SUMS` that does not list the package, an
+`install.sh` cut off in the middle, and the real one on a machine with a `docker.service`.
+
+During the install the machine writes its available memory and what all its tmpfs hold once a
+second: the report has the lowest available memory and the most tmpfs held, and the run fails when
+tmpfs grew by more than 10 MB (the release belongs on the disk, `/var/tmp`).
+
+After the site is deployed and before the phases, the machine restarts (`measure.sh`): the console,
+the site and its database must come back by themselves within 90 s, and transparent huge pages must
+still be `[madvise]`. Every memory number is from after that restart, a server's everyday state.
 
 At the very end `install.sh uninstall --purge` runs (`uninstall.sh`), while containerd rests. No
-process, unit, file, mount, network link, firewall table or user of Oxarium may be left.
+process, unit, file, mount, network link, firewall table or user of Oxarium may be left, nor a
+working directory of the installers (`/var/tmp/oxarium-install.*`, `/run/oxarium-setup.*`).
 
 **One setting differs from an install by hand:** mail is written to files on the machine
 (`MAIL_DIR`, the control plane's own option for tests) instead of being sent. The sign-in phase

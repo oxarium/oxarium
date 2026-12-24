@@ -225,6 +225,10 @@ jobs:
             ${{ runner.temp }}/one-server/machine-after.txt
             ${{ runner.temp }}/one-server/install.log
             ${{ runner.temp }}/one-server/install-seconds.txt
+            ${{ runner.temp }}/one-server/install-memory.json
+            ${{ runner.temp }}/one-server/install-mem.txt
+            ${{ runner.temp }}/one-server/release-server.log
+            ${{ runner.temp }}/one-server/restart.json
             ${{ runner.temp }}/one-server/console.log
             ${{ runner.temp }}/one-server/speed/compare.json
             ${{ runner.temp }}/one-server/speed/speed.jsonl

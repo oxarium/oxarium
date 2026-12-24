@@ -20,6 +20,36 @@ export CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-pa
 CONTAINERD_IDLE_STOP=$(cat idle-stop.txt)   # what the machine is set to (gate.sh)
 export CONTAINERD_IDLE_STOP
 
+# A server's everyday state is the one after a restart: the machine restarts here, and the console, the
+# site and its database come back by themselves within 90 s (from the restart command on). Every
+# memory number below is from after it, with what the machine chose at its start ([madvise] for
+# transparent huge pages).
+boot=$(vm 'cat /proc/sys/kernel/random/boot_id')
+vm 'sudo systemctl reboot' || true
+start=$SECONDS
+until [ -n "$(vm 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null | grep -vx "$boot")" ]; do
+  [ $((SECONDS - start)) -lt 300 ] || { echo "::error::the machine did not come back after its restart"; exit 1; }
+  sleep 2
+done
+ssh_s=$((SECONDS - start))
+vm 'sudo swapoff -a'
+until curl -fsS --max-time 5 --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null 2>&1; do
+  [ $((SECONDS - start)) -lt 300 ] || break
+  sleep 1
+done
+console_s=$((SECONDS - start))
+# The site's pages, / reading its database (drive.py check tries each for half a minute).
+until python3 -I -B "$here/drive.py" check state.json >/dev/null 2>&1; do
+  [ $((SECONDS - start)) -lt 300 ] || break
+done
+site_s=$((SECONDS - start))
+thp=$(vm 'cat /sys/kernel/mm/transparent_hugepage/enabled')
+jq -n --argjson ssh "$ssh_s" --argjson console "$console_s" --argjson site "$site_s" --arg thp "$thp" \
+  '{ssh_s: $ssh, console_s: $console, site_s: $site, transparent_hugepage: $thp,
+    ok: ($site <= 90 and $console <= 90 and ($thp | test("\\[madvise\\]")))}' > restart.json
+echo "after the restart: ssh in $ssh_s s, the console in $console_s s, the site and its database in $site_s s; huge pages: $thp"
+jq -e .ok restart.json >/dev/null || { echo "::error::the machine's restart: not back within 90 s, or huge pages not [madvise]"; exit 1; }
+
 # The sampler runs as its own transient unit on the machine; it stops on SIGTERM.
 scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
   "$here/pss.py" debian@127.0.0.1:/tmp/pss.py

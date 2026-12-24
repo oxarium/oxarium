@@ -17,7 +17,8 @@
 # --yes answers from the environment instead of asking (docs/install.md lists the variables:
 # OXARIUM_DOMAIN, OXARIUM_ADMIN_EMAIL, OXARIUM_ADMIN_PASSWORD_FILE, ...). Secrets are read
 # without echo, kept in 0600 files on a private tmpfs directory only while the install runs,
-# and never put on a command line or printed.
+# and never put on a command line or printed. The release itself is unpacked in /var/tmp, in a
+# directory that is removed when the script ends.
 #
 # Licensed under the Apache License, Version 2.0.
 
@@ -32,20 +33,35 @@ say() { printf '%s\n' "$*" >&2; }
 step() { printf '\n==> %s\n' "$*" >&2; }
 
 WORK=""
+BIG=""
 TTY_STATE=""
 cleanup() {
   if [ -n "$TTY_STATE" ]; then stty "$TTY_STATE" <&3 2>/dev/null || true; fi
   if [ -n "$WORK" ]; then rm -rf "$WORK"; fi
+  if [ -n "$BIG" ]; then rm -rf "$BIG"; fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
-# A private working directory on tmpfs (secrets never touch the disk when /run is tmpfs).
+# A private working directory on tmpfs for the answers and secrets (they never touch the disk when
+# /run is tmpfs). Small: /run is a fifth of the memory.
 workdir() {
   [ -z "$WORK" ] || return 0
   umask 077
   WORK=$(mktemp -d /run/oxarium-setup.XXXXXX 2>/dev/null || mktemp -d)
   chmod 0700 "$WORK"
+}
+# The release on the disk: its package (about 55 MB) and content (about 150 MB) would take a 1 GB
+# server's /run, and /tmp is in memory on many servers too. Made before get_release, whose command
+# substitution cannot hand a directory back to cleanup.
+BIG_ROOT=/var/tmp
+BIG_NEED_MB=400
+bigdir() {
+  [ -z "$BIG" ] || return 0
+  free=$(df -Pm "$BIG_ROOT" | awk 'NR == 2 {print $4}')
+  [ "${free:-0}" -ge "$BIG_NEED_MB" ] || die "$BIG_ROOT needs $BIG_NEED_MB MiB free for the release (${free:-0} MiB)"
+  BIG=$(umask 077 && mktemp -d "$BIG_ROOT/oxarium-install.XXXXXX") || die "cannot make a directory in $BIG_ROOT"
+  chmod 0700 "$BIG"
 }
 
 fetch() { # url dest
@@ -74,18 +90,19 @@ get_release() { # version from
   v=$1
   [ -n "$v" ] || v=$(latest_version)
   valid_version "$v" || die "bad version: $v"
-  workdir
+  [ -n "$BIG" ] || die "internal: no directory for the release"
   name="oxarium-$v-linux-amd64.tar.gz"
   say "Downloading Oxarium $v"
-  fetch "$RELEASES/download/v$v/SHA256SUMS" "$WORK/SHA256SUMS"
-  fetch "$RELEASES/download/v$v/$name" "$WORK/$name"
-  line=$(grep " $name\$" "$WORK/SHA256SUMS" | head -n 1) || true
+  fetch "$RELEASES/download/v$v/SHA256SUMS" "$BIG/SHA256SUMS"
+  fetch "$RELEASES/download/v$v/$name" "$BIG/$name"
+  line=$(grep " $name\$" "$BIG/SHA256SUMS" | head -n 1) || true
   [ -n "$line" ] || die "SHA256SUMS of $v does not list $name"
-  (cd "$WORK" && printf '%s\n' "$line" | sha256sum -c --quiet -) >/dev/null 2>&1 ||
+  (cd "$BIG" && printf '%s\n' "$line" | sha256sum -c --quiet -) >/dev/null 2>&1 ||
     die "checksum mismatch for $name: not installed"
-  mkdir "$WORK/release"
-  tar -C "$WORK/release" -xzf "$WORK/$name" --strip-components=1 --no-same-owner
-  printf '%s' "$WORK/release"
+  mkdir "$BIG/release"
+  tar -C "$BIG/release" -xzf "$BIG/$name" --strip-components=1 --no-same-owner
+  rm -f "$BIG/$name" "$BIG/SHA256SUMS"
+  printf '%s' "$BIG/release"
 }
 
 # --- questions --------------------------------------------------------------------
@@ -461,6 +478,7 @@ cmd_install() {
   tty_open
   if [ "$INTERACTIVE" = true ]; then questions; else answers_from_env; fi
   step "Getting the release"
+  [ -n "$from" ] || bigdir
   rel=$(get_release "$version" "$from")
   arg --domain "$domain" --from "$rel"
   for x in "$@"; do arg "$x"; done
@@ -487,6 +505,7 @@ cmd_upgrade() {
   [ "$(id -u)" = 0 ] || die "run as root"
   [ -e /opt/oxarium/current ] || die "Oxarium is not installed here (sh install.sh installs it)"
   workdir
+  [ -n "$from" ] || bigdir
   rel=$(get_release "$version" "$from")
   # The new release's own installer: it knows what the new release needs.
   bash "$rel/selfhost/oxarium-install" upgrade --from "$rel"

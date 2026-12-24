@@ -7,7 +7,7 @@
 # - oxarium/router, oxarium/http-router: their images (release notes "Image: …@sha256:…");
 # - oxarium/dashboard: the console (oxarium-dashboard-<version>.tar.gz).
 # Every download is checked against the SHA256SUMS of the release it comes from. The archive is
-# made by node's dist/selfhost/make-release.sh at the same tag.
+# made by node's dist/selfhost/make-release.sh at the same tag, packed by release/package.sh.
 #
 # - tag v*: publishes oxarium-<version>-linux-amd64.tar.gz, SHA256SUMS and install.sh as a
 #   release of this repository, marked latest: install.sh follows /releases/latest, which skips
@@ -134,25 +134,21 @@ jobs:
         run: |
           set -euo pipefail
           name="oxarium-$V-linux-amd64"
-          node/dist/selfhost/make-release.sh --version "$V" --out "out/$name" \
+          cmp -s parts/backend/LICENSE parts/node/LICENSE || { echo "backend and node licences differ" >&2; exit 1; }
+          notices=(--notice oxarium-backend=parts/backend/THIRD-PARTY-NOTICES.md
+            --notice oxarium-node=parts/node/THIRD-PARTY-NOTICES.md)
+          if [ -f parts/dashboard/out/THIRD-PARTY-NOTICES.md ]; then
+            notices+=(--notice dashboard=parts/dashboard/out/THIRD-PARTY-NOTICES.md)
+          fi
+          # The same script makes the package that the one-server gate installs.
+          front/release/package.sh --version "$V" --out out --make-release node/dist/selfhost/make-release.sh \
+            --license parts/backend/LICENSE "${notices[@]}" -- \
             --backend "parts/backend/oxarium-backend-$V-linux-amd64" \
             --node "parts/node/oxarium-node-$V-linux-amd64" \
             --dashboard parts/dashboard/out \
             --router-image "$ROUTER" --http-router-image "$HTTP_ROUTER" --postgres-image "$POSTGRES" \
             --containerd parts/node/containerd \
             --analytics "parts/backend/oxa-analytics-$V-linux-amd64"
-          # Licences and notices of what the archive ships (AGPL-3.0 components, third-party code).
-          install -m 0644 parts/backend/LICENSE "out/$name/LICENSE"
-          install -m 0644 parts/backend/THIRD-PARTY-NOTICES.md "out/$name/THIRD-PARTY-NOTICES-oxarium-backend.md"
-          install -m 0644 parts/node/THIRD-PARTY-NOTICES.md "out/$name/THIRD-PARTY-NOTICES-oxarium-node.md"
-          if [ -f parts/dashboard/out/THIRD-PARTY-NOTICES.md ]; then
-            install -m 0644 parts/dashboard/out/THIRD-PARTY-NOTICES.md "out/$name/THIRD-PARTY-NOTICES-dashboard.md"
-          fi
-          cmp -s parts/backend/LICENSE parts/node/LICENSE || { echo "backend and node licences differ" >&2; exit 1; }
-          # Owned by root in the archive: a root that unpacks it keeps no build user as owner.
-          tar -C out --owner=0 --group=0 --numeric-owner -czf "out/$name.tar.gz" "$name"
-          install -m 0755 front/install.sh out/install.sh
-          (cd out && sha256sum "$name.tar.gz" install.sh > SHA256SUMS)
           cat out/SHA256SUMS | tee -a "$GITHUB_STEP_SUMMARY"
           jq . "out/$name/manifest.json" | tee -a "$GITHUB_STEP_SUMMARY"
 

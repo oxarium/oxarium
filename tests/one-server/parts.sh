@@ -12,8 +12,10 @@
 #   tests/one-server/parts.sh WORKDIR
 #   env: RUN_BACKEND RUN_NODE RUN_ROUTER RUN_HTTP_ROUTER RUN_DASHBOARD RUN_CLI (run ids; empty: the
 #        newest successful dry run on main), GH_TOKEN (read-only).
-# Writes WORKDIR/release (the directory install.sh --from takes) and WORKDIR/parts.json.
+# Writes WORKDIR/dist (the release as GitHub would serve it: its package, install.sh and SHA256SUMS)
+# and WORKDIR/parts.json.
 set -euo pipefail
+RELEASE_VERSION=0.0.0-one-server
 work=${1:?usage: parts.sh WORKDIR}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 mkdir -p "$work/parts"
@@ -98,13 +100,21 @@ HTTP_ROUTER=$(image http-router)
 POSTGRES=$(image postgres)
 printf 'router %s\nhttp-router %s\npostgres %s\n' "$ROUTER" "$HTTP_ROUTER" "$POSTGRES" | tee images.txt
 
-# The console, the agent's containerd and the release directory, as the release workflow makes it.
+# The console, the agent's containerd and the release, packed by the release workflow's own script
+# (release/package.sh): the package, install.sh and SHA256SUMS in dist/, served to the machine as
+# GitHub serves a release (gate.sh). The analytics service ships as in a release when the backend's
+# dry run has it.
 mkdir -p parts/dashboard/out
 tar -C parts/dashboard/out --no-same-owner -xzf "$(one 'parts/dashboard/*/oxarium-dashboard-*.tar.gz')"
-images/node-src/dist/selfhost/make-release.sh --version 0.0.0-one-server --out release \
+analytics=()
+mapfile -t found < <(compgen -G 'parts/backend/*/oxa-analytics-*-linux-amd64' || true)
+[ "${#found[@]}" -ne 1 ] || analytics=(--analytics "${found[0]}")
+"$here/../../release/package.sh" --version "$RELEASE_VERSION" --out dist \
+  --make-release images/node-src/dist/selfhost/make-release.sh -- \
   --backend "$(one 'parts/backend/oxarium-backend-linux-amd64/oxarium-backend-*-linux-amd64')" \
   --node "$(one 'parts/node/oxarium-node-linux-amd64/oxarium-node-*-linux-amd64')" \
   --dashboard parts/dashboard/out \
   --router-image "$ROUTER" --http-router-image "$HTTP_ROUTER" --postgres-image "$POSTGRES" \
-  --containerd "$(one 'parts/node/containerd-linux-amd64/containerd')"
+  --containerd "$(one 'parts/node/containerd-linux-amd64/containerd')" "${analytics[@]}"
+ls -l dist
 jq . parts.json

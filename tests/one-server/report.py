@@ -150,6 +150,10 @@ def main():
     result = {
         "machine": text(os.path.join(work, "machine.txt")),
         "install_seconds": int(text(os.path.join(work, "install-seconds.txt"), "0") or 0),
+        # curl | sh with the download: the lowest memory available and the most tmpfs held (gate.sh).
+        "install_memory": json.loads(text(os.path.join(work, "install-memory.json"), "null") or "null"),
+        # The machine's restart before the phases (measure.sh).
+        "restart": json.loads(text(os.path.join(work, "restart.json"), "null") or "null"),
         "parts": json.loads(text(os.path.join(work, "parts.json"), "{}")),
         "images": images,
         "containerd_idle_stop_seconds": int(text(os.path.join(work, "idle-stop.txt"), "0") or 0),
@@ -201,7 +205,23 @@ def main():
             else "**Not a measurement:** " + "; ".join(result["verdict"]["reasons"]) + "."
         ),
         "",
-        f"Install: {result['install_seconds']} s. containerd idle stop: "
+        f"Install (curl | sh, with the download): {result['install_seconds']} s"
+        + (
+            f", {result['install_memory']['lowest_available_mib']} MiB available at the lowest,"
+            f" tmpfs {result['install_memory']['highest_tmpfs_mib']} MiB at the most"
+            f" (+{result['install_memory']['tmpfs_growth_mib']})"
+            if result["install_memory"]
+            else ""
+        )
+        + ". "
+        + (
+            f"After a restart of the machine: the console in {result['restart']['console_s']} s, the site and its"
+            f" database in {result['restart']['site_s']} s, huge pages `{result['restart']['transparent_hugepage']}`;"
+            " every number below is from after it. "
+            if result["restart"]
+            else ""
+        )
+        + "containerd idle stop: "
         + (f"after {result['containerd_idle_stop_seconds']} s" if result["containerd_idle_stop_seconds"] else "off")
         + "."
         + (f" **Not the defaults:** {'; '.join(changed)}." if changed else ""),
