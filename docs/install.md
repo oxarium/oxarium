@@ -127,12 +127,41 @@ downloading one.
 
 ```sh
 sh install.sh upgrade [--version <v>]   # zero-downtime: sockets stay open, rolls back if unhealthy
+                                        # (a platform backup first; --no-backup upgrades without one)
 sh install.sh status                    # services, health, memory per service
 sh install.sh uninstall                 # removes the platform; keeps the database, settings and data
 sh install.sh uninstall --purge         # also removes them (asks you to type 'delete everything')
 ```
 
 `oxarium-install rollback` goes back one release.
+
+## The platform's own backup, and a lost server
+
+With a bucket, the server backs itself up every 10 minutes when something changed (and at least
+once a day): the control-plane database and `/etc/oxarium/backend.env`, encrypted with the
+**recovery key** before they leave the server. The bucket and that key bring everything back;
+keep the key away from the server. The install shows the key once at its end (with `--yes` it
+names the command instead).
+
+Every upgrade makes a backup first: a migration cannot be undone. A server installed with
+0.1.0-rc.2 gets its recovery key and its first backup with its first upgrade through
+`sh install.sh upgrade`; before that upgrade changes anything, a plain dump of the control-plane
+database goes to `/var/lib/oxarium/platform-backups/`, deleted after the first good backup. A
+server that an older `oxarium-install upgrade` brought to a newer release makes its key with
+`sudo oxarium-install recovery-key --new`.
+
+```sh
+sudo oxarium-install recovery-key           # prints the key (OXR1-...)
+sudo oxarium-install recovery-key --new     # a new key; older backups are deleted after a backup with it
+sudo oxarium-install backup --now           # a backup now (also made before every upgrade)
+sudo oxarium-install backup --to <file>     # the same backup to a file (without a bucket)
+```
+
+On a fresh server, `sh install.sh restore` asks for the bucket and the key, opens the newest
+backup before it changes anything, shows what is in it and installs from it. `--at <time>` takes
+an older backup, `--file <path>` one from a disk. Unattended: `--yes` with
+`OXARIUM_RECOVERY_KEY_FILE` and the `OXARIUM_S3_*` variables of the bucket. Stop the old server
+if it still runs: its apps keep using its old databases.
 
 ## The image registry on this server
 

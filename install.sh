@@ -10,9 +10,10 @@
 # script upgrades, shows the status and uninstalls:
 #
 #   sh install.sh [install] [--version V | --from DIR] [--yes] [-- <oxarium-install options>]
-#   sh install.sh upgrade   [--version V | --from DIR]
+#   sh install.sh upgrade   [--version V | --from DIR] [--no-backup] [--yes]
 #   sh install.sh status
 #   sh install.sh uninstall [--purge] [--yes]
+#   sh install.sh restore   [--version V | --from DIR] [--at TIME | --file OBJECT] [--yes] [-- <options>]
 #
 # --yes answers from the environment instead of asking (docs/install.md lists the variables:
 # OXARIUM_DOMAIN, OXARIUM_ADMIN_EMAIL, OXARIUM_ADMIN_PASSWORD_FILE, ...). Secrets are read
@@ -528,6 +529,8 @@ cmd_install() {
   if grep -q '^  preflight)' "$rel/selfhost/oxarium-install"; then bash "$rel/selfhost/oxarium-install" preflight; fi
   [ "$INTERACTIVE" = false ] || questions
   arg --domain "$domain" --from "$rel"
+  # Unattended: the recovery key is not printed into a log, the installer names the command.
+  if [ "$INTERACTIVE" = false ] && knows_backup "$rel"; then arg --yes; fi
   for x in "$@"; do arg "$x"; done
   step "Installing (a few minutes: packages, container runtime, database, edge)"
   start=$(date +%s)
@@ -540,12 +543,85 @@ cmd_install() {
   /usr/local/sbin/oxarium-install status >&2 || true
 }
 
-cmd_upgrade() {
-  version="" from=""
+# self-host.md "Getting a server back": the bucket and the recovery key bring the whole platform
+# back on a fresh server. oxarium-install opens the backup before it changes anything.
+cmd_restore() {
+  version="" from="" at="" file=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --version) version=${2:?--version needs a value}; shift 2 ;;
       --from) from=${2:?--from needs a value}; shift 2 ;;
+      --at) at=${2:?--at needs a time}; shift 2 ;;
+      --file) file=${2:?--file needs a file}; shift 2 ;;
+      --yes | -y) INTERACTIVE=false; shift ;;
+      --) shift; break ;;
+      *) die "unknown option: $1 (oxarium-install options go after --)" ;;
+    esac
+  done
+  precheck
+  workdir
+  ARGS_FILE="$WORK/args"; : > "$ARGS_FILE"
+  tty_open
+  if [ "$INTERACTIVE" = true ]; then
+    outln ""; outln "-- Restore Oxarium from its backup --"
+    ask_secret "$WORK/recovery.key" "Recovery key (OXR1-..., not shown)"
+    if [ -z "$file" ]; then
+      ask_required s3_endpoint "Bucket endpoint URL" "${OXARIUM_S3_ENDPOINT:-}"
+      ask_required s3_region "Region" "${OXARIUM_S3_REGION:-auto}"
+      ask_required s3_bucket "Bucket" "${OXARIUM_S3_BUCKET:-}"
+      ask_required s3_key "Access key id" "${OXARIUM_S3_ACCESS_KEY_ID:-}"
+      ask_secret "$WORK/s3-secret" "Secret access key (not shown)"
+      ask s3_prefix "Prefix inside the bucket (empty: none)" "${OXARIUM_S3_PREFIX:-}"
+      arg --s3-endpoint "$s3_endpoint" --s3-region "$s3_region" --s3-bucket "$s3_bucket" \
+        --s3-access-key-id "$s3_key" --s3-secret-access-key-file "$WORK/s3-secret"
+      [ -z "$s3_prefix" ] || arg --s3-prefix "$s3_prefix"
+      if yes_no "Path-style addressing (MinIO, Garage, Ceph; not R2 or AWS)?" n; then arg --s3-path-style; fi
+    fi
+  else
+    secret_env OXARIUM_RECOVERY_KEY_FILE "$WORK/recovery.key" "the recovery key"
+    if [ -n "${OXARIUM_S3_ENDPOINT:-}" ]; then
+      secret_env OXARIUM_S3_SECRET_ACCESS_KEY_FILE "$WORK/s3-secret" "the S3 secret key"
+      arg --s3-endpoint "$OXARIUM_S3_ENDPOINT" --s3-region "${OXARIUM_S3_REGION:-auto}" \
+        --s3-bucket "${OXARIUM_S3_BUCKET:?set OXARIUM_S3_BUCKET}" \
+        --s3-access-key-id "${OXARIUM_S3_ACCESS_KEY_ID:?set OXARIUM_S3_ACCESS_KEY_ID}" \
+        --s3-secret-access-key-file "$WORK/s3-secret"
+      [ -z "${OXARIUM_S3_PREFIX:-}" ] || arg --s3-prefix "$OXARIUM_S3_PREFIX"
+      case "${OXARIUM_S3_PATH_STYLE:-false}" in true | 1) arg --s3-path-style ;; esac
+    else
+      [ -n "$file" ] || die "set OXARIUM_S3_ENDPOINT (and the other OXARIUM_S3_* of the bucket), or give --file"
+    fi
+    arg --yes
+  fi
+  arg --recovery-key-file "$WORK/recovery.key"
+  [ -z "$at" ] || arg --at "$at"
+  [ -z "$file" ] || arg --file "$file"
+  step "Getting the release"
+  [ -n "$from" ] || bigdir
+  rel=$(get_release "$version" "$from")
+  arg --from "$rel"
+  for x in "$@"; do arg "$x"; done
+  step "Restoring (the backup is opened first; nothing changes before it is whole)"
+  start=$(date +%s)
+  set --
+  while IFS= read -r x; do set -- "$@" "$x"; done < "$ARGS_FILE"
+  bash "$rel/selfhost/oxarium-install" restore "$@"
+  say ""
+  say "Restored in $(( $(date +%s) - start )) s. Health:"
+  /usr/local/sbin/oxarium-install status >&2 || true
+}
+
+# A release whose installer has the platform backup (0.1.0-rc.2 has not): it takes --yes and
+# --no-backup.
+knows_backup() { grep -q 'cmd_recovery_key' "$1/selfhost/oxarium-install"; }
+
+cmd_upgrade() {
+  version="" from="" no_backup=false
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --version) version=${2:?--version needs a value}; shift 2 ;;
+      --from) from=${2:?--from needs a value}; shift 2 ;;
+      --no-backup) no_backup=true; shift ;;
+      --yes | -y) INTERACTIVE=false; shift ;;
       *) die "unknown option: $1" ;;
     esac
   done
@@ -554,8 +630,16 @@ cmd_upgrade() {
   workdir
   [ -n "$from" ] || bigdir
   rel=$(get_release "$version" "$from")
-  # The new release's own installer: it knows what the new release needs.
-  bash "$rel/selfhost/oxarium-install" upgrade --from "$rel"
+  # The new release's own installer: it knows what the new release needs (the first upgrade of a
+  # server from before the platform backup gets the recovery key and its first backup from it).
+  set -- upgrade --from "$rel"
+  if knows_backup "$rel"; then
+    ! $no_backup || set -- "$@" --no-backup
+    [ "$INTERACTIVE" = true ] || set -- "$@" --yes
+  else
+    ! $no_backup || die "release at $rel has no platform backup: leave out --no-backup"
+  fi
+  bash "$rel/selfhost/oxarium-install" "$@"
 }
 
 cmd_uninstall() {
@@ -574,6 +658,10 @@ cmd_uninstall() {
     if $purge; then
       outln "This removes Oxarium AND its data: the control-plane database, settings and secrets,"
       outln "every app and database on this server. Object storage is not touched."
+      if [ -f /etc/oxarium/recovery.key ]; then
+        outln "The recovery key goes too: without it nobody can open the platform's backups in the bucket."
+        outln "Keep it first: sudo oxarium-install recovery-key"
+      fi
       ask confirm "Type 'delete everything' to go on" ""
       [ "$confirm" = "delete everything" ] || die "nothing removed"
     else
@@ -588,14 +676,15 @@ cmd_uninstall() {
 main() {
   cmd=install
   case "${1:-}" in
-    install | upgrade | status | uninstall) cmd=$1; shift ;;
-    -h | --help) sed -n '4,22p' "$0" 2>/dev/null || say "See https://github.com/oxarium/oxarium"; exit 0 ;;
+    install | upgrade | status | uninstall | restore) cmd=$1; shift ;;
+    -h | --help) sed -n '4,23p' "$0" 2>/dev/null || say "See https://github.com/oxarium/oxarium"; exit 0 ;;
   esac
   case "$cmd" in
     install) cmd_install "$@" ;;
     upgrade) cmd_upgrade "$@" ;;
     status) [ -x /usr/local/sbin/oxarium-install ] || die "Oxarium is not installed here"; /usr/local/sbin/oxarium-install status ;;
     uninstall) cmd_uninstall "$@" ;;
+    restore) cmd_restore "$@" ;;
   esac
 }
 

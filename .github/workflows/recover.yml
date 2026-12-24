@@ -1,0 +1,103 @@
+# The recover gate (tests/recover/README.md): a server installed from the published release is upgraded to the
+# release dry runs' build with an app, a database and signed-in people on it; it makes its recovery key and its
+# first platform backup on the way. Then that machine is lost, and a second one comes back from the bucket and the
+# key alone. Two machines on one runner, the bucket (Garage) on the runner too. Its own workflow: one-server.yml
+# has as many inputs as GitHub allows.
+name: recover
+
+on:
+  workflow_dispatch:
+    inputs:
+      backend_run:
+        description: Run id of oxarium/backend's release dry run (empty = newest successful on the branch of this run, else main)
+        required: false
+      node_run:
+        description: Run id of oxarium/node's release dry run (empty = as for backend)
+        required: false
+      router_run:
+        description: Run id of oxarium/router's release dry run (empty = as for backend)
+        required: false
+      http_router_run:
+        description: Run id of oxarium/http-router's release dry run (empty = as for backend)
+        required: false
+      dashboard_run:
+        description: Run id of oxarium/dashboard's release dry run (empty = as for backend)
+        required: false
+      from_version:
+        description: The published release the first machine is installed with
+        required: false
+        default: "0.1.0-rc.2"
+  push:
+    branches: ["ci/recover*"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DOMAIN: one-server.test
+      ADMIN_EMAIL: owner@one-server.test
+      MAIL_DIR: /run/oxarium-backend/mail
+      FROM_VERSION: ${{ inputs.from_version || '0.1.0-rc.2' }}
+      PARTS_BRANCH: ${{ github.ref_name }}
+      MEMORY_MB: "1024"
+      CPUS: "2"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check the inputs and name the work directory
+        env:
+          RUNS: ${{ inputs.backend_run }} ${{ inputs.node_run }} ${{ inputs.router_run }} ${{ inputs.http_router_run }} ${{ inputs.dashboard_run }}
+        run: |
+          for id in $RUNS; do [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::not a run id: $id"; exit 1; }; done
+          [[ "$FROM_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::from_version is not a version"; exit 1; }
+          [[ "$PARTS_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::odd branch name"; exit 1; }
+          {
+            echo "WORK=$RUNNER_TEMP/one-server"
+            # Newer than the release it upgrades from, as the next release is.
+            echo "RELEASE_VERSION=$FROM_VERSION-recover"
+          } >> "$GITHUB_ENV"
+
+      - name: Boot the first machine
+        run: tests/one-server/vm.sh "$WORK"
+
+      - name: Gather this build's parts from the release dry runs
+        env:
+          RUN_BACKEND: ${{ inputs.backend_run }}
+          RUN_NODE: ${{ inputs.node_run }}
+          RUN_ROUTER: ${{ inputs.router_run }}
+          RUN_HTTP_ROUTER: ${{ inputs.http_router_run }}
+          RUN_DASHBOARD: ${{ inputs.dashboard_run }}
+          RUN_CLI: none
+        run: tests/one-server/parts.sh "$WORK"
+
+      - name: Upgrade from the published release, lose the machine, restore on the second
+        run: tests/recover/recover.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: Report
+        if: ${{ !cancelled() }}
+        run: |
+          cat "$WORK/recover/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null ||
+            jq -r '"- \(if .ok then "ok" else "**FAIL**" end): \(.test)"' "$WORK/recover/results.jsonl" >> "$GITHUB_STEP_SUMMARY" || true
+          jq . "$WORK/parts.json" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: recover-${{ github.run_id }}
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/one-server/recover/
+            ${{ runner.temp }}/one-server/parts.json
+            ${{ runner.temp }}/one-server/machine.txt
+            ${{ runner.temp }}/one-server/console.log
+            ${{ runner.temp }}/one-server/b/console.log
+            ${{ runner.temp }}/one-server/bucket/garage.log
