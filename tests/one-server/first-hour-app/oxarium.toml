@@ -1,0 +1,5 @@
+# The app that somebody has on their laptop in the first hour (first-hour.mjs): one web service.
+[services.web]
+kind = "web"
+builder = "dockerfile"
+port = 8080

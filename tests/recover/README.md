@@ -28,7 +28,9 @@ address of the sign-in pages under the names that the server has now.
    signed-in end user asks without a pause, so that a request is under way whenever a part is replaced.
    Checked: the recovery key exists (root, 0600), with `--yes` the key is never printed but its command is named,
    the first platform backup is in the bucket, the dump made before the upgrade is gone, the timer runs, the app,
-   the console and every sign-in answered all through, and nothing else changed (the console's view of the project, the names and hashes of
+   the console and every sign-in answered all through (coming from 0.1.0-rc.2 one `502` of the signed-in end user is
+   let through: that release's HTTP router can lose one GET while the control plane is replaced), and nothing else
+   changed (the console's view of the project, the names and hashes of
    `backend.env` and `node.env`, the units, what listens).
 3. The key is read as somebody writes it down, a last backup is made, the machine is killed (no shutdown) and its
    disk is taken away.
@@ -47,6 +49,13 @@ address of the sign-in pages under the names that the server has now.
    address and below its nip.io name, and nobody at the old ones.
 3. Then this server moves to a domain: a last backup, `uninstall --purge`, and the same restore with
    `-- --domain moved.test`.
+
+**A server at a domain without a bucket**
+
+Nothing is lost here. The published release is installed by somebody who skips the backups, and leaves the databases,
+the apps' sign-in and billing off for it. `sh install.sh upgrade --yes` to this build has to bring them without a
+question: they are on, a first project gets a database with its rows, its app runs, an end user signs up and in, and
+`oxarium-install status` says that the platform's own backup waits for a bucket.
 
 `WORKDIR/recover/summary.md` has the checks and the times; the run's artifact keeps the logs, also what the services
 wrote on each machine (`server-*.log`), which must hold no password, key or token. Secrets (the recovery key, the

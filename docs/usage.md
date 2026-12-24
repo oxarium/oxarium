@@ -71,7 +71,7 @@ jobs:
           project: shop
 ```
 
-With the trial release the action is `oxarium/cli/deploy-action@v0.1.0-rc.2`.
+With the trial release the action is `oxarium/cli/deploy-action@v0.1.0-rc.3`.
 
 **A deployment to production waits for a person.** An API token cannot change production on its own,
 so a push to `main` builds and pushes the images, and the deployment then waits until an admin

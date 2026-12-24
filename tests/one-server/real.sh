@@ -330,8 +330,12 @@ browser() { # part, test: the console in Chrome (console.sh); the run goes on wh
   said=$(grep -A 3 '^FAIL' "real/console-$1.txt" | head -n 12 | tr '\n' ' ' || true)
   note --arg t "$2" --argjson ok "$ok" --arg said "$said" '{test: $t, ok: $ok, said: $said}'
 }
-echo "== the first visit to the console, in a browser"
-browser first "the console in a browser: sign in, two-step verification, a project, a database, a query"
+echo "== the first hour, in a browser and on a laptop's shell (first-hour.mjs)"
+# The laptop trusts the run's CA as it would Let's Encrypt; Docker too, for the registry at the console.
+sudo install -d "/etc/docker/certs.d/$CONSOLE"
+sudo install -m 0644 ca.pem "/etc/docker/certs.d/$CONSOLE/ca.crt"
+browser first-hour "the first hour with what the console shows: second factor, a project, the app deployed and approved, its database, sign-in, a domain, the recovery key"
+cp console/first-hour/steps.md real/first-hour.md 2>/dev/null || true
 
 "$here/site.sh" "$work" "$repo"
 site_ready=$(date +%s)
@@ -435,7 +439,11 @@ if only_enter; then
   vm 'sudo cat /usr/local/sbin/oxarium-install' > installer.sh
   "$repo/tests/recover/bucket.sh" "$work" "$work/installer.sh"
   later=true
+  # Meanwhile the site's Logs page in a browser, as somebody waits for the first line.
+  browser logs-later "the Logs page while the bucket comes later: what it says until the first line" &
+  watching=$!
   python3 -I -B "$here/later.py" state.json "$results" "$oxa" 2>&1 | tee real/later.txt || later=false
+  wait "$watching" || true
   note --argjson ok "$later" --arg said "$(tail -n 3 real/later.txt)" '{test: "the bucket that comes later: looked at to the end", ok: $ok, said: $said}'
 fi
 
