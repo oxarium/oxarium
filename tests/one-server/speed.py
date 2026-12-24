@@ -183,6 +183,7 @@ def settled(name):
 
 def switch(variant):
     """The machine runs this variant from here on: its binary, its settings, its Postgres."""
+    table_empties()  # a full table drops the first connection to the new control plane too
     env = "".join(f"{k}={v}\n" for k, v in variant.get("env", {}).items())
     settings = "".join(f"{k} = {v}\n" for k, v in variant.get("postgres", {}).items())
     binary = f"{BACKENDS}/{variant['backend']}/oxarium-backend" if variant.get("backend") else "/opt/oxarium/current/oxarium-backend"
