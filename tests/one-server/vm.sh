@@ -13,6 +13,10 @@
 # HTTPS edge (443, and 80) on the same ports of 127.0.0.1. The Postgres router is not forwarded:
 # a server never publishes it, and the load reaches it through the app.
 #
+# PUBLIC_ADDRESS is where people reach the machine: the runner holds that address for it and forwards its
+# 80 and 443 too. The machine has it itself, as on most providers, or with NAT=1 only a private one behind it
+# (10.0.2.15), as on AWS. The runner stays 10.0.2.2 for the machine in both.
+#
 # MACHINE=2 boots a second machine beside the first on the same runner: its SSH is on 127.0.0.1:2223, its
 # second network card on 10.9.1.0/24, and nothing else of it is forwarded.
 # AGAIN=1 boots the disk that WORKDIR holds already (a machine that was killed comes back as it was).
@@ -25,6 +29,18 @@ n=${MACHINE:-1}
 ssh_port=$((2221 + n))
 forwards=hostfwd=tcp:127.0.0.1:$ssh_port-:22
 [ "$n" = 2 ] || forwards+=,hostfwd=tcp:127.0.0.1:443-:443,hostfwd=tcp:127.0.0.1:80-:80
+net=""
+if [ -n "${PUBLIC_ADDRESS:-}" ]; then
+  [[ "$PUBLIC_ADDRESS" =~ ^203\.0\.113\.[0-9]+$ ]] || { echo "PUBLIC_ADDRESS is not one for documentation (203.0.113.x)" >&2; exit 1; }
+  sudo ip addr replace "$PUBLIC_ADDRESS/32" dev lo
+  forwards+=,hostfwd=tcp:$PUBLIC_ADDRESS:443-:443,hostfwd=tcp:$PUBLIC_ADDRESS:80-:80
+  if [ -z "${NAT:-}" ]; then
+    net=net=203.0.113.0/24,dhcpstart=$PUBLIC_ADDRESS,
+    # In that network QEMU has no 10.0.2.2: it connects there as any program of the runner does.
+    sudo ip addr replace 10.0.2.2/32 dev lo
+    sudo iptables -t nat -A OUTPUT -p tcp -d 10.0.2.2 -j DNAT --to-destination 127.0.0.1
+  fi
+fi
 
 case "${OS:-debian13}" in
   debian13)
@@ -115,7 +131,7 @@ cache=unsafe
 if jq -e '(.database_scale // 0) > 10' <<<"${COMPARE:-null}" >/dev/null 2>&1; then cache=none; fi
 qemu-system-x86_64 -name one-server -machine q35,accel=kvm -cpu host -smp "${CPUS:-2}" -m "${MEMORY_MB:-1024}" \
   -drive "file=disk.qcow2,if=virtio,cache=$cache" -drive file=seed.iso,if=virtio,media=cdrom \
-  -netdev "user,id=n0,$forwards" \
+  -netdev "user,id=n0,$net$forwards" \
   -device "virtio-net-pci,netdev=n0${NET_MTU:+,host_mtu=$NET_MTU}" "${second[@]}" -display none -serial file:console.log -monitor none \
   -qmp unix:qmp.sock,server=on,wait=off -daemonize -pidfile qemu.pid
 

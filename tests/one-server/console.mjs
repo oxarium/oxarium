@@ -8,7 +8,8 @@
 //   console.mjs pages DIR   with a site running: signs in and opens every page that the console links
 //                           to, from its first page on
 //
-// env: DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD_FILE, TOTP_SECRET_FILE, BROWSER_DIR (where playwright-core is)
+// env: DOMAIN, CONSOLE (the console's host; console.DOMAIN unless set), ADMIN_EMAIL, ADMIN_PASSWORD_FILE,
+//      TOTP_SECRET_FILE, BROWSER_DIR (where playwright-core is)
 // DIR gets result.json and a picture of each step or page (of a page also a dark one, in dark/).
 // Wrong is: a step that does not work, an uncaught error, an error in the browser's console, an answer
 // of 500 or more, a page without its heading or with an error in its place, one that this server does
@@ -21,7 +22,7 @@ import { join } from 'node:path';
 
 const { chromium } = createRequire(join(process.env.BROWSER_DIR, 'here.js'))('playwright-core');
 const [part, dir] = process.argv.slice(2);
-const base = `https://console.${process.env.DOMAIN}`;
+const base = `https://${process.env.CONSOLE || `console.${process.env.DOMAIN}`}`;
 const email = process.env.ADMIN_EMAIL;
 const password = readFileSync(process.env.ADMIN_PASSWORD_FILE, 'utf8').trim();
 const MOST_PAGES = 150;

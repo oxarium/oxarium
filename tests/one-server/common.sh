@@ -11,8 +11,11 @@
 #   private_net         the machine gets a provider's private network where the platform's would be
 #   left                what of Oxarium is on the machine, one line each (nothing after a refused install)
 #
-# env: DOMAIN, MAIL_DIR (mail_to_files); SSH_PORT (2222; 2223 for the second machine of vm.sh)
+# env: DOMAIN, MAIL_DIR (mail_to_files); SSH_PORT (2222; 2223 for the second machine of vm.sh); CONSOLE, the
+#      console's host: a name (console.$DOMAIN unless set) or the machine's address
 
+CONSOLE=${CONSOLE:-console.$DOMAIN}
+at_address() { [[ "$CONSOLE" =~ ^[0-9.]+$ ]]; }
 ssh_port=${SSH_PORT:-2222}
 ssh_opts=(-i key -p "$ssh_port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
 # The commands are written here and run on the machine: expanding them on this side is meant.

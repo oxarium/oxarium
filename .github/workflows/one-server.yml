@@ -84,7 +84,7 @@ on:
         type: boolean
         default: false
       trouble:
-        description: "With `real`: what is not right on the server, as words: dns-late (the names lead nowhere until the install is over), private-net (the provider's private network is where the platform's would be), iptables or nftables (the server's firewall is that instead of ufw), no-domain (its domain is a name made from its address, 10-0-2-15.sslip.io)"
+        description: "What kind of server it is, as words: address (no domain, the console at its address), nip (a nip.io name of that), nat (it has only a private address behind the public one); and with `real`: dns-late (the names lead nowhere until the install is over), private-net (the provider's private network is where the platform's would be), iptables or nftables (its firewall is that instead of ufw)"
         required: false
       published:
         description: "With `real`: this published version, from GitHub and GHCR as for everybody (e.g. 0.1.0-rc.1), instead of the dry runs' parts"
@@ -104,7 +104,6 @@ jobs:
     timeout-minutes: 120
     env:
       GH_TOKEN: ${{ github.token }}
-      DOMAIN: ${{ contains(inputs.trouble, 'no-domain') && '10-0-2-15.sslip.io' || 'one-server.test' }}
       ADMIN_EMAIL: owner@one-server.test
       MAIL_DIR: /run/oxarium-backend/mail
       CONTAINERD_IDLE_STOP: ${{ inputs.containerd_idle_stop }}
@@ -147,7 +146,7 @@ jobs:
           [[ "$NET_MTU" =~ ^(1[2-4][0-9]{2})?$ ]] || { echo "::error::mtu is not 1200 to 1499"; exit 1; }
           [[ "$PUBLISHED" =~ ^([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)?$ ]] || { echo "::error::published is not a version"; exit 1; }
           [ -z "$PUBLISHED" ] || [ "$REAL" = true ] || { echo "::error::published goes with real"; exit 1; }
-          [[ "$TROUBLE" =~ ^((dns-late|private-net|iptables|nftables|no-domain)( |$))*$ ]] || { echo "::error::trouble knows dns-late, private-net, iptables, nftables and no-domain"; exit 1; }
+          [[ "$TROUBLE" =~ ^((address|nip|nat|dns-late|private-net|iptables|nftables)( |$))*$ ]] || { echo "::error::trouble knows address, nip, nat, dns-late, private-net, iptables and nftables"; exit 1; }
           [[ "$LAYER_MB" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "::error::layer_mb is not 1 to 9999"; exit 1; }
           [[ "$PROJECTS" =~ ^([2-9]|[1-9][0-9])?$ ]] || { echo "::error::projects is not 2 to 99"; exit 1; }
           [[ "$DB_CONNECTIONS" =~ ^([2-9]|1[0-4])?$ ]] || { echo "::error::db_connections is not 2 to 14"; exit 1; }
@@ -157,7 +156,18 @@ jobs:
           [ -z "$COMPARE" ] || jq -e '.variants | type == "array" and length > 0' <<<"$COMPARE" >/dev/null ||
             { echo "::error::compare is not a comparison"; exit 1; }
           read -r quiet normal load after <<< "$PHASE_SECONDS"
+          # How people reach the server: a domain of its own, its address, or a nip.io name of that.
+          has() { [[ " $TROUBLE " == *" $1 "* ]]; }
+          public="" nat="" domain=one-server.test console=""
+          if has address || has nip; then public=203.0.113.15; fi
+          if has nat; then public=203.0.113.5 nat=1; fi
+          if has address; then console=$public; fi
+          if has address || has nip; then domain=${public//./-}.nip.io; fi
           {
+            echo "DOMAIN=$domain"
+            echo "CONSOLE=${console:-console.$domain}"
+            echo "PUBLIC_ADDRESS=$public"
+            echo "NAT=$nat"
             echo "WORK=$RUNNER_TEMP/one-server"
             echo "QUIET_SECONDS=$quiet"
             echo "NORMAL_SECONDS=$normal"

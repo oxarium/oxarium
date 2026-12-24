@@ -35,7 +35,7 @@ edge only (with the installer's own CA; nothing is fetched without checking the 
                                  for a full backup of the site's database, which must be listed with
                                  an end after SINCE (epoch seconds) within 120 s; prints the result
 
-env: DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA (the installer's ca.pem), APP_IMAGE
+env: DOMAIN, CONSOLE (the console's host; console.DOMAIN unless set), ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA (the installer's ca.pem), APP_IMAGE
 (the web app as 10.0.2.2:5000/...@sha256:...), SSH_KEY (the machine's throwaway key), MAIL_DIR
 (on the machine), CONTAINERD_IDLE_STOP (seconds, 0 = off). STATE.json holds the run's secrets (the token, the TOTP secret); it stays on
 the runner and is not part of the artifact. Neither secrets, codes nor tokens are printed.
@@ -61,7 +61,7 @@ import urllib.parse
 import urllib.request
 
 DOMAIN = os.environ.get("DOMAIN", "")
-CONSOLE = f"https://console.{DOMAIN}"
+CONSOLE = f"https://{os.environ.get('CONSOLE') or f'console.{DOMAIN}'}"
 # A visitor's browser. HTTP libraries are counted as bots by the edge's analytics and dropped.
 BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
 

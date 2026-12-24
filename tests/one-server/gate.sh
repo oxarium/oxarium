@@ -5,8 +5,8 @@
 #
 #   tests/one-server/gate.sh WORKDIR REPO_ROOT
 #
-# The answers --yes cannot default: the domain (this machine has no public name, so the
-# certificates are the installer's own self-signed ones; Let's Encrypt needs a reachable name),
+# The answers --yes cannot default: the domain, or the address for a console without one (Let's Encrypt
+# cannot reach this machine, so the certificates are the installer's own self-signed ones),
 # the admin (instead of a one-time setup link), and storage for backups. With no secrets in this
 # run, backups go to Garage on the same machine (--local-s3), which is counted apart. The images
 # come from this run's registry (--insecure-registry: plain HTTP for those pulls only).
@@ -35,10 +35,12 @@ head -c "$(( $(stat -c %s dist/install.sh) / 2 ))" dist/install.sh > "releases/$
 
 # GATE_S3= (set and empty) skips the storage question, as somebody who only presses Enter does.
 s3=${GATE_S3-local}
+reached=$DOMAIN
+! at_address || reached=$CONSOLE
 run_install() { # install.sh's URL, its options before --
   local script=$1
   shift
-  vm "curl -fsSL '$script' | sudo env OXARIUM_RELEASES_URL=$url OXARIUM_DOMAIN=$DOMAIN OXARIUM_TLS=self-signed \
+  vm "curl -fsSL '$script' | sudo env OXARIUM_RELEASES_URL=$url OXARIUM_DOMAIN=$reached OXARIUM_TLS=self-signed \
     ${s3:+OXARIUM_S3=$s3} OXARIUM_ADMIN_EMAIL=$ADMIN_EMAIL OXARIUM_ADMIN_NAME='Site Owner' OXARIUM_WORKSPACE_NAME='Site' \
     OXARIUM_ADMIN_PASSWORD_FILE=/root/one-server/admin-password \
     sh -s -- --yes $* -- --insecure-registry 10.0.2.2:5000" 2>&1
@@ -119,7 +121,7 @@ tail -20 install.log
 echo "installed in ${seconds} s"
 # The console through HTTPS, with the installer's own CA.
 vm 'sudo cat /etc/oxarium/tls/ca.pem' > ca.pem
-curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null
+curl -fsS --cacert ca.pem --resolve "$CONSOLE:443:127.0.0.1" "https://$CONSOLE/healthz" >/dev/null
 echo "the console answers through the edge"
 
 # Experiments with the control-plane Postgres: settings that the installer does not choose.
@@ -159,10 +161,10 @@ vm "if [ -n '${STATEMENT_CACHE:-}' ]; then
   fi &&
   sudo systemctl restart oxarium-backend"
 for _ in $(seq 1 60); do
-  curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null 2>&1 && break
+  curl -fsS --cacert ca.pem --resolve "$CONSOLE:443:127.0.0.1" "https://$CONSOLE/healthz" >/dev/null 2>&1 && break
   sleep 2
 done
-curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null
+curl -fsS --cacert ca.pem --resolve "$CONSOLE:443:127.0.0.1" "https://$CONSOLE/healthz" >/dev/null
 echo "mail goes to files on the machine"
 [ -z "${STATEMENT_CACHE:-}" ] || echo "a control-plane connection keeps $STATEMENT_CACHE prepared statements"
 [ -z "${DB_CONNECTIONS:-}" ] || echo "the control plane opens $DB_CONNECTIONS database connections at most"

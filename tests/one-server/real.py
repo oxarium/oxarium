@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """The install as a person types it (real.sh), and what real.sh asks the console afterwards.
 
-  real.py install TRANSCRIPT ACME_EMAIL -- COMMAND...
+  real.py install TRANSCRIPT -- COMMAND...
         runs COMMAND (ssh -tt to the machine, `curl … | sudo sh`) in a terminal and answers
-        install.sh's questions as a person does: the domain, Let's Encrypt (the default, Enter), its
-        e-mail, the admin, backups on this server, everything optional skipped with Enter. Writes what
-        the terminal showed to TRANSCRIPT (the password is never typed where it shows; checked) and
-        exits with the installer's exit code.
+        install.sh's questions as a person does. With the console at the machine's own address: an
+        e-mail address and the password, and Enter for all the rest. Otherwise the way in (a nip.io
+        name or a domain, the public address of a machine behind address translation), the account,
+        and of what is optional backups on this server. Writes what the terminal showed to TRANSCRIPT
+        (the password is never typed where it shows; checked) and exits with the installer's exit code.
   real.py signin-host STATE.json
         prints the first workspace's sign-in host (<slug>.auth.<domain>)
   real.py dns NAME
         prints the IPv4 address that the run's DNS server (127.0.0.1:8053) gives for NAME
 
-env: DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD_FILE (and for signin-host as drive.py: CA)
+env: DOMAIN, CONSOLE (the console's host), ADMIN_EMAIL, ADMIN_PASSWORD_FILE, for a machine behind address
+translation NAT=1 and PUBLIC_ADDRESS (and for signin-host as drive.py: CA)
 """
 
 import importlib.util
@@ -49,8 +51,11 @@ def drain(t, seconds):
     return t.buf.decode(errors="replace"), os.waitstatus_to_exitcode(status)
 
 
-def install(transcript_path, acme_email, command):
+def install(transcript_path, command):
     password = open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip()
+    domain, nat = os.environ["DOMAIN"], os.environ.get("NAT")
+    way = "1" if drive.CONSOLE[-1].isdigit() else "2" if domain.endswith(".nip.io") else "3"
+    enter = way == "1" and not nat   # as short as it gets
     t = terminal.Term(command, dict(os.environ))
     seen = []
 
@@ -60,19 +65,25 @@ def install(transcript_path, acme_email, command):
 
     code = 1
     try:
-        step(r"Domain \(e\.g\. example\.com\): ", os.environ["DOMAIN"], timeout=300)
-        step(r"How should the console and apps get certificates\?.*?Choose \[1\]: ", "")
-        step(r"Email for Let's Encrypt notices: ", acme_email)
-        step(r"Admin account.*?Email: ", os.environ["ADMIN_EMAIL"])
-        step(r"Your name: ", "Site Owner")
+        step(r"How should people reach this server\?.*?Choose \[1\]: ", "" if way == "1" else way, timeout=300)
+        if way == "3":
+            step(r"Domain \(e\.g\. example\.com\): ", domain)
+        elif nat:
+            step(r"Address people reach it at ?(\[[0-9.]+\])?: ", os.environ["PUBLIC_ADDRESS"])
+        step(r"Your account.*?Email: ", os.environ["ADMIN_EMAIL"])
+        step(r"Name \[[^\]]+\]: ", "" if enter else "Site Owner")
         step(r"not shown\): ", password)
         step(r"Again: ", password)
-        step(r"Name of the first workspace \[[^\]]*\]: ", "Site")
-        step(r"Set up an SMTP server now\? \[y/N\]: ", "")
-        step(r"Where should backups go\?.*?Choose \[1\]: ", "2")
-        step(r"GitHub or Google\? \[y/N\]: ", "")
-        step(r"Telegram.*?\[y/N\]: ", "")
-        step(r"Web analytics for your apps:.*?Choose \[1\]: ", "")
+        step(r"First workspace [^\[]*\[[^\]]+\]: ", "" if enter else "Site")
+        if way == "3":
+            step(r"How should the console and apps get certificates\?.*?Choose \[1\]: ", "")
+        step(r"Set any of it up now\?.*?\[y/N\]: ", "" if enter else "y")
+        if not enter:
+            step(r"Set up an SMTP server now\? \[y/N\]: ", "")
+            step(r"Where should backups go\?.*?Choose \[1\]: ", "2")
+            step(r"GitHub or Google\? \[y/N\]: ", "")
+            step(r"Telegram.*?\[y/N\]: ", "")
+            step(r"Web analytics for your apps:.*?Choose \[1\]: ", "")
         step(r"Install now\? \[Y/n\]: ", "")
         rest, code = drain(t, 1800)
     except SystemExit as stuck:   # a question that did not come: what the terminal showed so far
@@ -118,8 +129,8 @@ def dns(name):
 
 
 def main():
-    if len(sys.argv) >= 6 and sys.argv[1] == "install" and sys.argv[4] == "--":
-        install(sys.argv[2], sys.argv[3], sys.argv[5:])
+    if len(sys.argv) >= 5 and sys.argv[1] == "install" and sys.argv[3] == "--":
+        install(sys.argv[2], sys.argv[4:])
     elif len(sys.argv) == 3 and sys.argv[1] == "signin-host":
         signin_host(sys.argv[2])
     elif len(sys.argv) == 3 and sys.argv[1] == "dns":

@@ -26,7 +26,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drive  # noqa: E402 - the gate's own client, beside this file
 
-HOST = f"console.{drive.DOMAIN}"
+HOST = drive.CONSOLE.removeprefix("https://")
 
 
 def write_secret(path, data):

@@ -24,7 +24,7 @@ export APP_IMAGE="10.0.2.2:5000/one-server/site@$digest"
 echo "site $APP_IMAGE" >> images.txt
 
 edge=${EDGE:-127.0.0.1}
-echo "$edge console.$DOMAIN" | sudo tee -a /etc/hosts >/dev/null
+echo "$edge console.$DOMAIN" | sudo tee -a /etc/hosts >/dev/null   # a console at an address needs none
 export CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-password"
 CONTAINERD_IDLE_STOP=$(cat idle-stop.txt)   # what the machine is set to (gate.sh)
 export CONTAINERD_IDLE_STOP

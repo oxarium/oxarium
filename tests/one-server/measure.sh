@@ -14,6 +14,7 @@ ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/
 # The commands are written here and run on the machine: expanding them on this side is meant.
 # shellcheck disable=SC2029
 vm() { ssh "${ssh_opts[@]}" debian@127.0.0.1 "$@"; }
+CONSOLE=${CONSOLE:-console.$DOMAIN}
 
 "$here/site.sh" "$work" "$repo"
 export CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-password"
@@ -34,7 +35,7 @@ done
 ssh_s=$((SECONDS - start))
 vm 'sudo swapoff -a'
 booted=$(vm "date -d \"\$(uptime -s)\" +%s")   # the machine's clock: its backups carry its times
-until curl -fsS --max-time 5 --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null 2>&1; do
+until curl -fsS --max-time 5 --cacert ca.pem --resolve "$CONSOLE:443:127.0.0.1" "https://$CONSOLE/healthz" >/dev/null 2>&1; do
   [ $((SECONDS - start)) -lt 300 ] || break
   sleep 1
 done

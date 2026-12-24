@@ -23,7 +23,7 @@ status=0
 
 echo "== listening sockets of the machine"
 # The registry runs while it is used: a request wakes it for the listing.
-curl -s -o /dev/null --cacert ca.pem "https://console.$DOMAIN/v2/" || true
+curl -s -o /dev/null --cacert ca.pem "https://${CONSOLE:-console.$DOMAIN}/v2/" || true
 vm 'sudo ss -Hltnup' > ports/listeners.txt
 sed 's/^/    /' ports/listeners.txt
 
@@ -35,6 +35,8 @@ vm "ip -4 addr show $card | grep -q 10.9.0.2/ || { sudo ip addr add 10.9.0.2/24 
 for _ in $(seq 1 20); do ping -c 1 -W 1 10.9.0.2 >/dev/null && break; done
 edge=$(vm 'ip -4 route get 10.0.2.2' | sed -n 's/.* src \([0-9.]*\).*/\1/p')
 [[ "$edge" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the machine's own address is not known" >&2; exit 1; }
+# An address that the runner held for the machine (vm.sh, PUBLIC_ADDRESS) is the machine's alone from here on.
+sudo ip addr del "$edge/32" dev lo 2>/dev/null || true
 [ -n "$(ip route show "$edge/32")" ] || sudo ip route add "$edge/32" via 10.9.0.2
 # UDP: the ports that ss lists on wide addresses (a scan of all 65,535 would take hours, as closed UDP
 # ports answer slowly); open|filtered is what a silent socket, WireGuard's too, looks like.

@@ -17,7 +17,7 @@ ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/
 # shellcheck disable=SC2029
 vm() { ssh "${ssh_opts[@]}" debian@127.0.0.1 "$@"; }
 export CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-password"
-host="console.$DOMAIN"
+host="${CONSOLE:-console.$DOMAIN}"
 layer=${LAYER_MB:-300}
 mkdir -p registry
 results=registry/results.jsonl

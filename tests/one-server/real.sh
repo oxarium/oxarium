@@ -4,14 +4,17 @@
 # and the answers typed into install.sh's questions through a terminal.
 #
 #   tests/one-server/real.sh WORKDIR REPO_ROOT
-#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, NET_MTU (the machine's packet size, empty = 1500),
+#   env: DOMAIN, CONSOLE (its host: console.DOMAIN, or the machine's address), PUBLIC_ADDRESS and NAT (as
+#        for vm.sh), ADMIN_EMAIL, MAIL_DIR, NET_MTU (the machine's packet size, empty = 1500),
 #        TROUBLE (words. dns-late: the names lead nowhere until the install is over; private-net: the
 #        provider's private network is where the platform's own networks would be; iptables or
-#        nftables: the server's firewall is that instead of ufw; no-domain: DOMAIN is a name made from the
-#        machine's address, which the workflow sets),
+#        nftables: the server's firewall is that instead of ufw),
 #        PUBLISHED (a version: that release from GitHub, by the line of its page, its images from GHCR
 #        without a login; empty: the parts of dry runs, served by the runner)
 #
+# - How people reach the server is DOMAIN, CONSOLE and NAT together: a domain of one's own, a nip.io name
+#   made of its address, or the address itself; the last as somebody does it who types an e-mail address
+#   and a password and presses Enter for the rest (real.py).
 # - The CA: Pebble and pebble-challtestsrv on the runner (host network). challtestsrv answers DNS on
 #   127.0.0.1:8053 with 127.0.0.1 for every name, which is where the machine's port 80 is forwarded, so
 #   Pebble's HTTP-01 reaches the machine's edge. With dns-late it first says 127.0.0.2, where nobody
@@ -59,7 +62,9 @@ openssl x509 -req -in pebble/csr -CA pebble/ca.pem -CAkey pebble/ca.key -CAcreat
 cat > pebble/config.json <<'JSON'
 {"pebble": {"listenAddress": "0.0.0.0:14000", "managementListenAddress": "127.0.0.1:15000",
   "certificate": "/pebble/cert.pem", "privateKey": "/pebble/key.pem", "httpPort": 80, "tlsPort": 443,
-  "ocspResponderURL": "", "externalAccountBindingRequired": false}}
+  "ocspResponderURL": "", "externalAccountBindingRequired": false,
+  "profiles": {"default": {"description": "as the CA's own", "validityPeriod": 7776000},
+    "shortlived": {"description": "six days, the only one for an address", "validityPeriod": 518400}}}}
 JSON
 chmod 0644 pebble/cert.pem pebble/key.pem pebble/config.json   # read by the container's user; a throwaway key
 leads_to=127.0.0.1
@@ -189,7 +194,7 @@ fi
 remote+=" --acme-directory https://10.0.2.2:14000/dir --acme-ca-file /root/one-server/acme-ca.pem --insecure-registry 10.0.2.2:5000"
 typed() { # name: the typed install; its output in real/NAME.txt
   # shellcheck disable=SC2154 # ssh_opts: common.sh
-  python3 -I -B "$here/real.py" install "real/$1.txt" "$ADMIN_EMAIL" -- \
+  python3 -I -B "$here/real.py" install "real/$1.txt" -- \
     ssh -tt "${ssh_opts[@]}" debian@127.0.0.1 "export LC_CTYPE=UTF-8; $remote"
 }
 
@@ -200,7 +205,7 @@ if typed first-try; then
 elif ! grep -q "^oxarium-install: $wall .* Let Oxarium through" real/first-try.txt; then
   echo "::error::refused, but not because of $wall:"
   tail -n 20 real/first-try.txt
-elif [ "${PUBLISHED:-}" != 0.1.0-rc.2 ] && grep -q -- '^-- Domain --' real/first-try.txt; then
+elif grep -q -- '^-- Address --' real/first-try.txt; then
   echo "::error::refused, but only after the questions"
 elif [ -n "$(left)" ]; then
   echo "::error::refused, but something was left:"
@@ -243,10 +248,10 @@ grep -v '^[[:space:]]*$' real/install.txt | tail -n 12
 grep -q "waiting for another apt to finish" real/install.txt && waited=true || waited=false
 note --argjson ok "$waited" '{test: "it waits for another apt and says so", ok: $ok}'
 if [ "$leads_to" = 127.0.0.1 ]; then
-  grep -q "console.$DOMAIN has its certificate" real/install.txt && named=true || named=false
+  grep -qF "$CONSOLE has its certificate" real/install.txt && named=true || named=false
   note --argjson ok "$named" --argjson s "$seconds" '{test: "the installer says the console has its certificate", ok: $ok, install_seconds: $s}'
 else
-  grep -q "no certificate yet for console.$DOMAIN: .*connection refused" real/install.txt && named=true || named=false
+  grep -q "no certificate yet for $CONSOLE: .*connection refused" real/install.txt && named=true || named=false
   note --argjson ok "$named" --argjson s "$seconds" \
     '{test: "the names lead nowhere: installed all the same, the installer says that there is no certificate yet and why", ok: $ok, install_seconds: $s}'
 fi
@@ -256,12 +261,17 @@ curl -fsS --cacert pebble/ca.pem https://127.0.0.1:15000/roots/0 > pebble-root.p
 vm 'sudo cat /etc/oxarium/tls/ca.pem' > installer-ca.pem
 cat installer-ca.pem pebble-root.pem > ca.pem
 export CA="$work/ca.pem"
-certified() { # name: its certificate, with the intermediate that the edge sends, verifies against Pebble's root and names exactly it
+asked() { # host, openssl's options: what the edge shows for it; nobody names an address in a handshake
+  local host=$1 ask=(-servername "$1" -verify_hostname "$1")
+  shift
+  if [[ "$host" =~ ^[0-9.]+$ ]]; then ask=(-noservername -verify_ip "$host"); fi
+  openssl s_client -connect 127.0.0.1:443 "${ask[@]}" "$@" </dev/null 2>/dev/null
+}
+certified() { # host: its certificate, with the intermediate that the edge sends, verifies against Pebble's root and names exactly it
   local shown san
-  shown=$(openssl s_client -connect 127.0.0.1:443 -servername "$1" -verify_hostname "$1" -verify_return_error \
-    -CAfile pebble-root.pem </dev/null 2>/dev/null) || return 1
+  shown=$(asked "$1" -verify_return_error -CAfile pebble-root.pem) || return 1
   san=$(openssl x509 -noout -ext subjectAltName <<<"$shown" 2>/dev/null | tail -n +2 | tr -d ' ')
-  [ "$san" = "DNS:$1" ]
+  [ "$san" = "DNS:$1" ] || [ "$san" = "IPAddress:$1" ]
 }
 until_certified() { # name seconds since: prints the seconds since `since` when certified, or fails
   local end=$((SECONDS + $2))
@@ -279,20 +289,20 @@ check_cert() { # what name seconds since
     '{test: ("the certificate of " + $what + " verifies against Pebble'"'"'s root and names exactly it"), ok: $ok, name: $name, seconds: $s}'
 }
 if [ "$leads_to" = 127.0.0.1 ]; then
-  check_cert "the console" "console.$DOMAIN" 30 "$start"
+  check_cert "the console" "$CONSOLE" 30 "$start"
 else
   echo "== the DNS record is right now"
   curl -fsS -d '{"ip":"127.0.0.1"}' http://127.0.0.1:8055/set-default-ipv4
   start=$(date +%s)
   vm 'sudo oxarium-install certificates --retry' 2>&1 | tee real/retry.txt
-  check_cert "the console after certificates --retry" "console.$DOMAIN" 90 "$start"
+  check_cert "the console after certificates --retry" "$CONSOLE" 90 "$start"
 fi
 
 # The site (site.sh), with mail to files as in the gate.
 mail_to_files
 vm 'sudo systemctl restart oxarium-backend'
 for _ in $(seq 1 60); do
-  curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null 2>&1 && break
+  curl -fsS --cacert ca.pem --resolve "$CONSOLE:443:127.0.0.1" "https://$CONSOLE/healthz" >/dev/null 2>&1 && break
   sleep 2
 done
 vm "sed -n 's/^containerd_idle_stop_seconds *= *\([0-9]*\)\$/\1/p' /etc/oxarium-node/config.toml" > idle-stop.txt
@@ -327,10 +337,8 @@ checks() { # when: the app (internet, database, its own project's API), the plat
   note --arg w "$1" --arg f "$wall" --arg said "$said" '{test: ("the app reaches its own project'"'"'s API with " + $f + " on, " + $w), ok: ($said | startswith("own api 200 ")), said: $said}'
   # By the name alone. On a server behind address translation the name's address is not the server's own,
   # so the app's hosts file has it (here the test's names are in no DNS that the app could ask).
-  if [ "${PUBLISHED:-}" != 0.1.0-rc.2 ]; then
-    said=$(curl -sS --max-time 60 --cacert ca.pem "https://$app/own-api?host=$api" 2>&1 || true)
-    note --arg w "$1" --arg said "$said" '{test: ("the app reaches its own project'"'"'s API by its name alone, " + $w), ok: ($said | startswith("own api 200 ")), said: $said}'
-  fi
+  said=$(curl -sS --max-time 60 --cacert ca.pem "https://$app/own-api?host=$api" 2>&1 || true)
+  note --arg w "$1" --arg said "$said" '{test: ("the app reaches its own project'"'"'s API by its name alone, " + $w), ok: ($said | startswith("own api 200 ")), said: $said}'
   if has private-net; then
     said=$(vm "sudo sed -n 's/^FLEET_[A-Z]*_CIDR=//p' /etc/oxarium/backend.env | tr '\n' ' '" || true)
     vm 'ping -c 1 -W 5 10.90.0.1 >/dev/null' || said+="10.90.0.1 does not answer"
@@ -362,6 +370,28 @@ if [ "$wall" = nftables ]; then
   note --argjson ok "$back" '{test: "a reload of nftables deletes everybody'"'"'s rules: the platform'"'"'s are back within 10 s", ok: $ok}'
   checks "after a reload of nftables"
 fi
+if at_address; then
+  echo "== the address's certificate lives for six days: the next one"
+  platform() { vm "cd / && sudo -u postgres psql -XAt -d oxarium" <<<"$1"; }
+  until_end() { platform "SELECT round(extract(epoch FROM not_after - now()) / 3600) || ' ' || round(extract(epoch FROM next_check_at - now()) / 3600) FROM platform_hosts WHERE hostname = '$CONSOLE'"; }
+  serial() { asked "$CONSOLE" | openssl x509 -noout -serial 2>/dev/null || true; }
+  hours=$(until_end)   # and until the next one is asked for
+  before=$(serial)
+  platform "UPDATE platform_hosts SET next_check_at = now() WHERE hostname = '$CONSOLE'" >/dev/null
+  failed=0 visits=0 renewed=false start=$(date +%s)
+  while [ $(( $(date +%s) - start )) -lt 150 ]; do
+    visits=$((visits + 1))
+    curl -fsS -o /dev/null --max-time 10 --cacert ca.pem "https://$CONSOLE/healthz" || failed=$((failed + 1))
+    if [ "$(serial)" != "$before" ] && certified "$CONSOLE"; then renewed=true; break; fi
+    sleep 0.5
+  done
+  note --arg h "$hours" '($h | split(" ") | map(tonumber? // 0)) as [$ends, $next] |
+    {test: "the address'"'"'s certificate ends within a week and the next is asked for at half of that",
+     ok: ($ends > 24 and $ends <= 168 and $next > $ends * 0.4 and $next < $ends * 0.6), said: $h}'
+  note --argjson ok "$renewed" --argjson s "$(( $(date +%s) - start ))" --argjson f "$failed" --argjson v "$visits" \
+    '{test: "a new certificate for the address, taken by the edge without a refused visit", ok: ($ok and $f == 0), seconds: $s, visits: $v, failed: $f}'
+  echo "hours until its end and until the next one is asked for: $hours; the next one: $renewed, $failed of $visits visits failed"
+fi
 echo "== every page of the console, in a browser"
 browser pages "the console in a browser: every page it links to"
 echo "the installer's list of certificates:"
@@ -376,11 +406,11 @@ for _ in $(seq 1 60); do
   [ -n "$now" ] && [ "$now" != "$boot" ] && break
 done
 for _ in $(seq 1 60); do
-  curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null 2>&1 && break
+  curl -fsS --cacert ca.pem --resolve "$CONSOLE:443:127.0.0.1" "https://$CONSOLE/healthz" >/dev/null 2>&1 && break
   sleep 2
 done
 restarted=$(date +%s)
-check_cert "the console after the restart" "console.$DOMAIN" 90 "$restarted"
+check_cert "the console after the restart" "$CONSOLE" 90 "$restarted"
 check_cert "an app after the restart" "$app" 90 "$restarted"
 check_cert "the sign-in host after the restart" "$signin" 90 "$restarted"
 # The app and its database start with the machine, a moment after the console: how long is noted.

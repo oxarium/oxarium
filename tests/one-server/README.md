@@ -18,6 +18,11 @@ uses while a small site runs on it. It is also the fresh-install gate of a relea
 - The machine reaches the runner's loopback as `10.0.2.2` (QEMU user networking). The runner
   reaches the machine's SSH, and its HTTPS edge on ports 443 and 80, through forwarded ports on
   `127.0.0.1`.
+- How people reach it: a domain of its own (`one-server.test`), or with words in the input `trouble`
+  `address` (no domain, the console at the machine's address) or `nip` (a nip.io name of that address).
+  Then the machine has a public address on its network card, as on most providers; with `nat` it has only
+  a private one behind it, as on AWS. The public address is one for documentation (203.0.113.0/24) that
+  the runner holds for the machine.
 
 ## The parts
 
@@ -252,8 +257,9 @@ server:
   are run as printed (the indented lines after `Let Oxarium through`).
 - **apt busy**: a process holds dpkg's and apt's locks (fcntl, as apt does) for 45 s from the start
   of the install; the installer has to wait and say so.
-- **Typed answers**: `curl … | sudo sh` over `ssh -tt`, the questions answered in a terminal: the
-  domain, Let's Encrypt (Enter), its e-mail, the admin, backups on this server, the rest skipped.
+- **Typed answers**: `curl … | sudo sh` over `ssh -tt`, the questions answered in a terminal. With
+  `address` an e-mail address and a password are typed, and everything else is Enter; otherwise the way
+  in, the account, and of what is optional backups on this server.
 
 Then the console in a browser, the runner's Chrome (`console.sh`, `console.mjs`), as the dashboard's
 own browser tests run against made-up data: the first visit (sign in with the password of the install,
@@ -270,13 +276,14 @@ the app reaches the internet (`/internet` of the site's app), its database and i
 (`/own-api`: at the server's address, and by the name alone) with the firewall on, its network has the
 packet size of the server's way out (the input `mtu`, e.g. 1450, else 1500); the platform's database is
 `UTF8` with `C.UTF-8`; the firewall still refuses the rest. After a restart of the machine all of it
-again. Results in `real/` with the installer's output; the summary has how long each certificate
-took.
+again. With `address` the console's certificate is one for the address, which lives for six days: the next
+one has to be due at half of that, and asked for early it has to reach the edge without a refused visit.
+Results in `real/` with the installer's output; the summary has how long each certificate took.
 
 With the input `published`, a version, the machine installs that release from GitHub by the line of its page, and pulls its
 images from GHCR without a login, as everybody does. Only the certificates still come from Pebble.
 
-The input `trouble` names what is not right on the server, one word or more:
+The input `trouble` also names what is not right on the server, one word or more:
 
 - `dns-late`: the names lead nowhere until the install is over, as a DNS record that is not right yet. The install has to
   finish all the same and say that there is no certificate and why; then the names are put right, and
