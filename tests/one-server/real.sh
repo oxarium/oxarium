@@ -5,7 +5,9 @@
 #
 #   tests/one-server/real.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, NET_MTU (the machine's packet size, empty = 1500),
-#        DNS_LATE (true: the names lead nowhere until the install is over)
+#        DNS_LATE (true: the names lead nowhere until the install is over),
+#        PUBLISHED (a version: that release from GitHub, by the line of its page, its images from GHCR
+#        without a login; empty: the parts of dry runs, served by the runner)
 #
 # - The CA: Pebble and pebble-challtestsrv on the runner (host network). challtestsrv answers DNS on
 #   127.0.0.1:8053 with 127.0.0.1 for every name, which is where the machine's port 80 is forwarded, so
@@ -35,7 +37,7 @@ results=real/results.jsonl
 note() { jq -cn "$@" >> "$results"; }   # one result per line, for real.json
 new_password
 site="" url=""   # set by serve_release (and version)
-serve_release "$repo"
+if [ -n "${PUBLISHED:-}" ]; then published "$PUBLISHED"; else serve_release "$repo"; fi
 export ADMIN_PASSWORD_FILE="$work/admin-password" SSH_KEY="$work/key"
 
 echo "== the CA on the runner (Pebble)"
@@ -104,10 +106,15 @@ time.sleep(45)
 PY
 PREP
 
-# What a person runs, over ssh with a terminal; OXARIUM_RELEASES_URL points install.sh at this run's
-# release, the options after `--` go to oxarium-install.
-remote="curl -fsSL '$site/releases/latest/download/install.sh' | sudo env LC_CTYPE=UTF-8 OXARIUM_RELEASES_URL=$url sh -s -- -- \
---acme-directory https://10.0.2.2:14000/dir --acme-ca-file /root/one-server/acme-ca.pem --insecure-registry 10.0.2.2:5000"
+# What a person runs, over ssh with a terminal. OXARIUM_RELEASES_URL points install.sh at this run's
+# release; a published one is installed by the line of its page. The options after the second `--` go
+# to oxarium-install: this run's CA, and the registry of the test's own app.
+if [ -n "${PUBLISHED:-}" ]; then
+  remote="curl -fsSL $site/releases/download/v$version/install.sh | sudo env LC_CTYPE=UTF-8 sh -s -- --version $version --"
+else
+  remote="curl -fsSL '$site/releases/latest/download/install.sh' | sudo env LC_CTYPE=UTF-8 OXARIUM_RELEASES_URL=$url sh -s -- --"
+fi
+remote+=" --acme-directory https://10.0.2.2:14000/dir --acme-ca-file /root/one-server/acme-ca.pem --insecure-registry 10.0.2.2:5000"
 typed() { # name: the typed install; its output in real/NAME.txt
   # shellcheck disable=SC2154 # ssh_opts: common.sh
   python3 -I -B "$here/real.py" install "real/$1.txt" "$ADMIN_EMAIL" -- \

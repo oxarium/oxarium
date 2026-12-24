@@ -12,6 +12,8 @@
 #   tests/one-server/parts.sh WORKDIR
 #   env: RUN_BACKEND RUN_NODE RUN_ROUTER RUN_HTTP_ROUTER RUN_DASHBOARD RUN_CLI (run ids; empty: the
 #        newest successful dry run on main; RUN_CLI=none: without `oxa`), GH_TOKEN (read-only).
+#        PUBLISHED (a version): that release comes from GitHub and GHCR, so nothing is gathered; only
+#        the registry runs, for the test's own app.
 # Writes WORKDIR/dist (the release as GitHub would serve it: its package, install.sh and SHA256SUMS)
 # and WORKDIR/parts.json.
 set -euo pipefail
@@ -24,6 +26,10 @@ cd "$work"
 # The registry image is pinned by digest. It listens on the loopback only.
 REGISTRY_IMAGE=registry:3@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
 docker run -d --name one-server-registry --restart no -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE" >/dev/null
+if [ -n "${PUBLISHED:-}" ]; then
+  jq -n --arg v "$PUBLISHED" '{published: $v, page: ("https://github.com/oxarium/oxarium/releases/tag/v" + $v)}' | tee parts.json
+  exit 0
+fi
 
 run_of() { # repo given-run-id
   if [ -n "$2" ]; then echo "$2"; return; fi

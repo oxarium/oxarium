@@ -262,6 +262,9 @@ platform's database is `UTF8` with `C.UTF-8`; ufw stays on. After a restart of t
 again. Results in `real/` with the installer's output; the summary has how long each certificate
 took.
 
+With the input `published`, a version, the machine installs that release from GitHub by the line of its page, and pulls its
+images from GHCR without a login, as everybody does. Only the certificates still come from Pebble.
+
 With the input `dns_late` too, the names lead nowhere until the install is over, as a DNS record that is not right yet. The
 install has to finish all the same and say that there is no certificate and why; then the names are put right, and
 `oxarium-install certificates --retry`, as its last lines say, has to bring the console's within 90 s.

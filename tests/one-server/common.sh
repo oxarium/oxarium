@@ -4,6 +4,7 @@
 #   . "$repo/tests/one-server/common.sh"
 #   new_password        admin-password: the admin's password, only on the runner and in the machine
 #   serve_release REPO  the release of dist/ served as GitHub serves one; sets version, site, url
+#   published VERSION   that release on GitHub instead; sets the same (url empty)
 #   mail_to_files       the control plane writes mail to files on the machine instead of sending it
 #   left                what of Oxarium is on the machine, one line each (nothing after a refused install)
 #
@@ -47,6 +48,16 @@ serve_release() { # repo
       sudo install -m 0600 /tmp/admin-password /root/one-server/admin-password && rm -f /tmp/admin-password /tmp/releases-ca.pem"
   for _ in $(seq 1 20); do vm "curl -fsSL -o /dev/null $url/latest" && break; sleep 1; done
   vm "curl -fsSL -o /tmp/install.sh $site/releases/latest/download/install.sh &&
+      sudo install -m 0755 /tmp/install.sh /root/one-server/install.sh && rm -f /tmp/install.sh"
+}
+
+# A published release: install.sh, the archive and the images come from GitHub, as for everybody.
+published() { # version
+  version=$1 site=https://github.com/oxarium/oxarium url=""
+  scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+    admin-password debian@127.0.0.1:/tmp/
+  vm "sudo install -d -m 0700 /root/one-server && sudo install -m 0600 /tmp/admin-password /root/one-server/admin-password &&
+      rm -f /tmp/admin-password && curl -fsSL -o /tmp/install.sh $site/releases/download/v$version/install.sh &&
       sudo install -m 0755 /tmp/install.sh /root/one-server/install.sh && rm -f /tmp/install.sh"
 }
 
