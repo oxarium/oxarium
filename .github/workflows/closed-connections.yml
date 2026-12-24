@@ -1,0 +1,33 @@
+# What a connection that the app closed costs in its sandbox, by how the other side ends it.
+name: closed-connections
+on:
+  push:
+    branches: ["bench/closed-connections"]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [early, fin, reset, out-fin, out-reset]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: The sandbox a self-hosted server gets
+        run: |
+          curl -fsSL -o /tmp/gvisor.tar.zst https://storage.googleapis.com/gvisor/releases/release/20261207.3/x86_64/gvisor.tar.zstd
+          echo "0cc9a088a613570655f801da5c6ca259d3c9581fa58bc2c52d50e058e5f50807e00a3ba3e5bdd9337e988363e569c8fe042256f220160c3d5a6bb81fd50a6f93  /tmp/gvisor.tar.zst" | sha512sum -c -
+          sudo mkdir -p /opt/gvisor && sudo tar -C /opt/gvisor --zstd -xf /tmp/gvisor.tar.zst
+          sudo chown -R root:root /opt/gvisor && /opt/gvisor/runsc --version
+      - name: Measure
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          sudo /opt/gvisor/runsc --network=sandbox --platform=systrap do -ip 192.168.10.2 \
+            python3 "$PWD/tests/closed-connections/app.py" 192.168.10.1 > app.log 2>&1 &
+          sudo python3 -I tests/closed-connections/drive.py 192.168.10.2 192.168.10.1 "$MODE" 60 120 200 | tee result.txt
+          grep '^RESULT' result.txt >> "$GITHUB_STEP_SUMMARY" || { cat app.log; exit 1; }
