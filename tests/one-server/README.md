@@ -32,6 +32,7 @@ is on `main` (the report then names the branch). Every file is checked against i
 | Postgres router | `oxarium/router` |
 | HTTP router | `oxarium/http-router` |
 | Console | `oxarium/dashboard` |
+| `oxa`, the CLI (Linux, x86-64) | `oxarium/cli` |
 
 A real server pulls three images from GHCR. Here they are built in the run from the same bytes
 and pulled by the machine from a registry that listens only on the runner's loopback:
@@ -149,6 +150,43 @@ The artifact `one-server-<run id>` holds:
 - the node agent's log lines about sleeping and waking (`wakes.log`);
 - what the control-plane Postgres' connections hold (`pg-memory.json`);
 - the installer's output.
+
+## The registry on the server
+
+After the measurement, so that it measures nothing of it (`registry.sh`, `registry.py`), as
+`self-host.md` "The registry on the server" asks:
+
+- `oxa deploy` from the runner, with no flag, as a user does: it builds the app of `registry-app/`
+  (a layer of `layer_mb` MiB of random bytes, 300 by default) and pushes it through the server's own
+  edge, with `OXA_CA_FILE` and Docker's `certs.d` trusting the server's CA. The page must answer.
+- Pushes by whoever may not: nobody, a read-only token, a token pinned to another project and a token
+  of another workspace, each through the token service, the registry and `docker push`; and the
+  registry token of another workspace's own project, used on this project's repository. All refused;
+  the project's deploy token, the control, may push.
+- The registry's memory: nothing of it runs from 90 s after the last request.
+- The first request after a rest: `GET /v2/` cold and warm three times each, and a small push cold and
+  warm. The difference is what the first push after a rest waits.
+- A collection: two deployments that differ in one layer, retention set to one deployment for the
+  test, then the night's collection: the layer only the first used is gone, the second's are not.
+- A short disk (87 % of the volumes' file system): the token service answers a push with `507`,
+  `oxa deploy` says so before it builds, and the app keeps answering.
+
+Results: `registry.json` and `registry/`. The tokens stay in `registry-secrets.json` on the runner.
+
+## What listens where
+
+Then, with an app, its database and the registry in use (`ports.sh`, `ports.py`):
+
+- the machine's listening sockets (`ss -Hltnup`), and those not on loopback as a table;
+- from outside, every TCP port of the machine's own address and of its second network card, and of
+  its IPv6 addresses there: only 22, 80 and 443 may be open. The runner reaches the machine through
+  that card (vm.sh, `SCAN_NET`) as another machine on its network would; the user network only
+  forwards three ports and would show nothing;
+- from inside the app's sandbox, every listening TCP port of the machine on its address and on the
+  sandbox's gateway, the services the gate names (8080, 8081, 5432, 5050, 3903, 8443) and
+  169.254.169.254: none may answer, except the database's router and `api.internal`, which must.
+
+Results: `ports/`. A wrong answer ends the run red.
 
 ## Comparing by speed
 

@@ -10,7 +10,7 @@
 # They go to a registry on the runner's loopback, which the machine reaches as 10.0.2.2:5000.
 #
 #   tests/one-server/parts.sh WORKDIR
-#   env: RUN_BACKEND RUN_NODE RUN_ROUTER RUN_HTTP_ROUTER RUN_DASHBOARD (run ids; empty: the
+#   env: RUN_BACKEND RUN_NODE RUN_ROUTER RUN_HTTP_ROUTER RUN_DASHBOARD RUN_CLI (run ids; empty: the
 #        newest successful dry run on main), GH_TOKEN (read-only).
 # Writes WORKDIR/release (the directory install.sh --from takes) and WORKDIR/parts.json.
 set -euo pipefail
@@ -45,6 +45,8 @@ fetch node "${RUN_NODE:-}"
 fetch router "${RUN_ROUTER:-}"
 fetch http-router "${RUN_HTTP_ROUTER:-}"
 fetch dashboard "${RUN_DASHBOARD:-}"
+# `oxa`, for the registry's part (registry.sh): it pushes from the runner as a user does.
+fetch cli "${RUN_CLI:-}"
 
 one() { # glob: exactly one file
   local found=()

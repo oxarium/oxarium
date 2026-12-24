@@ -9,8 +9,8 @@
 3. Add a database: a Postgres of its own for the environment. Apps reach it through the variables
    Oxarium injects (`DATABASE_URL`). It has no port on the internet; from your own machine you
    reach it with `oxa db tunnel`.
-4. Deploy a service from an image. It gets `https://<service>-<project>.apps.<domain>`, or your own
-   domain with a Let's Encrypt certificate.
+4. Deploy your app with `oxa deploy` (below). Each service gets
+   `https://<service>-<project>.apps.<domain>`, or your own domain with a Let's Encrypt certificate.
 
 ## The `oxa` command line
 
@@ -20,7 +20,8 @@ Create an API token in the console, then:
 export OXA_API_URL=https://console.<domain>
 oxa login                           # stores the token (read without echo)
 oxa link                            # links the current directory to a project and environment
-oxa deploy --image web=ghcr.io/you/web@sha256:…   # the service `web` runs this image
+oxa deploy                          # builds here with Docker, pushes to the server, deploys
+oxa deploy --image web=ghcr.io/you/web@sha256:…   # or: the service `web` runs this image
 oxa vars set KEY                    # the value is read from stdin or a hidden prompt
 oxa db info                         # status, size, connection details, backup window
 oxa db backups                      # retained backups and the restore window
@@ -30,6 +31,40 @@ oxa mcp                             # MCP server for AI agents
 
 Tokens have the scopes you give them. Production changes made with a token can be held for an
 owner's approval.
+
+`oxa deploy` needs Docker on your machine: the server builds nothing itself and keeps the images
+in its own registry ([install](install.md#the-image-registry-on-this-server)).
+
+## Deploy from GitHub Actions
+
+Every push to `main` deploys to production, and every pull request to a preview environment of its
+own. Store an API token with the scopes `projects:read`, `deployments:read` and `deployments:write`
+as the repository secret `OXARIUM_TOKEN`, then add `.github/workflows/deploy.yml`:
+
+```yaml
+name: deploy
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oxarium/cli/deploy-action@v0
+        with:
+          api-url: https://console.example.com
+          token: ${{ secrets.OXARIUM_TOKEN }}
+          project: shop
+          oxa-download-url: https://github.com/oxarium/cli/releases/download/v0.1.0/oxa-0.1.0-x86_64-unknown-linux-musl
+```
+
+A console with a self-signed certificate needs the server's CA on the runner first, for Docker
+(`/etc/docker/certs.d/console.<domain>/ca.crt`) and for `oxa` (`OXA_CA_FILE`). Let's Encrypt needs
+nothing.
 
 ## Settings you skipped at install
 

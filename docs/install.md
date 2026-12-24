@@ -29,6 +29,7 @@ sudo sh install.sh
      pinned fingerprint), nftables and wireguard-tools;
    - installs containerd, runc and the CNI plugins from pinned downloads with checksums;
    - creates the control-plane database with fresh random secrets;
+   - installs the image registry that `oxa deploy` pushes to ([below](#the-image-registry-on-this-server));
    - starts the control plane and the node agent, and waits until the console answers through the
      server's own HTTPS edge.
 5. **Creates your admin account and prints a health summary.**
@@ -88,6 +89,32 @@ sh install.sh uninstall --purge         # also removes them (asks you to type 'd
 ```
 
 `oxarium-install rollback` goes back one release.
+
+## The image registry on this server
+
+`oxa deploy` builds your app with Docker on your own computer, or in GitHub Actions
+([usage](usage.md#deploy-from-github-actions)), and pushes the images to a registry on this server,
+at the console's address (`console.<domain>/v2/`). The server itself builds nothing.
+
+- [CNCF Distribution](https://distribution.github.io/distribution/) 3.1.5, its static build, checked
+  against a pinned SHA-256 before it is installed. It runs as its own user `oxarium-registry` in a
+  sandboxed systemd unit, with the images in `/var/lib/oxarium/registry`.
+- **It runs only while it is used.** A socket on `127.0.0.1:5050` starts it with the first push or
+  pull and stops it 60 seconds after the last one, so at rest it uses no memory. The first push after
+  a rest waits while it starts.
+- Nobody pushes or pulls without a token, not even to list it. A push needs an API token with
+  `deployments:write` for the project; `oxa deploy` asks for it with the token you logged in with.
+- The images of the 10 most recent successful deployments of each environment are kept: they are
+  what a rollback returns to. Older ones are deleted, and their space is freed at night.
+- When the disk is 85 % full the server takes no new images, and `oxa deploy` says so before it
+  builds. Running apps keep going. `oxarium-install status` shows the disk.
+- **Images are not in the backups.** They can be built again: after the loss of the server, deploy
+  each app once more.
+- With a self-signed certificate (`--tls self-signed`), `oxa` trusts the server's CA with
+  `OXA_CA_FILE=ca.pem`, and Docker with the same file as
+  `/etc/docker/certs.d/console.<domain>/ca.crt`. The CA is `/etc/oxarium/tls/ca.pem` on the server.
+- `--registry off` (`OXARIUM_REGISTRY=off`) leaves the registry out. Deploy images from a registry of
+  your own then, by digest: `oxa deploy --image web=registry.example.com/you/web@sha256:…`.
 
 ## Object storage on this server
 

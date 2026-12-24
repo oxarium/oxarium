@@ -54,9 +54,10 @@ genisoimage -quiet -output seed.iso -volid cidata -joliet -rock user-data meta-d
 sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
 
 # For a speed comparison (speed.sh) a second network card, straight to the runner's kernel: the user
-# network goes through QEMU's own TCP, and with 600 connections that is what would be measured.
+# network goes through QEMU's own TCP, and with 600 connections that is what would be measured. The port
+# scan (ports.sh, SCAN_NET) uses it too: through it the runner is another machine on the server's network.
 second=()
-if [ -n "${SPEED_NET:-}" ]; then
+if [ -n "${SPEED_NET:-}${SCAN_NET:-}" ]; then
   # A rule as for kvm: a mode set by hand is lost when udev handles the module's device after it.
   echo 'KERNEL=="vhost-net", MODE="0666"' | sudo tee /etc/udev/rules.d/99-vhost-net.rules >/dev/null
   sudo udevadm control --reload-rules
