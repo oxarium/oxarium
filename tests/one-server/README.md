@@ -215,6 +215,16 @@ Then, with an app, its database and the registry in use (`ports.sh`, `ports.py`)
 
 Results: `ports/`. A wrong answer ends the run red.
 
+## Many projects
+
+With the input `projects` the run measures no memory phases. It makes that many projects one after
+the other, each with a database and the site's app at their default size and default sleep, visits
+each one as soon as it is live, and then all of them in turn three times (`many.py`, `many.sh`).
+Most of them do not fit into the memory at the same time: the node agent puts the one to sleep that
+has been idle longest. The run is red when a project is refused, when a first visit fails, or when
+the kernel ended something for memory. The summary has the time of the first visits, asleep and
+awake, and the lowest memory available.
+
 ## Comparing by speed
 
 With the input `compare` the run measures no memory phases. It compares variants of the installed
