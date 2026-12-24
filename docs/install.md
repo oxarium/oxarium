@@ -4,6 +4,10 @@
 curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.sh | sudo sh
 ```
 
+> [!NOTE]
+> This line works from 0.1.0 on. The trial release has its own on
+> [its page](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.1).
+
 The script is attached to every release next to the release archive and its `SHA256SUMS`. To read
 it before running it:
 
@@ -17,12 +21,14 @@ sudo sh install.sh
 
 - **A server of its own:** Debian 13 or 12, or Ubuntu 24.04 or 22.04, on x86_64, with at least 1 GB of
   memory and no Docker on it.
-- **Three DNS records** that point at it: `console.<domain>`, `*.apps.<domain>` and `*.auth.<domain>`.
+- **Three DNS A records** that point at its IPv4 address: `console.<domain>`, `*.apps.<domain>` and
+  `*.auth.<domain>`. Oxarium does not listen on IPv6 yet.
   At Cloudflare set them to **DNS only** (the grey cloud): its free certificate
   [covers one level of names](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/),
   so `web.apps.<domain>` would have none behind its proxy.
 - **Ports 80 and 443 open** from the internet, in your provider's firewall too. Let's Encrypt asks on
   port 80. With `ufw` on, the installer stops and prints the four commands that let Oxarium through.
+- **`curl`**, which a minimal Debian lacks: `apt-get install curl`. Signed in as root, leave out `sudo`.
 
 ## What it does
 
