@@ -247,9 +247,9 @@ server:
   gets Pebble's directory and the CA of Pebble's own HTTPS (`--acme-directory`, `--acme-ca-file`).
 - **A locale that does not exist**: `LANG=de_DE.UTF-8` in `/etc/default/locale`, not generated,
   and `LC_CTYPE=UTF-8` in the installer's environment, as ssh passes a laptop's.
-- **ufw** installed and enabled, SSH allowed. The first try must be refused for it, leaving nothing
-  behind; then the commands that it printed are run as printed (the indented lines after the one
-  that says `ufw is active`).
+- **A firewall on**: ufw with SSH allowed (or iptables, or nftables: `trouble` below). The first try
+  must be refused for it before any question, leaving nothing behind; then the commands that it printed
+  are run as printed (the indented lines after `Let Oxarium through`).
 - **apt busy**: a process holds dpkg's and apt's locks (fcntl, as apt does) for 45 s from the start
   of the install; the installer has to wait and say so.
 - **Typed answers**: `curl … | sudo sh` over `ssh -tt`, the questions answered in a terminal: the
@@ -267,8 +267,9 @@ The installer's last lines must say that the console has its certificate; the co
 site's app (`site.sh`) and the workspace's sign-in host must each serve a certificate for exactly
 their name that verifies against Pebble's root, the app's and the sign-in host's within 5 minutes;
 the app reaches the internet (`/internet` of the site's app), its database and its own project's API
-(`/own-api`: at the server's address, and by the name alone) with ufw on, its network has the packet size of the server's way out (the input `mtu`, e.g. 1450, else 1500); the
-platform's database is `UTF8` with `C.UTF-8`; ufw stays on. After a restart of the machine all of it
+(`/own-api`: at the server's address, and by the name alone) with the firewall on, its network has the
+packet size of the server's way out (the input `mtu`, e.g. 1450, else 1500); the platform's database is
+`UTF8` with `C.UTF-8`; the firewall still refuses the rest. After a restart of the machine all of it
 again. Results in `real/` with the installer's output; the summary has how long each certificate
 took.
 
@@ -282,6 +283,9 @@ The input `trouble` names what is not right on the server, one word or more:
   `oxarium-install certificates --retry`, as its last lines say, has to bring the console's within 90 s.
 - `private-net`: the server is also in a private network of its provider, 10.90.0.0/16, the range that the platform's own
   network takes when it is free. The platform has to take other ranges, and the other machine there still answers.
+- `iptables`: instead of ufw, iptables with the rules of Oracle Cloud's Ubuntu images: SSH, and the rest refused.
+- `nftables`: instead of ufw, an `/etc/nftables.conf` whose chains drop what they do not name. After the install it is
+  reloaded, which begins with `flush ruleset` and deletes the platform's rules too: they have to be back at once.
 
 ## Comparing by speed
 

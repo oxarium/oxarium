@@ -28,21 +28,25 @@ sudo sh install.sh
   [covers one level of names](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/),
   so `web.apps.<domain>` would have none behind its proxy.
 - **Ports 80 and 443 open** from the internet, in your provider's firewall too. Let's Encrypt asks on
-  port 80. With `ufw` on, the installer stops and prints the four commands that let Oxarium through.
+  port 80. When the server has a firewall of its own (`ufw`, or iptables or nftables that refuse the
+  rest, as in Oracle Cloud's images), the installer stops before its questions and prints the commands
+  that let Oxarium through.
 - **`curl`**, which a minimal Debian lacks: `apt-get install curl`. Signed in as root, leave out `sudo`.
 
 ## What it does
 
-1. **Checks the server:**
+1. **Downloads the release** for your choice of version (`--version`, default the latest). It
+   checks the archive against the release's `SHA256SUMS` and goes no further on a mismatch.
+2. **Checks the server:**
    - root, Linux on x86_64 with a kernel of its own (no LXC, no OpenVZ), systemd, Debian or Ubuntu (apt);
    - at least 900 MiB of memory (a container's memory limit counts);
    - no Docker, containerd or Kubernetes on it: Oxarium brings its own containerd, which would
      break their containers, so it needs a server of its own;
-   - no firewall that would cut the apps off (`ufw` without Oxarium's rules, `firewalld`);
+   - nobody on the ports it answers on (80 and 443, and some on the server's own address);
+   - no firewall that would cut the apps off;
+   - a private range for the apps that touches none of the server's own networks;
    - Oxarium not already installed.
-2. **Asks the questions below**, then shows a summary and asks once more before changing anything.
-3. **Downloads the release** for your choice of version (`--version`, default the latest). It
-   checks the archive against the release's `SHA256SUMS` and installs nothing on a mismatch.
+3. **Asks the questions below**, then shows a summary and asks once more before changing anything.
 4. **Runs the release's `oxarium-install`:**
    - installs Postgres 18 from the PostgreSQL apt repository (its signing key is checked against a
      pinned fingerprint), nftables and wireguard-tools;

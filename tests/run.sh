@@ -15,7 +15,11 @@ apt-get -qq update >/dev/null && apt-get -qq install -y --no-install-recommends 
 mkdir -p /run/systemd/system /rel/selfhost /out
 cat > /rel/selfhost/oxarium-install <<'STUB'
 #!/bin/bash
-# Stub: records the arguments and every secret file handed over (mode, directory, content).
+# Stub: records the arguments and every secret file handed over (mode, directory, content). Its
+# checks of the server refuse while /out/refuse is there.
+case "$1" in
+  preflight) [ ! -e /out/refuse ] || { echo "oxarium-install: port 80 is taken" >&2; exit 1; }; exit 0 ;;
+esac
 python3 - "$@" <<'PY'
 import json, os, stat, sys
 args = sys.argv[1:]
@@ -33,7 +37,7 @@ printf '#!/bin/sh\n[ "$1" = status ] && { echo "release: test"; exit 0; }\necho 
 chmod 755 /rel/selfhost/oxarium-install /usr/local/sbin/oxarium-install
 EOF
 rc=0
-for t in container interactive unattended; do
+for t in container refused interactive unattended; do
   echo "--- $t"
   docker exec "$name" python3 /src/tests/drive.py "$t" || rc=1
 done

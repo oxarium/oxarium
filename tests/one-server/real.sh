@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # The install as a person does it on a fresh server, instead of gate.sh and the memory phases (input
-# `real`): Let's Encrypt through Pebble on the runner, ufw on, apt busy, a locale that does not exist,
+# `real`): Let's Encrypt through Pebble on the runner, a firewall on, apt busy, a locale that does not exist,
 # and the answers typed into install.sh's questions through a terminal.
 #
 #   tests/one-server/real.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, NET_MTU (the machine's packet size, empty = 1500),
 #        TROUBLE (words. dns-late: the names lead nowhere until the install is over; private-net: the
-#        provider's private network is where the platform's own networks would be),
+#        provider's private network is where the platform's own networks would be; iptables or
+#        nftables: the server's firewall is that instead of ufw),
 #        PUBLISHED (a version: that release from GitHub, by the line of its page, its images from GHCR
 #        without a login; empty: the parts of dry runs, served by the runner)
 #
@@ -17,12 +18,15 @@
 #   certificate and why, and `oxarium-install certificates --retry` has to bring it once the name is right. Pebble's own HTTPS has a certificate of a throwaway CA
 #   of this run, which the installer gets with --acme-ca-file; the machine reaches Pebble as 10.0.2.2.
 # - The machine before the install: LANG=de_DE.UTF-8 in /etc/default/locale (not generated), the
-#   installer started with LC_CTYPE=UTF-8; ufw installed, SSH allowed, enabled.
-# - First try: refused because ufw is active, nothing left behind; then the commands it printed, as printed.
+#   installer started with LC_CTYPE=UTF-8; a firewall that lets SSH in and refuses the rest: ufw, or
+#   iptables with the rules of Oracle Cloud's Ubuntu images, or Debian's nftables.conf with "drop".
+# - First try: refused because of the firewall before any question, nothing left behind; then the
+#   commands it printed, as printed.
 # - The install, typed (real.py), while a process holds apt's and dpkg's locks for 45 s from its start.
 # - Then: the certificates of the console, an app (site.sh) and the workspace's sign-in host verify
 #   against Pebble's root and name exactly their host; the app reaches the internet and its database with
-#   ufw on; the platform's database is UTF8 with C.UTF-8; all of it again after a restart of the machine.
+#   the firewall on; the platform's database is UTF8 with C.UTF-8; all of it again after a restart of the
+#   machine. With nftables also after a reload of its rules, which deletes everybody's first.
 # Results in real/ (real.json, summary.md, the installer's output; no secrets).
 set -euo pipefail
 work=${1:?usage: real.sh WORKDIR REPO_ROOT}
@@ -60,6 +64,8 @@ chmod 0644 pebble/cert.pem pebble/key.pem pebble/config.json   # read by the con
 leads_to=127.0.0.1
 has() { [[ " ${TROUBLE:-} " == *" $1 "* ]]; }
 if has dns-late; then leads_to=127.0.0.2; fi
+wall=ufw
+for w in iptables nftables; do if has "$w"; then wall=$w; fi; done
 docker run -d --name one-server-challtestsrv --network host "$CHALLTESTSRV" \
   -dnsserver 127.0.0.1:8053 -defaultIPv4 "$leads_to" -defaultIPv6 "" -management 127.0.0.1:8055 \
   -http01 "" -https01 "" -tlsalpn01 "" -doh "" >/dev/null
@@ -91,10 +97,7 @@ set -e
 install -m 0644 /tmp/acme-ca.pem /root/one-server/acme-ca.pem && rm -f /tmp/acme-ca.pem
 echo 'LANG=de_DE.UTF-8' > /etc/default/locale
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq && apt-get install -y -qq --no-install-recommends ufw iputils-ping >/dev/null
-ufw allow 22/tcp >/dev/null
-ufw --force enable >/dev/null
-ufw status | head -n 1
+apt-get update -qq && apt-get install -y -qq --no-install-recommends iputils-ping >/dev/null
 locale -a 2>/dev/null | grep -qi '^de_DE' && echo "de_DE is generated (it should not be)" || echo "LANG=de_DE.UTF-8, not generated"
 # Like apt: fcntl locks on dpkg's frontend lock and apt's lists lock, for 45 s.
 cat > /root/one-server/apt-lock.py <<'PY'
@@ -107,6 +110,71 @@ for f in held:
 time.sleep(45)
 PY
 PREP
+case "$wall" in
+  ufw)
+    vm 'sudo sh -s' <<'WALL'
+set -e
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ufw >/dev/null
+ufw allow 22/tcp >/dev/null
+ufw --force enable >/dev/null
+ufw status | head -n 1
+WALL
+    ;;
+  iptables)
+    vm 'sudo sh -s' <<'WALL'
+set -e
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends iptables iptables-persistent netfilter-persistent >/dev/null
+cat > /etc/iptables/rules.v4 <<'RULES'
+*filter
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+-A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A INPUT -p icmp -j ACCEPT
+-A INPUT -i lo -j ACCEPT
+-A INPUT -p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT
+-A INPUT -j REJECT --reject-with icmp-host-prohibited
+-A FORWARD -j REJECT --reject-with icmp-host-prohibited
+COMMIT
+RULES
+systemctl enable --quiet netfilter-persistent
+systemctl restart netfilter-persistent
+iptables -S INPUT | tail -n 1
+WALL
+    ;;
+  nftables)
+    vm 'sudo sh -s' <<'WALL'
+set -e
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nftables >/dev/null
+cat > /etc/nftables.conf <<'RULES'
+#!/usr/sbin/nft -f
+flush ruleset
+table inet filter {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ct state established,related accept
+    iifname "lo" accept
+    meta l4proto { icmp, ipv6-icmp } accept
+    tcp dport 22 accept
+  }
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+}
+RULES
+systemctl enable --quiet nftables
+systemctl restart nftables
+nft list chain inet filter input | grep policy
+WALL
+    ;;
+esac
+wall_stands() { # the owner's firewall is on and still refuses what it does not name
+  case "$wall" in
+    ufw) vm 'sudo ufw status' | grep -x 'Status: active' ;;
+    iptables) vm 'sudo iptables -S' | grep -x -- '-A INPUT -j REJECT --reject-with icmp-host-prohibited' ;;
+    nftables) vm 'sudo nft list chain inet filter input' | grep -o 'policy drop' ;;
+  esac
+}
 if has private-net; then
   # This server is 10.90.0.9 there and another machine 10.90.0.1 (a network namespace), the address that
   # the platform's own network takes first. The network comes back with every start of the machine.
@@ -155,13 +223,15 @@ typed() { # name: the typed install; its output in real/NAME.txt
     ssh -tt "${ssh_opts[@]}" debian@127.0.0.1 "export LC_CTYPE=UTF-8; $remote"
 }
 
-echo "== first try: ufw is active"
+echo "== first try: $wall is on"
 ok=false
 if typed first-try; then
-  echo "::error::installed with ufw active"
-elif ! grep -q "ufw is active" real/first-try.txt; then
-  echo "::error::refused, but not because ufw is active:"
+  echo "::error::installed with $wall refusing the rest"
+elif ! grep -q "^oxarium-install: $wall .* Let Oxarium through" real/first-try.txt; then
+  echo "::error::refused, but not because of $wall:"
   tail -n 20 real/first-try.txt
+elif [ "${PUBLISHED:-}" != 0.1.0-rc.2 ] && grep -q -- '^-- Domain --' real/first-try.txt; then
+  echo "::error::refused, but only after the questions"
 elif [ -n "$(left)" ]; then
   echo "::error::refused, but something was left:"
   left
@@ -169,15 +239,19 @@ else
   ok=true
 fi
 # The commands it printed: the indented lines after the one that says so, up to an empty line.
-mapfile -t commands < <(awk '/ufw is active/ {on = 1; next} on && /^[[:space:]]*$/ {if (n) exit; next}
+mapfile -t commands < <(awk '/Let Oxarium through/ {on = 1; next} on && /^[[:space:]]*$/ {if (n) exit; next}
   on && /^[[:space:]]+/ {sub(/^[[:space:]]+(\$ )?(sudo )?/, ""); print; n++; next} on && n {exit}' real/first-try.txt)
 [ "${#commands[@]}" -gt 0 ] || { echo "::error::the refusal printed no commands"; ok=false; }
-note --argjson ok "$ok" --argjson n "${#commands[@]}" '{test: "refused while ufw is active, nothing left, with the commands to run", ok: $ok, commands: $n}'
+note --arg w "$wall" --argjson ok "$ok" --argjson n "${#commands[@]}" \
+  '{test: ("refused while " + $w + " is on, before any question, nothing left, with the commands to run"), ok: $ok, commands: $n}'
 $ok || { tail -n 30 real/first-try.txt; exit 1; }
 for c in "${commands[@]}"; do
   echo "\$ sudo $c"
   vm "sudo sh -c $(printf '%q' "$c")"
 done
+if [ "$wall" = nftables ]; then   # as it says: the rules have to be there after a restart too
+  vm 'sudo sh -c "{ echo \"#!/usr/sbin/nft -f\"; echo flush ruleset; nft list ruleset; } > /etc/nftables.new && mv /etc/nftables.new /etc/nftables.conf"'
+fi
 
 echo "== the install, typed, while apt is busy"
 vm 'sudo systemd-run --quiet --unit one-server-apt-lock python3 /root/one-server/apt-lock.py'
@@ -271,15 +345,15 @@ signin=$(python3 -I -B "$here/real.py" signin-host state.json)
 check_cert "an app" "$app" 300 "$site_ready"
 check_cert "the workspace's sign-in host" "$signin" 300 "$site_ready"
 
-checks() { # when: the app (internet, database, its own project's API), the platform's database, ufw
-  local said encoding ufw
+checks() { # when: the app (internet, database, its own project's API), the platform's database, the firewall
+  local said encoding stands
   said=$(curl -sS --max-time 60 --cacert ca.pem "https://$app/internet" 2>&1 || true)
-  note --arg w "$1" --arg said "$said" '{test: ("the app reaches the internet with ufw on, " + $w), ok: ($said == "internet 200"), said: $said}'
+  note --arg w "$1" --arg f "$wall" --arg said "$said" '{test: ("the app reaches the internet with " + $f + " on, " + $w), ok: ($said == "internet 200"), said: $said}'
   said=$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' --cacert ca.pem "https://$app/new" 2>&1 || true)
-  note --arg w "$1" --arg said "$said" '{test: ("the app reaches its database with ufw on, " + $w), ok: ($said == "200"), said: $said}'
+  note --arg w "$1" --arg f "$wall" --arg said "$said" '{test: ("the app reaches its database with " + $f + " on, " + $w), ok: ($said == "200"), said: $said}'
   # As the server side of an app calls it: by the public name, which leads back to this server.
   said=$(curl -sS --max-time 60 --cacert ca.pem "https://$app/own-api?host=$api&address=$edge" 2>&1 || true)
-  note --arg w "$1" --arg said "$said" '{test: ("the app reaches its own project'"'"'s API with ufw on, " + $w), ok: ($said | startswith("own api 200 ")), said: $said}'
+  note --arg w "$1" --arg f "$wall" --arg said "$said" '{test: ("the app reaches its own project'"'"'s API with " + $f + " on, " + $w), ok: ($said | startswith("own api 200 ")), said: $said}'
   # By the name alone. On a server behind address translation the name's address is not the server's own,
   # so the app's hosts file has it (here the test's names are in no DNS that the app could ask).
   if [ "${PUBLISHED:-}" != 0.1.0-rc.2 ]; then
@@ -301,11 +375,22 @@ SQL
   mtus=$(vm "ip -o link show type veth master oxarium-br0 | sed -n 's/.* mtu \([0-9]*\) .*/\1/p' | sort -u | tr '\n' ' '" || true)
   note --arg w "$1" --arg m "${mtus% }" --arg want "${NET_MTU:-1500}" \
     '{test: ("the apps'"'"' network has the packet size of the server'"'"'s (" + $want + "), " + $w), ok: ($m == $want), said: $m}'
-  ufw=$(vm 'sudo ufw status | head -n 1' || true)
-  note --arg w "$1" --arg u "$ufw" '{test: ("ufw is still active, " + $w), ok: ($u == "Status: active"), said: $u}'
-  echo "$1: internet, database, encoding ($encoding), packet size of the apps' network ${mtus% }, $ufw"
+  stands=$(wall_stands || true)
+  note --arg w "$1" --arg f "$wall" --arg said "$stands" '{test: ($f + " still refuses the rest, " + $w), ok: ($said != ""), said: $said}'
+  echo "$1: internet, database, encoding ($encoding), packet size of the apps' network ${mtus% }, $wall: $stands"
 }
 checks "after the install"
+if [ "$wall" = nftables ]; then
+  # A reload begins with `flush ruleset`, which deletes the platform's rules too: they have to be back.
+  vm 'sudo systemctl reload nftables'
+  back=false
+  for _ in $(seq 1 20); do
+    vm 'sudo nft list table inet oxarium_node >/dev/null && sudo nft list table bridge oxarium_node >/dev/null' 2>/dev/null && { back=true; break; }
+    sleep 0.5
+  done
+  note --argjson ok "$back" '{test: "a reload of nftables deletes everybody'"'"'s rules: the platform'"'"'s are back within 10 s", ok: $ok}'
+  checks "after a reload of nftables"
+fi
 echo "== every page of the console, in a browser"
 browser pages "the console in a browser: every page it links to"
 echo "the installer's list of certificates:"

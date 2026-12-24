@@ -209,6 +209,14 @@ def container():
     check("domain" not in out.lower() and not os.path.exists("/out/record.json"), "before any question")
 
 
+def refused():
+    open("/out/refuse", "w").close()
+    out, code = Term(["sh", "/src/install.sh", "--from", "/rel"], dict(os.environ)).rest()
+    os.remove("/out/refuse")
+    check(code != 0 and "port 80 is taken" in out, "a server that the release's checks refuse: the reason is shown")
+    check("Domain" not in out and not os.path.exists("/out/record.json"), "before any question, and nothing is installed")
+
+
 def uninstall():
     t = Term(["sh", "/src/install.sh", "uninstall", "--purge"], dict(os.environ))
     t.expect(r"Type 'delete everything' to go on: ")
@@ -224,5 +232,6 @@ def uninstall():
 
 
 if __name__ == "__main__":
-    {"container": container, "interactive": interactive, "unattended": unattended, "uninstall": uninstall}[sys.argv[1]]()
+    {"container": container, "refused": refused, "interactive": interactive, "unattended": unattended,
+     "uninstall": uninstall}[sys.argv[1]]()
     sys.exit(1 if FAILS else 0)

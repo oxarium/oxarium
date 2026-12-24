@@ -449,7 +449,7 @@ answers_from_env() {
   arg --analytics "${OXARIUM_ANALYTICS:-embedded}"
 }
 
-# Quick checks before any question (oxarium-install checks everything again).
+# Quick checks before the download (oxarium-install checks everything again).
 precheck() {
   [ "$(id -u)" = 0 ] || die "run as root: curl -fsSL .../install.sh | sudo sh"
   [ "$(uname -s)" = Linux ] || die "Linux only"
@@ -486,10 +486,14 @@ cmd_install() {
   workdir
   ARGS_FILE="$WORK/args"; : > "$ARGS_FILE"
   tty_open
-  if [ "$INTERACTIVE" = true ]; then questions; else answers_from_env; fi
+  [ "$INTERACTIVE" = true ] || answers_from_env
   step "Getting the release"
   [ -n "$from" ] || bigdir
   rel=$(get_release "$version" "$from")
+  # The release's own checks of this server (ports, firewall, networks): before anybody types an
+  # answer. A release before 0.1.0-rc.3 has them only inside its install.
+  if grep -q '^  preflight)' "$rel/selfhost/oxarium-install"; then bash "$rel/selfhost/oxarium-install" preflight; fi
+  [ "$INTERACTIVE" = false ] || questions
   arg --domain "$domain" --from "$rel"
   for x in "$@"; do arg "$x"; done
   step "Installing (a few minutes: packages, container runtime, database, edge)"
