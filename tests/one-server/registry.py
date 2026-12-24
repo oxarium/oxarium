@@ -185,8 +185,9 @@ def client(reg):
 def images(reg_path, deployment):
     reg = json.load(open(reg_path))
     d = client(reg).call("GET", f"/v1/deployments/{deployment}")
-    # `oxa deploy --build local` creates the deployment from the images it pushed.
-    print(json.dumps((d.get("source") or {}).get("images") or {}))
+    # `oxa deploy --build local` creates the deployment from the images it pushed: each service's
+    # build names its image (name@sha256:...).
+    print(json.dumps({b["service_name"]: b["image"] for b in d.get("builds") or [] if b.get("image")}))
 
 
 def wait_ready(reg_path, deployment):
