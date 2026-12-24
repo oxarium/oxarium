@@ -190,7 +190,7 @@ jobs:
           # Both lines name this version: install.sh would take the latest plain release otherwise.
           {
             if [ -f "../front/release/notes/$V.md" ]; then cat "../front/release/notes/$V.md"; echo; fi
-            echo "On a fresh Debian 13 server (x86_64, 1 GB of RAM or more):"
+            echo "On a fresh Debian or Ubuntu server (x86_64, 1 GB of RAM or more), with its three DNS records set:"
             echo
             echo '```sh'
             echo "curl -fsSL https://github.com/oxarium/oxarium/releases/download/v$V/install.sh | sudo sh -s -- --version $V"
