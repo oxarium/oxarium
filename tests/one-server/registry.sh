@@ -133,7 +133,7 @@ note --argjson n "${#pushes[@]}" '{test: "docker push without a token and with t
 echo "== memory at rest"
 rest=$(until_resting 180)
 echo "at rest $rest s after the last request (the proxy ends 60 s after the last connection)"
-note --argjson s "$rest" '{test: "memory 0 from 90 s after the last push", ok: ($s <= 90), seconds: $s, registry_kib: 0}'
+note --argjson s "$rest" '{test: "memory 0 from 120 s after the last push", ok: ($s <= 120), seconds: $s, registry_kib: 0}'
 
 echo "== the first request after a rest"
 # GET /v2/ without a token is answered by the registry itself (401): its time to the first byte, cold

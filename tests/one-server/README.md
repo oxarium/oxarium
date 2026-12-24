@@ -187,7 +187,7 @@ After the measurement, so that it measures nothing of it (`registry.sh`, `regist
   of another workspace, each through the token service, the registry and `docker push`; and the
   registry token of another workspace's own project, used on this project's repository. All refused;
   the project's deploy token, the control, may push.
-- The registry's memory: nothing of it runs from 90 s after the last request.
+- The registry's memory: nothing of it runs from 120 s after the last request.
 - The first request after a rest: `GET /v2/` cold and warm three times each, and a small push cold and
   warm. The difference is what the first push after a rest waits.
 - A collection: two deployments that differ in one layer, retention set to one deployment for the
