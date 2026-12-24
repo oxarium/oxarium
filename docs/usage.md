@@ -22,7 +22,7 @@ curl -fsSL https://github.com/oxarium/cli/releases/latest/download/install.sh | 
 ```
 
 It goes into `~/.local/bin` and needs no root. (The trial release has its own line on
-[its page](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.2).) Create an API token in the
+[its page](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.3).) Create an API token in the
 console, then:
 
 ```sh
@@ -122,16 +122,16 @@ before you keep data you can't lose.
 
 ### If the server is lost
 
-The backups in your bucket are encrypted, each database with a key of its own. Those keys are in the platform's own database, which is
-not in the bucket yet. Losing a database is covered; losing the whole server is not. A recovery key and a restore onto a new
-server come before 0.1.0. Until then keep these two somewhere else, and renew them after you add a database:
+With a bucket the platform backs itself up too: accounts, projects, settings and the keys of the database backups, encrypted with
+your **recovery key**. The install shows that key once. Keep it away from the server: the bucket and the key bring everything back
+on a new one, and nothing else does.
 
 ```sh
-sudo tar czf oxarium-etc.tgz /etc/oxarium                        # settings and the key that opens the secrets
-sudo -u postgres pg_dump -Fc oxarium > oxarium-platform.dump      # accounts, projects, backup keys
+sudo oxarium-install recovery-key      # prints it again
+sudo sh install.sh restore             # on the new server
 ```
 
-Both files together open everything on the server. Store them as you store passwords.
+Images in the server's own registry are not in the backup: deploy those apps once more. [How it works](install.md#the-platforms-own-backup-and-a-lost-server)
 
 ## Upgrades
 

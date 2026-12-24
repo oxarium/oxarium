@@ -23,7 +23,7 @@
 </table>
 
 > [!NOTE]
-> **The first trial release is out: [v0.1.0-rc.2](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.2)**, with its own two install commands. The ones below work from 0.1.0 on.
+> **A trial release is out: [v0.1.0-rc.3](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.3)**, with its own two install commands. The ones below work from 0.1.0 on.
 
 ## What you get
 
@@ -128,8 +128,7 @@ Memory and CPU are [measured](docs/benchmarks.md#next-to-other-platforms), three
 - **43 to 61 seconds** to bring a small database back to a chosen moment
 - **No `unsafe`** in our Rust code: the compiler refuses it
 
-**Not there yet:** a release that is not a trial, [a backup of the platform itself](docs/usage.md#if-the-server-is-lost), several servers, ARM, file storage, a REST API over your tables,
-a security audit by somebody else.
+**Not there yet:** a release that is not a trial, several servers, ARM, file storage, a REST API over your tables, a security audit by somebody else.
 
 ## How it works
 

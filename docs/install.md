@@ -6,7 +6,7 @@ curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.s
 
 > [!NOTE]
 > This line works from 0.1.0 on. The trial release has its own on
-> [its page](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.2).
+> [its page](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.3).
 
 The script is attached to every release next to the release archive and its `SHA256SUMS`. To read
 it before running it:
@@ -157,8 +157,8 @@ sudo oxarium-install backup --now           # a backup now (also made before eve
 sudo oxarium-install backup --to <file>     # the same backup to a file (without a bucket)
 ```
 
-On a fresh server, `sh install.sh restore` asks for the bucket and the key, opens the newest
-backup before it changes anything, shows what is in it and installs from it. `--at <time>` takes
+On a fresh server, `sh install.sh restore` checks the server, asks for the bucket and the key, opens the
+newest backup before it changes anything, shows what is in it and installs from it. `--at <time>` takes
 an older backup, `--file <path>` one from a disk. Unattended: `--yes` with
 `OXARIUM_RECOVERY_KEY_FILE` and the `OXARIUM_S3_*` variables of the bucket. Stop the old server
 if it still runs: its apps keep using its old databases.
