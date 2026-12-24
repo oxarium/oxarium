@@ -1,7 +1,7 @@
 # Contributing
 
 Thank you for helping. This repository takes the questions, bug reports and ideas for all of Oxarium. The code lives in the
-repositories that the [README](README.md#repositories) lists; each of them says how to build and test it.
+repositories that the [README](README.md#how-it-works) lists; each of them says how to build and test it.
 
 ## Reporting a bug
 
