@@ -14,7 +14,14 @@
 
 ## The `oxa` command line
 
-Create an API token in the console, then:
+On your own machine, Linux or macOS (for Windows take the `.exe` from the
+[releases](https://github.com/oxarium/cli/releases)):
+
+```sh
+curl -fsSL https://github.com/oxarium/cli/releases/latest/download/install.sh | sh
+```
+
+It goes into `~/.local/bin` and needs no root. Create an API token in the console, then:
 
 ```sh
 export OXA_API_URL=https://console.<domain>
@@ -54,12 +61,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: oxarium/cli/deploy-action@v0
+      - uses: oxarium/cli/deploy-action@v0.1.0
         with:
           api-url: https://console.example.com
           token: ${{ secrets.OXARIUM_TOKEN }}
           project: shop
-          oxa-download-url: https://github.com/oxarium/cli/releases/download/v0.1.0/oxa-0.1.0-x86_64-unknown-linux-musl
 ```
 
 **A deployment to production waits for a person.** An API token cannot change production on its own,
