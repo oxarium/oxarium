@@ -64,15 +64,18 @@ bigdir() {
   chmod 0700 "$BIG"
 }
 
+# A server's first minutes, or GitHub's bad ones: an answer 5xx, a refused connection and a timeout are tried again.
+https() { curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --retry 5 --retry-delay 2 --retry-connrefused "$@"; }
+
 fetch() { # url dest
-  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1" || die "download failed: $1"
+  https -o "$2" "$1" || die "download failed: $1"
 }
 
 # --- the release ----------------------------------------------------------------
 
 latest_version() {
   # The "latest" page redirects to .../tag/v<version>: no API, no rate limit.
-  url=$(curl -fsSIL --proto '=https' --tlsv1.2 -o /dev/null -w '%{url_effective}' "$RELEASES/latest") ||
+  url=$(https -I -o /dev/null -w '%{url_effective}' "$RELEASES/latest") ||
     die "cannot reach $RELEASES"
   v=${url##*/tag/v}
   if [ "$v" = "$url" ] || ! valid_version "$v"; then die "cannot tell the latest release from $url"; fi

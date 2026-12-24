@@ -80,7 +80,7 @@ image() { # name: build, push, print the digest reference as the machine sees it
 for bin in router http-router; do
   dir="images/$bin" exe="oxarium-$bin"
   mkdir -p "$dir"
-  curl -fsSL "https://raw.githubusercontent.com/oxarium/$bin/$(commit "$bin")/Dockerfile" -o "$dir/Dockerfile.repo"
+  curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/oxarium/$bin/$(commit "$bin")/Dockerfile" -o "$dir/Dockerfile.repo"
   install -m 0755 "$(one "parts/$bin/*/$exe-*-linux-amd64")" "$dir/$exe"
   cp "$(one "parts/$bin/*/LICENSE")" "$(one "parts/$bin/*/THIRD-PARTY-NOTICES.md")" "$dir/"
   # The last stage, unchanged but for where the binary comes from.
@@ -98,7 +98,7 @@ git -C images/node-src checkout -q "$(commit node)"
 docker buildx build -q --platform linux/amd64 --load -t one-server/postgres images/node-src/images/postgres >/dev/null
 # make-release.sh takes the database roles from ../../../backend/scripts beside itself.
 mkdir -p images/backend/scripts
-curl -fsSL "https://raw.githubusercontent.com/oxarium/backend/$(commit backend)/scripts/db-roles.sql" \
+curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/oxarium/backend/$(commit backend)/scripts/db-roles.sql" \
   -o images/backend/scripts/db-roles.sql
 
 ROUTER=$(image router)
