@@ -2,7 +2,8 @@
 
 `.github/workflows/recover.yml`, by hand or on a push to `ci/recover*`. It proves two promises of the platform's
 own backup: the first upgrade of a server installed before the backup existed makes the recovery key and the first
-backup without anything else changing, and a lost server comes back from the bucket and the key alone.
+backup without anything else changing, and a lost server comes back from the bucket and the key alone, also where it
+has another address or gets a domain.
 
 ## What runs
 
@@ -11,10 +12,16 @@ well: Garage, the build that `oxarium-install --local-s3` uses (`bucket.sh`), re
 `http://10.0.2.2:3900`. This build is a release of the dry runs (`tests/one-server/parts.sh`, the newest of the
 pushed branch where a repository has one, else main), versioned `<from_version>-recover`.
 
-1. The first machine gets the published release (`from_version`, from GitHub and GHCR as for everybody) with the
-   bucket. On it: the admin with a second factor, a project with a secret variable, a database with 5000 rows,
-   the app (`app/`: it answers the sha256 of its secret, the row count and a checksum over all rows), an end user
-   with a password, an unused refresh token and a console session kept. A backup of the database is in the bucket.
+On the first machine there is always the same: the admin with a second factor, a project with a secret variable, a
+database with 5000 rows, the app (`app/`: it answers the sha256 of its secret, the row count and a checksum over all
+rows), an end user with a password, an unused refresh token and a console session kept, a backup of both databases in
+the bucket. Every restore is timed from its start until the app has answered, has answered with all its rows and its
+secret, and the end user has signed in. Checked after it: rows (count and checksum), the secret, the end user signs in
+and the old refresh token refreshes, the admin signs in, the old console session is refused.
+
+**A server at a domain**
+
+1. The first machine gets the published release (`from_version`, from GitHub and GHCR as for everybody).
 2. `sh install.sh upgrade --yes` to this build, while the runner asks, as often as each may: the console's health,
    the signed-in console session, end-user sign-ins, admin sign-ins (one per second-factor step) and the app.
    Checked: the recovery key exists (root, 0600), with `--yes` the key is never printed but its command is named,
@@ -25,12 +32,19 @@ pushed branch where a repository has one, else main), versioned `<from_version>-
    disk is taken away.
 4. The second machine has a provider's private network in 10.90.0.0/16, where the first one's platform had its own:
    the restored server has to take other ranges than the backup's. On it `sh install.sh restore --yes` is refused,
-   leaving nothing, with a wrong key and with one changed byte in the newest object. Then the restore, timed from
-   its start to the app's first answer and to its first answer with all its rows and its secret, asked with the CA
-   that the first machine's clients trust. Checked after it: the CA is in its place for new clients, rows (count and checksum), the end user signs in and the old refresh token refreshes, the admin signs in, the
-   old console session is refused, the secret.
+   leaving nothing, with a wrong key and with one changed byte in the newest object. Then the restore, asked with the
+   CA that the first machine's clients trust, which has to be in its place for new clients too.
 5. The first machine starts again from its disk beside the second: within 10 minutes it finds that it is
    superseded, and it writes no backup after that.
+
+**A server at its address, without a domain**
+
+1. The first machine is 203.0.113.5 and gets this build with its address as the answer to how people reach it: the
+   console is there, the app below `203-0-113-5.nip.io`. It is lost in the same way.
+2. The second machine is 203.0.113.9. The restore is given no names: the console and the app have to be at the new
+   address and below its nip.io name, and nobody at the old ones.
+3. Then this server moves to a domain: a last backup, `uninstall --purge`, and the same restore with
+   `-- --domain moved.test`.
 
 `WORKDIR/recover/summary.md` has the checks and the times; the run's artifact keeps the logs. Secrets (the
 recovery key, the bucket's key, the end user's password, tokens) stay in the work directory, never in the

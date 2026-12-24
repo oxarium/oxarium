@@ -1,8 +1,9 @@
-# The recover gate (tests/recover/README.md): a server installed from the published release is upgraded to the
-# release dry runs' build with an app, a database and signed-in people on it; it makes its recovery key and its
-# first platform backup on the way. Then that machine is lost, and a second one comes back from the bucket and the
-# key alone. Two machines on one runner, the bucket (Garage) on the runner too. Its own workflow: one-server.yml
-# has as many inputs as GitHub allows.
+# The recover gate (tests/recover/README.md): a server with an app, a database and signed-in people on it is lost,
+# and a second one comes back from the bucket and the recovery key alone. Once for a server at a domain, which the
+# published release was installed on and which is upgraded to the release dry runs' build first (it makes its key and
+# its first platform backup on the way), and once for a server at its address, whose successor has another address
+# and then moves to a domain. Two machines on one runner, the bucket (Garage) on the runner too. Its own workflow:
+# one-server.yml has as many inputs as GitHub allows.
 name: recover
 
 on:
@@ -36,11 +37,27 @@ permissions:
 
 jobs:
   recover:
+    name: a server at ${{ matrix.at }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - at: a domain
+            name: domain
+            domain: one-server.test
+            console: console.one-server.test
+          - at: its address
+            name: address
+            domain: 203-0-113-5.nip.io
+            console: 203.0.113.5
+            public_address: 203.0.113.5
     env:
       GH_TOKEN: ${{ github.token }}
-      DOMAIN: one-server.test
+      DOMAIN: ${{ matrix.domain }}
+      CONSOLE: ${{ matrix.console }}
+      PUBLIC_ADDRESS: ${{ matrix.public_address }}
       ADMIN_EMAIL: owner@one-server.test
       MAIL_DIR: /run/oxarium-backend/mail
       FROM_VERSION: ${{ inputs.from_version || '0.1.0-rc.2' }}
@@ -78,7 +95,7 @@ jobs:
           RUN_CLI: none
         run: tests/one-server/parts.sh "$WORK"
 
-      - name: Upgrade from the published release, lose the machine, restore on the second
+      - name: Lose the machine, restore on the second (at a domain after an upgrade from the published release)
         run: tests/recover/recover.sh "$WORK" "$GITHUB_WORKSPACE"
 
       - name: Report
@@ -92,7 +109,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: recover-${{ github.run_id }}
+          name: recover-${{ matrix.name }}-${{ github.run_id }}
           if-no-files-found: ignore
           path: |
             ${{ runner.temp }}/one-server/recover/

@@ -2,21 +2,25 @@
 
   recover.py site STATE.json            on the first machine: the admin with a second factor, a project with a
                                         secret variable, a database with rows, the app; prints the app's names
+  recover.py names STATE.json           the app's names below DOMAIN (a restored server may have another one)
   recover.py site-rest STATE.json       once those names reach the machine: an end user with a password, an
                                         unused refresh token and a console session kept, the app's answer
-  recover.py backup STATE.json SINCE    a backup of the project's database in the bucket, finished after SINCE
+  recover.py backup STATE.json SINCE    backups of the project's and the workspace's database in the bucket,
+                                        finished after SINCE
   recover.py view STATE.json OUT.json   what the console says of the project (for "nothing else changed")
   recover.py probe STATE.json OUT.json STOP
                                         until the file STOP exists: the console, a signed-in console session,
                                         end-user sign-ins, admin sign-ins and the app, each as often as it may
   recover.py first STATE.json START OUT.json
-                                        from START (epoch seconds): the app's first answer, and its first
-                                        answer with all its rows and its secret
+                                        from START (epoch seconds): the app's first answer, its first answer
+                                        with all its rows and its secret, an end user's first sign-in
   recover.py restored STATE.json OUT.json
                                         on the second machine: rows, the end user and the old refresh token,
-                                        the admin, the old console session refused, the app's secret
+                                        the admin, the old console session refused, the app's secret; keeps
+                                        the new token and session for the next restore
 
-env: DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA, APP_IMAGE (site), SSH_KEY, MAIL_DIR, SSH_PORT (2222)
+env: DOMAIN, CONSOLE (drive.py), ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA, APP_IMAGE (site), SSH_KEY, MAIL_DIR,
+SSH_PORT (2222)
 Secrets (the end user's password, the tokens, the session) stay in STATE.json (0600) and are never printed.
 """
 
@@ -38,9 +42,16 @@ _spec = importlib.util.spec_from_file_location("drive", os.path.join(HERE, "..",
 drive = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(drive)
 
-DOMAIN = drive.DOMAIN
 CONSOLE = drive.CONSOLE
-END_USER = f"kept-user@{DOMAIN}"
+END_USER = "kept-user@one-server.test"
+
+
+def app(state):
+    return f"https://web-{state['ref']}.apps.{drive.DOMAIN}"
+
+
+def api(state):
+    return f"https://{state['ref']}.apps.{drive.DOMAIN}"
 
 
 def save(path, state):
@@ -79,7 +90,25 @@ def end_user(state, path, body=None, bearer=None, method=None, context=None):
     headers = {"apikey": state["ref"]}
     if bearer:
         headers["Authorization"] = f"Bearer {bearer}"
-    return request(state["api_host"] + path, body, headers, method, context)
+    return request(api(state) + path, body, headers, method, context)
+
+
+def end_user_sign_in(state):
+    return end_user(state, "/auth/v1/token?grant_type=password",
+                    {"email": END_USER, "password": state["end_user_password"]})
+
+
+def console_session(state):
+    """The cookie of a new session of the admin's."""
+    session = drive.sign_in(os.environ["ADMIN_EMAIL"], admin_password(), state["totp_secret"])
+    sid = next((c.value for c in session.jar if c.name == "__Host-sid"), None)
+    if not sid:
+        raise RuntimeError("the console session has no __Host-sid cookie")
+    return sid
+
+
+def me(sid, timeout=10):
+    return request(CONSOLE + "/v1/me", headers={"Cookie": f"__Host-sid={sid}"}, timeout=timeout)[0]
 
 
 def items(answer):
@@ -145,15 +174,18 @@ def site(path):
         "ref": project["ref"],
         "environment": env["id"],
         "database": database["id"],
-        "app": f"https://web-{project['ref']}.apps.{DOMAIN}",
-        "api_host": f"https://{project['ref']}.apps.{DOMAIN}",
         "totp_secret": secret,
         "secret_sha256": hashlib.sha256(word.encode()).hexdigest(),
         "end_user_password": secrets.token_urlsafe(24),
     }
     save(path, state)
     # The names of the app are known now: the shell points them at the machine before site-rest.
-    print(f"{state['app'].split('//')[1]} {state['api_host'].split('//')[1]}")
+    names(path)
+
+
+def names(path):
+    state = json.load(open(path))
+    print(" ".join(url.split("//")[1] for url in (app(state), api(state))))
 
 
 def site_rest(path):
@@ -168,25 +200,19 @@ def site_rest(path):
         status, _ = end_user(state, "/auth/v1/verify", {"email": END_USER, "token": code, "type": "signup"})
         if status != 200:
             raise RuntimeError(f"verify: {status}")
-    status, session = end_user(
-        state, "/auth/v1/token?grant_type=password", {"email": END_USER, "password": state["end_user_password"]}
-    )
+    status, session = end_user_sign_in(state)
     if status != 200:
         raise RuntimeError(f"end-user sign-in: {status}")
     # Never used before the restore: a refresh token rotates, and one used twice ends its session.
     state["kept_refresh_token"] = session["refresh_token"]
 
-    console = drive.sign_in(os.environ["ADMIN_EMAIL"], admin_password(), state["totp_secret"])
-    sid = next((c.value for c in console.jar if c.name == "__Host-sid"), None)
-    if not sid:
-        raise RuntimeError("the console session has no __Host-sid cookie")
-    state["console_cookie"] = sid
-    status, _ = request(CONSOLE + "/v1/me", headers={"Cookie": f"__Host-sid={sid}"})
+    state["console_cookie"] = console_session(state)
+    status = me(state["console_cookie"])
     if status != 200:
         raise RuntimeError(f"the kept console session: {status}")
 
     def answers():
-        s, body = request(state["app"] + "/")
+        s, body = request(app(state) + "/")
         return body if s == 200 and isinstance(body, dict) and body.get("rows") == 5000 else None
 
     body = drive.wait("the app with its rows", answers, seconds=300, every=3)
@@ -201,19 +227,22 @@ def site_rest(path):
 def backup(path, since):
     state = json.load(open(path))
     owner = drive.sign_in(os.environ["ADMIN_EMAIL"], admin_password(), state["totp_secret"])
-    url = f"/v1/databases/{state['database']}/backups"
+    workspace = owner.call("GET", f"/v1/workspaces/{state['workspace']}/database")["id"]
     start = time.time()
-    drive.wait("backup asked", lambda: owner.call("POST", url, {}, expect=(202, 204, 409)) is None, 300, 5)
+    done = {}
+    for kind, database in (("project", state["database"]), ("workspace", workspace)):
+        url = f"/v1/databases/{database}/backups"
+        drive.wait("backup asked", lambda: owner.call("POST", url, {}, expect=(202, 204, 409)) is None, 300, 5)
 
-    def listed():
-        for b in owner.call("GET", url)["data"]:
-            done = b.get("finished_at")
-            if done and datetime.datetime.fromisoformat(done.replace("Z", "+00:00")).timestamp() > since:
-                return b
-        return None
+        def listed():
+            for b in owner.call("GET", url)["data"]:
+                end = b.get("finished_at")
+                if end and datetime.datetime.fromisoformat(end.replace("Z", "+00:00")).timestamp() > since:
+                    return b
+            return None
 
-    b = drive.wait("backup listed", listed, seconds=600, every=5)
-    print(json.dumps({"database_backup": b["name"], "seconds": round(time.time() - start)}))
+        done[kind] = drive.wait(f"backup of the {kind}'s database", listed, seconds=600, every=5)["name"]
+    print(json.dumps({"database_backups": done, "seconds": round(time.time() - start)}))
 
 
 def view(path, out):
@@ -242,8 +271,7 @@ def view(path, out):
 def probe(path, out, stop):
     state = json.load(open(path))
     password = admin_password()
-    session = drive.sign_in(os.environ["ADMIN_EMAIL"], password, state["totp_secret"])
-    sid = next(c.value for c in session.jar if c.name == "__Host-sid")
+    sid = console_session(state)
     log, lock = {}, threading.Lock()
     open(out + ".started", "w").close()
 
@@ -279,12 +307,10 @@ def probe(path, out, stop):
 
     checks = [
         ("console", 0.2, lambda: request(CONSOLE + "/healthz", timeout=3)[0]),
-        ("console session", 0.5, lambda: request(CONSOLE + "/v1/me", headers={"Cookie": f"__Host-sid={sid}"},
-                                                 timeout=5)[0]),
-        ("end-user sign-in", 1.0, lambda: end_user(state, "/auth/v1/token?grant_type=password",
-                                                   {"email": END_USER, "password": state["end_user_password"]})[0]),
+        ("console session", 0.5, lambda: me(sid, timeout=5)),
+        ("end-user sign-in", 1.0, lambda: end_user_sign_in(state)[0]),
         ("admin sign-in", 0.0, admin_sign_in),
-        ("app", 0.5, lambda: request(state["app"] + "/", timeout=5)[0]),
+        ("app", 0.5, lambda: request(app(state) + "/", timeout=5)[0]),
     ]
     threads = [threading.Thread(target=loop, args=c, daemon=True) for c in checks]
     for t in threads:
@@ -329,24 +355,27 @@ def outages(samples):
 def first(path, start, out):
     state = json.load(open(path))
     start = float(start)
-    result = {"app_first_answer_s": None, "app_whole_s": None}
+
+    def plain():
+        # /plain needs no database: only the app itself says this (the router has a 503 of its own).
+        return request(app(state) + "/plain", timeout=5) == (200, {"plain": True})
+
+    def whole():
+        s, body = request(app(state) + "/", timeout=5)
+        return s == 200 and isinstance(body, dict) and body.get("checksum") == state["checksum"] and \
+            body.get("secret_sha256") == state["secret_sha256"]
+
+    checks = {"app_first_answer_s": plain, "app_whole_s": whole, "signin_s": lambda: end_user_sign_in(state)[0] == 200}
+    result = dict.fromkeys(checks)
     deadline = time.time() + 900
-    while time.time() < deadline:
-        if result["app_first_answer_s"] is None:
-            # /plain needs no database: only the app itself says this (the router has a 503 of its own).
-            s, body = request(state["app"] + "/plain", timeout=5)
-            if s == 200 and body == {"plain": True}:
-                result["app_first_answer_s"] = round(time.time() - start, 1)
-        s, body = request(state["app"] + "/", timeout=5)
-        now = round(time.time() - start, 1)
-        if s == 200 and isinstance(body, dict) and body.get("checksum") == state["checksum"] and \
-                body.get("secret_sha256") == state["secret_sha256"]:
-            result["app_whole_s"] = now
-            break
+    while None in result.values() and time.time() < deadline:
+        for what, check in checks.items():
+            if result[what] is None and check():
+                result[what] = round(time.time() - start, 1)
         time.sleep(1)
     save(out, result)
     print(json.dumps(result))
-    sys.exit(0 if result["app_whole_s"] is not None else 1)
+    sys.exit(1 if None in result.values() else 0)
 
 
 def restored(path, out):
@@ -356,27 +385,31 @@ def restored(path, out):
     def check(name, ok, detail=""):
         checks.append({"check": name, "ok": bool(ok), "detail": detail})
 
-    s, body = request(state["app"] + "/")
+    s, body = request(app(state) + "/")
     good = s == 200 and isinstance(body, dict)
     check("rows: count and checksum", good and body.get("rows") == state["rows"] and
           body.get("checksum") == state["checksum"], f"{s} {body.get('rows') if good else ''}")
     check("the app's secret variable", good and body.get("secret_sha256") == state["secret_sha256"])
 
-    s, _ = end_user(state, "/auth/v1/token?grant_type=password",
-                    {"email": END_USER, "password": state["end_user_password"]})
+    s, _ = end_user_sign_in(state)
     check("the end user signs in", s == 200, str(s))
     s, fresh = end_user(state, "/auth/v1/token?grant_type=refresh_token",
                         {"refresh_token": state["kept_refresh_token"]})
-    check("the end user's old session refreshes", s == 200 and bool((fresh or {}).get("access_token")), str(s))
+    refreshed = s == 200 and isinstance(fresh, dict) and bool(fresh.get("access_token"))
+    check("the end user's old session refreshes", refreshed, str(s))
 
+    s = me(state["console_cookie"])
+    check("the old console session is refused", s == 401, str(s))
     try:
-        drive.sign_in(os.environ["ADMIN_EMAIL"], admin_password(), state["totp_secret"]).call("GET", "/v1/me")
-        check("the console admin signs in", True)
+        sid = console_session(state)
+        check("the console admin signs in", me(sid) == 200)
+        state["console_cookie"] = sid
     except RuntimeError as error:
         check("the console admin signs in", False, str(error)[:200])
-    s, _ = request(CONSOLE + "/v1/me", headers={"Cookie": f"__Host-sid={state['console_cookie']}"})
-    check("the old console session is refused", s == 401, str(s))
 
+    if refreshed:
+        state["kept_refresh_token"] = fresh["refresh_token"]
+    save(path, state)
     save(out, {"checks": checks})
     for c in checks:
         print(f"{'ok' if c['ok'] else 'FAIL'}: {c['check']} {c['detail']}".rstrip())
@@ -387,6 +420,8 @@ def main():
     a = sys.argv[1:]
     if a[:1] == ["site"] and len(a) == 2:
         site(a[1])
+    elif a[:1] == ["names"] and len(a) == 2:
+        names(a[1])
     elif a[:1] == ["site-rest"] and len(a) == 2:
         site_rest(a[1])
     elif a[:1] == ["backup"] and len(a) == 3:

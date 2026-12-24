@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# The recover gate (tests/recover/README.md): a server installed from the published release is upgraded to this
-# build with an app, a database and signed-in people on it; then it is lost, and a second machine comes back from
-# the bucket and the recovery key alone. Two machines on this runner (tests/one-server/vm.sh, MACHINE=2), the
-# bucket on the runner too (bucket.sh).
+# The recover gate (tests/recover/README.md): a server with an app, a database and signed-in people on it is lost,
+# and a second machine comes back from the bucket and the recovery key alone. Two machines on this runner
+# (tests/one-server/vm.sh, MACHINE=2), the bucket on the runner too (bucket.sh). Which server:
+#
+#   at a domain   (CONSOLE is a name) installed from the published release and upgraded to this build first; the
+#                 second machine takes its place under the same names, and the first one starts again beside it
+#   at its address (CONSOLE is PUBLIC_ADDRESS) installed with this build; the second machine has another address,
+#                 so its names are others too, and then it moves to a domain
 #
 #   tests/recover/recover.sh WORKDIR REPO_ROOT
-#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, FROM_VERSION (the published release the first machine starts with)
+#   env: DOMAIN, CONSOLE, ADMIN_EMAIL, MAIL_DIR, FROM_VERSION (the published release the first machine starts with)
 # WORKDIR holds the first machine (vm.sh) and this build's release (tests/one-server/parts.sh); the second machine
 # goes to WORKDIR/b. Writes WORKDIR/recover/ (results.jsonl, summary.md and the logs).
 set -euo pipefail
@@ -16,6 +20,7 @@ cd "$work"
 umask 077
 # shellcheck source=../one-server/common.sh
 . "$repo/tests/one-server/common.sh"
+export DOMAIN CONSOLE
 mkdir -p recover
 out="$work/recover"
 : > "$out/results.jsonl"
@@ -23,6 +28,8 @@ ssh_b=(-i b/key -p 2223 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/n
 # The commands are written here and run on the machine: expanding them on this side is meant.
 # shellcheck disable=SC2029
 other() { ssh "${ssh_b[@]}" debian@127.0.0.1 "$@"; }
+# common.sh's functions for the second machine.
+on_b() { (cd b && SSH_PORT=2223 && . "$repo/tests/one-server/common.sh" && "$@"); }
 failed=0
 result() { # test ok(true/false) [json of more]
   local more=${3:-}
@@ -30,13 +37,19 @@ result() { # test ok(true/false) [json of more]
   jq -nc --arg t "$1" --argjson ok "$2" --argjson more "$more" '{test: $t, ok: $ok} + $more' >> "$out/results.jsonl"
   if [ "$2" = true ]; then echo "ok: $1"; else echo "::error::$1"; failed=1; fi
 }
+check() { # test command...
+  local what=$1
+  shift
+  if "$@"; then result "$what" true; else result "$what" false; fi
+}
 now() { date +%s.%N; }
 since() { python3 -c "import sys; print(round(float(sys.argv[2]) - float(sys.argv[1]), 1))" "$1" "$(now)"; }
-# The console and the app's names, on the runner, at one machine at a time.
+# The console's and the app's names, on the runner, at one machine at a time.
 names() { # address
-  sudo sed -i "/[[:space:]][^[:space:]]*\\.${DOMAIN//./\\.}\$/d" /etc/hosts
   local n
-  for n in "console.$DOMAIN" ${APP_NAMES:-}; do echo "$1 $n" | sudo tee -a /etc/hosts >/dev/null; done
+  sudo sed -i '/# the recover gate$/d' /etc/hosts
+  at_address || echo "$1 $CONSOLE # the recover gate" | sudo tee -a /etc/hosts >/dev/null
+  for n in ${APP_NAMES:-}; do echo "$1 $n # the recover gate" | sudo tee -a /etc/hosts >/dev/null; done
 }
 py() { python3 -I -B "$here/recover.py" "$@"; }
 export CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-password" SSH_PORT=2222
@@ -64,21 +77,23 @@ digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' 12
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for the app" >&2; exit 1; }
 export APP_IMAGE="10.0.2.2:5000/one-server/recover@$digest"
 
-# --- the first machine with the published release ----------------------------------------------
+# --- the first machine -------------------------------------------------------------------------
 new_password
 # shellcheck disable=SC2034  # set by published and serve_release (common.sh)
 version="" site="" url=""
-published "$FROM_VERSION"
+if at_address; then serve_release "$repo"; else published "$FROM_VERSION"; fi
 scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
   bucket.secret debian@127.0.0.1:/tmp/s3-secret
 vm 'sudo install -m 0600 /tmp/s3-secret /root/one-server/s3-secret && rm -f /tmp/s3-secret'
+reached=$DOMAIN
+! at_address || reached=$CONSOLE
 start=$(now)
-vm "curl -fsSL $site/releases/download/v$FROM_VERSION/install.sh | sudo env OXARIUM_DOMAIN=$DOMAIN OXARIUM_TLS=self-signed \
-  $s3_env OXARIUM_ADMIN_EMAIL=$ADMIN_EMAIL OXARIUM_ADMIN_NAME='Site Owner' OXARIUM_WORKSPACE_NAME=Site \
+vm "curl -fsSL $site/releases/download/v$version/install.sh | sudo env ${url:+OXARIUM_RELEASES_URL=$url} OXARIUM_DOMAIN=$reached \
+  OXARIUM_TLS=self-signed $s3_env OXARIUM_ADMIN_EMAIL=$ADMIN_EMAIL OXARIUM_ADMIN_NAME='Site Owner' OXARIUM_WORKSPACE_NAME=Site \
   OXARIUM_ADMIN_PASSWORD_FILE=/root/one-server/admin-password \
-  sh -s -- --version $FROM_VERSION --yes -- --insecure-registry 10.0.2.2:5000" > "$out/install-a.log" 2>&1 ||
+  sh -s -- --version $version --yes -- --insecure-registry 10.0.2.2:5000" > "$out/install-a.log" 2>&1 ||
   { tail -n 40 "$out/install-a.log"; exit 1; }
-echo "$FROM_VERSION installed on the first machine in $(since "$start") s"
+echo "$version installed on the first machine, at $reached, in $(since "$start") s"
 vm 'sudo cat /etc/oxarium/tls/ca.pem' > ca.pem
 mail_to_files
 # A server installed from 0.1.0-rc.3 on has its private ranges among its settings. These are the ones every
@@ -86,15 +101,16 @@ mail_to_files
 vm "sudo sh -c 'grep -q ^FLEET_OVERLAY_CIDR= /etc/oxarium/backend.env ||
   printf \"FLEET_OVERLAY_CIDR=10.90.0.0/16\nFLEET_INSTANCE_CIDR=10.96.0.0/12\n\" >> /etc/oxarium/backend.env'"
 vm 'sudo systemctl restart oxarium-backend'
-names 127.0.0.1
-for _ in $(seq 1 60); do curl -fsS --cacert ca.pem "https://console.$DOMAIN/healthz" >/dev/null 2>&1 && break; sleep 2; done
-vm 'test ! -e /etc/oxarium/recovery.key' && result "the published release has no recovery key yet" true ||
-  result "the published release has no recovery key yet" false
+edge=127.0.0.1
+! at_address || edge=$PUBLIC_ADDRESS
+names "$edge"
+for _ in $(seq 1 60); do curl -fsS --cacert ca.pem "https://$CONSOLE/healthz" >/dev/null 2>&1 && break; sleep 2; done
+at_address || check "the published release has no recovery key yet" vm 'test ! -e /etc/oxarium/recovery.key'
 
 APP_NAMES=$(py site state.json)
-names 127.0.0.1
+names "$edge"
 py site-rest state.json
-py backup state.json "$(date +%s)" | tee "$out/database-backup.json"
+py backup state.json "$(date +%s)" | tee "$out/database-backups.json"
 
 # What must not change: the console's view of the project, the configuration, the units, what listens.
 machine_view() {
@@ -108,64 +124,62 @@ systemctl list-unit-files --no-legend 'oxarium*' | awk '{print "unit " $1 " " $2
 ss -Hltn | awk '{print "listens " $4}' | sort -u
 VIEW
 }
-py view state.json "$out/view-before.json" >/dev/null
-machine_view > "$out/machine-before.txt"
 
 # --- the upgrade to this build -----------------------------------------------------------------
-serve_release "$repo"
-rm -f "$out/probe.json.started" "$out/stop-probe"
-py probe state.json "$out/probe.json" "$out/stop-probe" > "$out/probe.log" 2>&1 &
-probe=$!
-for _ in $(seq 1 120); do [ -e "$out/probe.json.started" ] && break; sleep 1; done
-sleep 5
-start=$(now)
-set +e
-vm "sudo env OXARIUM_RELEASES_URL=$url sh /root/one-server/install.sh upgrade --yes" > "$out/upgrade.log" 2>&1
-status=$?
-set -e
-upgrade_s=$(since "$start")
-sleep 20   # what comes back after the upgrade's end is counted too
-touch "$out/stop-probe"
-wait "$probe" || true
-if [ "$status" -ne 0 ]; then
-  tail -n 40 "$out/upgrade.log"
-  vm 'sudo journalctl --no-pager -n 100 -u "oxarium-*"' || true
-  result "upgrade $FROM_VERSION -> this build" false "{\"seconds\": $upgrade_s}"
-  exit 1
-fi
-result "upgrade $FROM_VERSION -> this build" true "$(jq -c --argjson s "$upgrade_s" '{seconds: $s, probes: .}' "$out/probe.json")"
-tail -n 15 "$out/upgrade.log"
+upgrade() {
+  local probe start status key objects left_dump timer ok
+  py view state.json "$out/view-before.json" >/dev/null
+  machine_view > "$out/machine-before.txt"
+  serve_release "$repo"
+  rm -f "$out/probe.json.started" "$out/stop-probe"
+  py probe state.json "$out/probe.json" "$out/stop-probe" > "$out/probe.log" 2>&1 &
+  probe=$!
+  for _ in $(seq 1 120); do [ -e "$out/probe.json.started" ] && break; sleep 1; done
+  sleep 5
+  start=$(now)
+  set +e
+  vm "sudo env OXARIUM_RELEASES_URL=$url sh /root/one-server/install.sh upgrade --yes" > "$out/upgrade.log" 2>&1
+  status=$?
+  set -e
+  upgrade_s=$(since "$start")
+  sleep 20   # what comes back after the upgrade's end is counted too
+  touch "$out/stop-probe"
+  wait "$probe" || true
+  if [ "$status" -ne 0 ]; then
+    tail -n 40 "$out/upgrade.log"
+    vm 'sudo journalctl --no-pager -n 100 -u "oxarium-*"' || true
+    result "upgrade $FROM_VERSION -> this build" false "{\"seconds\": $upgrade_s}"
+    exit 1
+  fi
+  result "upgrade $FROM_VERSION -> this build" true "$(jq -c --argjson s "$upgrade_s" '{seconds: $s, probes: .}' "$out/probe.json")"
+  tail -n 15 "$out/upgrade.log"
 
-key=$(vm 'sudo stat -c "%a %U:%G" /etc/oxarium/recovery.key 2>/dev/null' || true)
-[ "$key" = "600 root:root" ] && result "the upgrade made the recovery key (root, 0600)" true ||
-  result "the upgrade made the recovery key (root, 0600)" false "{\"stat\": \"$key\"}"
-if ! grep -q 'OXR1-' "$out/upgrade.log" && grep -q 'oxarium-install recovery-key' "$out/upgrade.log"; then
-  result "with --yes the upgrade names the key's command and never prints the key" true
-else
-  result "with --yes the upgrade names the key's command and never prints the key" false
-fi
-objects=$(platform_objects)
-[ -n "$objects" ] && result "the first platform backup is in the bucket" true "{\"objects\": $(wc -l <<<"$objects")}" ||
-  result "the first platform backup is in the bucket" false
-left_dump=$(vm 'sudo ls /var/lib/oxarium/platform-backups/ 2>/dev/null | grep -c "^before-.*\.dump$" || true')
-[ "${left_dump:-0}" = 0 ] && result "the dump from before the upgrade is gone after the first backup" true ||
-  result "the dump from before the upgrade is gone after the first backup" false
-timer=$(vm 'systemctl is-active oxarium-platform-backup.timer' || true)
-[ "$timer" = active ] && result "the backup timer runs" true || result "the backup timer runs" false
-jq -e '.app.failed == 0 and .app.tries > 0' "$out/probe.json" >/dev/null &&
-  result "the app answered all through the upgrade" true "$(jq -c '{app: .app}' "$out/probe.json")" ||
-  result "the app answered all through the upgrade" false "$(jq -c '{app: .app}' "$out/probe.json")"
-jq -e 'del(.app) | length > 0 and all(.[]; .tries > 0 and .failed == 0)' "$out/probe.json" >/dev/null && ok=true || ok=false
-result "so did the console and every sign-in" "$ok" "$(jq -c 'with_entries(select(.value.failed > 0))' "$out/probe.json")"
-py view state.json "$out/view-after.json" >/dev/null
-machine_view > "$out/machine-after.txt"
-if cmp -s "$out/view-before.json" "$out/view-after.json" && cmp -s "$out/machine-before.txt" "$out/machine-after.txt"; then
-  result "nothing else changed (the project, the settings, the units, what listens)" true
-else
-  diff "$out/view-before.json" "$out/view-after.json" || true
-  diff "$out/machine-before.txt" "$out/machine-after.txt" || true
-  result "nothing else changed (the project, the settings, the units, what listens)" false
-fi
+  key=$(vm 'sudo stat -c "%a %U:%G" /etc/oxarium/recovery.key 2>/dev/null' || true)
+  check "the upgrade made the recovery key (root, 0600)" [ "$key" = "600 root:root" ]
+  if ! grep -q 'OXR1-' "$out/upgrade.log" && grep -q 'oxarium-install recovery-key' "$out/upgrade.log"; then ok=true; else ok=false; fi
+  result "with --yes the upgrade names the key's command and never prints the key" "$ok"
+  objects=$(platform_objects)
+  check "the first platform backup is in the bucket" [ -n "$objects" ]
+  left_dump=$(vm 'sudo ls /var/lib/oxarium/platform-backups/ 2>/dev/null | grep -c "^before-.*\.dump$" || true')
+  check "the dump from before the upgrade is gone after the first backup" [ "${left_dump:-0}" = 0 ]
+  timer=$(vm 'systemctl is-active oxarium-platform-backup.timer' || true)
+  check "the backup timer runs" [ "$timer" = active ]
+  jq -e '.app.failed == 0 and .app.tries > 0' "$out/probe.json" >/dev/null && ok=true || ok=false
+  result "the app answered all through the upgrade" "$ok" "$(jq -c '{app: .app}' "$out/probe.json")"
+  jq -e 'del(.app) | length > 0 and all(.[]; .tries > 0 and .failed == 0)' "$out/probe.json" >/dev/null && ok=true || ok=false
+  result "so did the console and every sign-in" "$ok" "$(jq -c 'with_entries(select(.value.failed > 0))' "$out/probe.json")"
+  py view state.json "$out/view-after.json" >/dev/null
+  machine_view > "$out/machine-after.txt"
+  if cmp -s "$out/view-before.json" "$out/view-after.json" && cmp -s "$out/machine-before.txt" "$out/machine-after.txt"; then
+    result "nothing else changed (the project, the settings, the units, what listens)" true
+  else
+    diff "$out/view-before.json" "$out/view-after.json" || true
+    diff "$out/machine-before.txt" "$out/machine-after.txt" || true
+    result "nothing else changed (the project, the settings, the units, what listens)" false
+  fi
+}
+upgrade_s=""
+at_address || upgrade
 vm 'sudo oxarium-install status' > "$out/status-a.txt" 2>&1 || true
 grep platform-backup "$out/status-a.txt" || true
 
@@ -175,113 +189,162 @@ vm 'sudo oxarium-install recovery-key 2>/dev/null' > recovery.key
 grep -q '^OXR1-' recovery.key || { echo "no recovery key from the first machine" >&2; exit 1; }
 vm 'sudo oxarium-install backup --now' > "$out/backup-now.log" 2>&1
 kill -9 "$(cat qemu.pid)"
-# Out of reach of everything here; it comes back only for the last test (the old server starts again).
+# Out of reach of everything here; it comes back only to start again beside the second one.
 mkdir -p lost && mv disk.qcow2 lost/disk.qcow2
 echo "the first machine is gone (killed, its disk taken away)"
 
 # --- the second machine ------------------------------------------------------------------------
 mkdir -p b && cp admin-password b/
-MACHINE=2 SPEED_NET=1 "$repo/tests/one-server/vm.sh" "$work/b" > "$out/vm-b.log" 2>&1 || { tail -n 30 "$out/vm-b.log"; exit 1; }
-edge=$(MACHINE=2 "$repo/tests/one-server/card.sh" "$work/b")
-(cd b && SSH_PORT=2223 && . "$repo/tests/one-server/common.sh" && trust_releases ..)
+second_address="" speed_net=1
+! at_address || second_address=203.0.113.9 speed_net=""
+MACHINE=2 SPEED_NET=$speed_net PUBLIC_ADDRESS=$second_address "$repo/tests/one-server/vm.sh" "$work/b" > "$out/vm-b.log" 2>&1 ||
+  { tail -n 30 "$out/vm-b.log"; exit 1; }
+if at_address; then edge=$second_address; else edge=$(MACHINE=2 "$repo/tests/one-server/card.sh" "$work/b"); fi
+on_b trust_releases ..
 backend_bin=$(compgen -G 'parts/backend/oxarium-backend-linux-amd64/oxarium-backend-*-linux-amd64' | head -n 1)
 "$backend_bin" recovery-key --new wrong.key >/dev/null
 scp -q -i b/key -P 2223 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
   recovery.key wrong.key bucket.secret debian@127.0.0.1:/tmp/
 other 'sudo install -m 0600 /tmp/recovery.key /tmp/wrong.key /root/one-server/ &&
   sudo install -m 0600 /tmp/bucket.secret /root/one-server/s3-secret && rm -f /tmp/recovery.key /tmp/wrong.key /tmp/bucket.secret'
-(cd b && SSH_PORT=2223 && . "$repo/tests/one-server/common.sh" && private_net)
-left_b() { (cd b && SSH_PORT=2223 && . "$repo/tests/one-server/common.sh" && left); }
-restore_cmd() { # key file on the machine
-  echo "sudo env OXARIUM_RELEASES_URL=$url OXARIUM_RECOVERY_KEY_FILE=/root/one-server/$1 $s3_env \
-    sh /root/one-server/install.sh restore --yes -- --insecure-registry 10.0.2.2:5000"
+on_b private_net
+restore_cmd() { # key file on the machine, oxarium-install's arguments
+  local key=$1
+  shift
+  echo "sudo env OXARIUM_RELEASES_URL=$url OXARIUM_RECOVERY_KEY_FILE=/root/one-server/$key $s3_env \
+    sh /root/one-server/install.sh restore --yes -- --insecure-registry 10.0.2.2:5000 $*"
 }
 refused() { # what, what the output must say, key file
   local said
   said=$(other "$(restore_cmd "$3")" 2>&1) && { echo "$said" | tail -n 20; result "$1" false; return; }
-  if grep -q "$2" <<<"$said" && [ -z "$(left_b)" ]; then
+  if grep -q "$2" <<<"$said" && [ -z "$(on_b left)" ]; then
     result "$1" true
   else
     echo "$said" | tail -n 20
-    left_b
+    on_b left
     result "$1" false
   fi
 }
-refused "a wrong key is refused before anything changes" "cannot be opened" wrong.key
-newest=$(platform_objects | tail -n 1)
-s3 get-object --bucket recover --key "$newest" good.oxp >/dev/null
-cp good.oxp flipped.oxp
-python3 -I -B -c 'import sys; f = open(sys.argv[1], "r+b"); f.seek(f.seek(0, 2) // 2); b = f.read(1); f.seek(-1, 1); f.write(bytes([b[0] ^ 1]))' flipped.oxp
-s3 put-object --bucket recover --key "$newest" --body flipped.oxp >/dev/null
-refused "one changed byte in the newest object is refused before anything changes" "cannot be opened" recovery.key
-s3 put-object --bucket recover --key "$newest" --body good.oxp >/dev/null
 
-# The restore, timed to the app's first answer and to its first answer with all of its rows and its secret.
-# Asked with the CA (CA=) that the first machine's clients trust: they go on without a change.
-names "$edge"
-start=$(now)
-SSH_KEY="$work/b/key" SSH_PORT=2223 py first state.json "$start" "$out/first.json" \
-  > "$out/first.log" 2>&1 &
-first=$!
-set +e
-other "$(restore_cmd recovery.key)" > "$out/restore.log" 2>&1
-status=$?
-set -e
-restore_s=$(since "$start")
-if [ "$status" -ne 0 ]; then
-  tail -n 40 "$out/restore.log"
-  other 'sudo journalctl --no-pager -n 100 -u "oxarium-*"' || true
-  kill "$first" 2>/dev/null || true
-  result "restore from the bucket and the key" false "{\"seconds\": $restore_s}"
-  exit 1
-fi
-tail -n 15 "$out/restore.log"
-wait "$first" && ok=true || ok=false
-result "restore from the bucket and the key" "$ok" \
-  "$(jq -c --argjson s "$restore_s" '{restore_s: $s} + .' "$out/first.json" 2>/dev/null || echo '{}')"
-SSH_KEY="$work/b/key" SSH_PORT=2223 py restored state.json "$out/restored.json" && ok=true || ok=false
-result "after the restore: rows, end user, old refresh token, admin, old console session refused, secret" "$ok" \
-  "$(jq -c . "$out/restored.json" 2>/dev/null || echo '{}')"
+# The restore, timed until the app has answered with all of its rows and its secret and an end user has signed
+# in; then what else has to be as it was. The names are $DOMAIN's and $CONSOLE's by now. Under new names the
+# server has a new certificate, whose CA its clients get as soon as it is there; under the same ones they go on
+# with the CA they have.
+restore() { # what, name of its files, new names (true/false), oxarium-install's arguments
+  local what=$1 name=$2 new=$3 start status first fetching="" ok restore_s
+  shift 3
+  names "$edge"
+  start=$(now)
+  if [ "$new" = true ]; then
+    (until other 'sudo cat /etc/oxarium/tls/ca.pem' > b/ca.new 2>/dev/null && [ -s b/ca.new ]; do sleep 1; done
+      mv b/ca.new ca.pem) &
+    fetching=$!
+  fi
+  SSH_KEY="$work/b/key" SSH_PORT=2223 py first state.json "$start" "$out/first-$name.json" > "$out/first-$name.log" 2>&1 &
+  first=$!
+  set +e
+  other "$(restore_cmd recovery.key "$@")" > "$out/restore-$name.log" 2>&1
+  status=$?
+  set -e
+  restore_s=$(since "$start")
+  if [ "$status" -ne 0 ]; then
+    tail -n 40 "$out/restore-$name.log"
+    other 'sudo journalctl --no-pager -n 100 -u "oxarium-*"' || true
+    kill "$first" ${fetching:+"$fetching"} 2>/dev/null || true
+    result "$what" false "{\"restore_s\": $restore_s}"
+    exit 1
+  fi
+  tail -n 15 "$out/restore-$name.log"
+  wait "$first" && ok=true || ok=false
+  result "$what" "$ok" "$(jq -c --argjson s "$restore_s" '{restore_s: $s} + .' "$out/first-$name.json" 2>/dev/null || echo '{}')"
+  SSH_KEY="$work/b/key" SSH_PORT=2223 py restored state.json "$out/restored-$name.json" && ok=true || ok=false
+  result "$what: rows, end user, old refresh token, admin, old console session refused, secret" "$ok" \
+    "$(jq -c . "$out/restored-$name.json" 2>/dev/null || echo '{}')"
+}
+nobody_at() { # url: a host that the server does not have gets no handshake
+  ! curl -ksS --max-time 10 -o /dev/null --connect-to "::$edge:" "$1" 2>/dev/null
+}
 
-other 'sudo cat /etc/oxarium/tls/ca.pem' 2>/dev/null | cmp -s - ca.pem && ok=true || ok=false
-result "the restored server has the CA of its certificate for new clients too" "$ok"
-ranges=$(other "sudo sed -n 's/^FLEET_[A-Z]*_CIDR=//p' /etc/oxarium/backend.env | tr '\n' ' '" || true)
-other 'ping -c 1 -W 5 10.90.0.1 >/dev/null' || ranges+="10.90.0.1 does not answer"
-[ "$ranges" = "10.190.0.0/16 10.208.0.0/12 " ] && ok=true || ok=false
-result "the restored server keeps clear of its own provider's private network" "$ok" "$(jq -nc --arg r "$ranges" '{ranges: $r}')"
+domain_gate() {
+  local newest ranges again superseded="" written deadline after_again
+  refused "a wrong key is refused before anything changes" "cannot be opened" wrong.key
+  newest=$(platform_objects | tail -n 1)
+  s3 get-object --bucket recover --key "$newest" good.oxp >/dev/null
+  cp good.oxp flipped.oxp
+  python3 -I -B -c 'import sys; f = open(sys.argv[1], "r+b"); f.seek(f.seek(0, 2) // 2); b = f.read(1); f.seek(-1, 1); f.write(bytes([b[0] ^ 1]))' flipped.oxp
+  s3 put-object --bucket recover --key "$newest" --body flipped.oxp >/dev/null
+  refused "one changed byte in the newest object is refused before anything changes" "cannot be opened" recovery.key
+  s3 put-object --bucket recover --key "$newest" --body good.oxp >/dev/null
 
-# --- the old server starts again beside the new one ------------------------------------------------
-mv lost/disk.qcow2 disk.qcow2
-again=$(now)
-AGAIN=1 "$repo/tests/one-server/vm.sh" "$work" > "$out/vm-a-again.log" 2>&1 || { tail -n 30 "$out/vm-a-again.log"; exit 1; }
-superseded=""
-deadline=$((SECONDS + 720))
-while [ $SECONDS -lt $deadline ]; do
-  superseded=$(vm "sudo runuser -u postgres -- psql -XAtq -d oxarium -c \"SELECT superseded_at IS NOT NULL FROM platform_installation\"" 2>/dev/null || true)
-  [ "$superseded" = t ] && break
-  sleep 15
-done
-after_again=$(since "$again")
-written=$(vm "sudo runuser -u postgres -- psql -XAtq -d oxarium -c \"SELECT count(*) FROM platform_backups b, platform_installation i
-  WHERE b.started_at >= i.superseded_at AND b.object_key IS NOT NULL\"" 2>/dev/null || echo '?')
-if [ "$superseded" = t ] && [ "$written" = 0 ] && python3 -c "import sys; sys.exit(float(sys.argv[1]) > 660)" "$after_again"; then
-  result "the old server, started again, stops its backups within 10 minutes" true "{\"seconds_after_start\": $after_again}"
-else
-  result "the old server, started again, stops its backups within 10 minutes" false \
-    "{\"seconds_after_start\": $after_again, \"superseded\": \"$superseded\", \"written_after\": \"$written\"}"
-fi
+  restore "restore from the bucket and the key" same false
+  check "the restored server has the CA of its certificate for new clients too" \
+    cmp -s ca.pem <(other 'sudo cat /etc/oxarium/tls/ca.pem' 2>/dev/null)
+  ranges=$(other "sudo sed -n 's/^FLEET_[A-Z]*_CIDR=//p' /etc/oxarium/backend.env | tr '\n' ' '" || true)
+  other 'ping -c 1 -W 5 10.90.0.1 >/dev/null' || ranges+="10.90.0.1 does not answer"
+  [ "$ranges" = "10.190.0.0/16 10.208.0.0/12 " ] && ok=true || ok=false
+  result "the restored server keeps clear of its own provider's private network" "$ok" "$(jq -nc --arg r "$ranges" '{ranges: $r}')"
+
+  # The old server starts again beside the new one.
+  mv lost/disk.qcow2 disk.qcow2
+  again=$(now)
+  AGAIN=1 "$repo/tests/one-server/vm.sh" "$work" > "$out/vm-a-again.log" 2>&1 || { tail -n 30 "$out/vm-a-again.log"; exit 1; }
+  deadline=$((SECONDS + 720))
+  while [ $SECONDS -lt $deadline ]; do
+    superseded=$(vm "sudo runuser -u postgres -- psql -XAtq -d oxarium -c \"SELECT superseded_at IS NOT NULL FROM platform_installation\"" 2>/dev/null || true)
+    [ "$superseded" = t ] && break
+    sleep 15
+  done
+  after_again=$(since "$again")
+  written=$(vm "sudo runuser -u postgres -- psql -XAtq -d oxarium -c \"SELECT count(*) FROM platform_backups b, platform_installation i
+    WHERE b.started_at >= i.superseded_at AND b.object_key IS NOT NULL\"" 2>/dev/null || echo '?')
+  if [ "$superseded" = t ] && [ "$written" = 0 ] && python3 -c "import sys; sys.exit(float(sys.argv[1]) > 660)" "$after_again"; then
+    result "the old server, started again, stops its backups within 10 minutes" true "{\"seconds_after_start\": $after_again}"
+  else
+    result "the old server, started again, stops its backups within 10 minutes" false \
+      "{\"seconds_after_start\": $after_again, \"superseded\": \"$superseded\", \"written_after\": \"$written\"}"
+  fi
+  times+=("old server started again until it stopped its backups|$after_again")
+}
+
+address_gate() {
+  local old_names=$APP_NAMES old_console=$CONSOLE n ok
+  # Another address: nobody gives a name, and the names are made of it.
+  DOMAIN=${second_address//./-}.nip.io CONSOLE=$second_address
+  APP_NAMES=$(py names state.json)
+  restore "restore on a server with another address" moved true
+  check "the restore says where the console was" grep -q "the console was at $old_console" "$out/restore-moved.log"
+  ok=true
+  for n in $old_names; do nobody_at "https://$n/" || ok=false; done
+  result "the names of the old address are gone" "$ok"
+
+  # To a domain: the last backup, everything removed, the same restore under the domain's names.
+  py backup state.json "$(date +%s)" | tee "$out/database-backups-b.json"
+  other 'sudo oxarium-install backup --now' > "$out/backup-now-b.log" 2>&1
+  other 'sudo sh /root/one-server/install.sh uninstall --purge --yes' > "$out/uninstall-b.log" 2>&1
+  old_names=$APP_NAMES old_console=$CONSOLE
+  DOMAIN=moved.test CONSOLE=console.moved.test
+  APP_NAMES=$(py names state.json)
+  restore "restore under a domain" domain true --domain "$DOMAIN"
+  check "the restore says where the console was" grep -q "the console was at $old_console" "$out/restore-domain.log"
+  ok=true
+  for n in $old_names $old_console; do nobody_at "https://$n/" || ok=false; done
+  result "the names and the address from before the domain are gone" "$ok"
+}
+
+times=()
+[ -z "$upgrade_s" ] || times+=("upgrade (install.sh upgrade, whole)|$upgrade_s")
+if at_address; then address_gate; else domain_gate; fi
 
 {
-  echo "### Recover: $FROM_VERSION -> this build, then a lost server"
+  echo "### Recover: a lost server at $reached"
   jq -r '"- \(if .ok then "ok" else "**FAIL**" end): \(.test)"' "$out/results.jsonl"
   echo
   echo "| | seconds |"
   echo "|---|---|"
-  echo "| upgrade (install.sh upgrade, whole) | $upgrade_s |"
-  jq -r 'to_entries[] | "| upgrade: \(.key) without an answer, longest | \(.value.longest_s) (\(.value.failed) of \(.value.tries) tries failed) |"' "$out/probe.json"
-  echo "| restore (install.sh restore, whole) | $restore_s |"
-  jq -r '"| restore start to the app'"'"'s first answer | \(.app_first_answer_s) |\n| restore start to the app with all its rows and its secret | \(.app_whole_s) |"' "$out/first.json"
-  echo "| old server started again until it stopped its backups | $after_again |"
+  for t in "${times[@]}"; do echo "| ${t%|*} | ${t##*|} |"; done
+  [ ! -f "$out/probe.json" ] ||
+    jq -r 'to_entries[] | "| upgrade: \(.key) without an answer, longest | \(.value.longest_s) (\(.value.failed) of \(.value.tries) tries failed) |"' "$out/probe.json"
+  jq -r 'select(.restore_s and .app_whole_s) | "| \(.test), whole | \(.restore_s) |\n| … to the app'"'"'s first answer | \(.app_first_answer_s) |\n| … to the app with all its rows and its secret | \(.app_whole_s) |\n| … to an end user'"'"'s first sign-in | \(.signin_s) |"' "$out/results.jsonl"
 } > "$out/summary.md"
 cat "$out/summary.md"
 exit "$failed"
