@@ -7,8 +7,10 @@
     ports.py targets LISTENERS.txt ADDRESS    what the app's sandbox tries: every listening TCP port
                                               of the machine on ADDRESS and on its gateway, the named
                                               services, the metadata address, its database, web.internal
-    ports.py probes PROBES.json               from inside the sandbox only the database's router and
-                                              web.internal may answer
+    ports.py probes PROBES.json EDGE          from inside the sandbox the machine's 80 and 443 on EDGE
+                                              answer, as they do to everybody (a project's API, the
+                                              sign-in hosts and the console are there), the database's
+                                              router and web.internal; nothing else
     ports.py scan GREPPABLE... --edge ADDRESS from outside only 22, 80 and 443 may be open, and 443 is
                                               on ADDRESS
 
@@ -99,13 +101,16 @@ def targets(path, address):
     print(",".join(tried))
 
 
-def probes(path):
+def probes(path, edge):
     said = json.load(open(path))
+    needed = {"db", "web.internal:80", f"{edge}:80", f"{edge}:443"}
+    if missing := needed - said.keys():
+        sys.exit(f"the sandbox did not try {', '.join(sorted(missing))}")
     # What may answer: the database's router and the project's own service, at the addresses they resolve to.
     allowed = {said.get("db", ["", ""])[0], said.get("web.internal:80", ["", ""])[0]}
     wrong = []
     for target, (address, result) in sorted(said.items()):
-        expected = "open" if target in ("db", "web.internal:80") else "may answer" if address in allowed else "not open"
+        expected = "open" if target in needed else "may answer" if address in allowed else "not open"
         ok = result == "open" if expected == "open" else (result != "open" or address in allowed)
         print(f"{'ok  ' if ok else 'FAIL'} {target:28} {address:28} {result} (expected {expected})")
         if not ok:
@@ -148,8 +153,8 @@ def main():
         udp(args[1], args[2:])
     elif len(args) == 3 and args[0] == "targets":
         targets(args[1], args[2])
-    elif len(args) == 2 and args[0] == "probes":
-        probes(args[1])
+    elif len(args) == 3 and args[0] == "probes":
+        probes(args[1], args[2])
     elif len(args) >= 4 and args[0] == "scan" and args[-2] == "--edge":
         scan(args[1:-2], args[-1])
     else:

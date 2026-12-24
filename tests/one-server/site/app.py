@@ -4,9 +4,16 @@
 the load phase exercises the Postgres router's connection path (it is never published outside).
 `/plain` needs no database, so its first visit wakes the app and leaves the database asleep.
 `/internet` fetches a page of the internet from inside the sandbox (real.sh: with ufw on).
+`/own-api?host=HOST&address=ADDRESS` calls the project's own API as the server side of an app does:
+by its public name, which leads back to this machine. The test's names are in no public DNS, so the
+request brings the machine's address.
 """
 import html
+import http.client
 import os
+import socket
+import ssl
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -49,12 +56,32 @@ def internet():
         return f"internet {r.status}".encode()
 
 
+def own_api(asked):
+    host, address = asked["host"][0], asked["address"][0]
+    context = ssl.create_default_context()
+    context.check_hostname = False  # the certificate is checked from outside (drive.py, real.sh)
+    context.verify_mode = ssl.CERT_NONE
+    connection = http.client.HTTPSConnection(host, timeout=10)
+    connection.sock = context.wrap_socket(socket.create_connection((address, 443), timeout=10), server_hostname=host)
+    try:
+        connection.request("GET", "/auth/v1/health")
+        response = connection.getresponse()
+        said = f"own api {response.status} {response.read(300).decode(errors='replace')}"
+        if response.status != 200:
+            raise RuntimeError(said)
+        return said.encode()
+    finally:
+        connection.close()
+
+
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/internet":
+        url = urllib.parse.urlsplit(self.path)
+        if url.path in ("/internet", "/own-api"):
             try:
-                self.answer(200, "text/plain", internet())
-            except Exception as error:  # noqa: BLE001 - the 503's text, which real.sh prints
+                said = internet() if url.path == "/internet" else own_api(urllib.parse.parse_qs(url.query))
+                self.answer(200, "text/plain", said)
+            except Exception as error:  # noqa: BLE001 - the 503's text, which the tests print
                 self.answer(503, "text/plain", " ".join(str(error).split()).encode())
             return
         try:

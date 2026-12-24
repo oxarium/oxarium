@@ -221,16 +221,21 @@ vm "sed -n 's/^containerd_idle_stop_seconds *= *\([0-9]*\)\$/\1/p' /etc/oxarium-
 "$here/site.sh" "$work" "$repo"
 site_ready=$(date +%s)
 app="web-$(jq -r .ref state.json).apps.$DOMAIN"
+api="$(jq -r .ref state.json).apps.$DOMAIN"
+edge=$(vm 'ip -4 route get 10.0.2.2' | sed -n 's/.* src \([0-9.]*\).*/\1/p')
 signin=$(python3 -I -B "$here/real.py" signin-host state.json)
 check_cert "an app" "$app" 300 "$site_ready"
 check_cert "the workspace's sign-in host" "$signin" 300 "$site_ready"
 
-checks() { # when: the app (internet, database), the platform's database, ufw
+checks() { # when: the app (internet, database, its own project's API), the platform's database, ufw
   local said encoding ufw
   said=$(curl -sS --max-time 60 --cacert ca.pem "https://$app/internet" 2>&1 || true)
   note --arg w "$1" --arg said "$said" '{test: ("the app reaches the internet with ufw on, " + $w), ok: ($said == "internet 200"), said: $said}'
   said=$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' --cacert ca.pem "https://$app/new" 2>&1 || true)
   note --arg w "$1" --arg said "$said" '{test: ("the app reaches its database with ufw on, " + $w), ok: ($said == "200"), said: $said}'
+  # As the server side of an app calls it: by the public name, which leads back to this server.
+  said=$(curl -sS --max-time 60 --cacert ca.pem "https://$app/own-api?host=$api&address=$edge" 2>&1 || true)
+  note --arg w "$1" --arg said "$said" '{test: ("the app reaches its own project'"'"'s API with ufw on, " + $w), ok: ($said | startswith("own api 200 ")), said: $said}'
   encoding=$(vm 'cd / && sudo -u postgres psql -XAt -F " " -d postgres' 2>/dev/null <<'SQL' || true
 SELECT pg_encoding_to_char(encoding), datcollate, datctype FROM pg_database WHERE datname = 'oxarium'
 SQL

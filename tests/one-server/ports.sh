@@ -2,7 +2,8 @@
 # What listens where (self-host.md), after registry.sh, with an app, its database and the registry in use:
 # the machine's listening sockets; every TCP port of the machine's addresses scanned from the runner, where
 # only 22, 80 and 443 may be open, and its UDP sockets on wide addresses, none of ours open; from inside the
-# app's sandbox, only its database's router and web.internal may answer. Results in ports/.
+# app's sandbox, only its database's router, web.internal and the edge's 80 and 443 may answer, and those
+# must. Results in ports/.
 #
 #   tests/one-server/ports.sh WORKDIR REPO_ROOT
 #   env: DOMAIN; the machine's second network card (vm.sh, SCAN_NET): the runner reaches the machine's
@@ -77,5 +78,5 @@ echo "== from inside the app's sandbox"
 targets=$(python3 -I -B "$here/ports.py" targets ports/listeners.txt "$edge")
 curl -fsS --max-time 300 --cacert ca.pem --get --data-urlencode "t=$targets" \
   "https://web-$ref.apps.$DOMAIN/probe" > ports/probes.json
-python3 -I -B "$here/ports.py" probes ports/probes.json | tee ports/probes.txt || status=1
+python3 -I -B "$here/ports.py" probes ports/probes.json "$edge" | tee ports/probes.txt || status=1
 exit "$status"

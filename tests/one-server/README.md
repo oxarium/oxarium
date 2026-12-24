@@ -107,8 +107,9 @@ anything (`drive.py setup`). It then creates one project with:
 
 All traffic comes from the runner, through the machine's HTTPS edge only.
 
-Before anything is measured, each page of the site is opened once (`drive.py check`). When one does
-not answer within half a minute, the run ends there: it prints the site's own reason, and
+Before anything is measured, each page of the site is opened once (`drive.py check`), and the site's
+server side calls its own project's API by its public name, which leads back to the same machine
+(`/own-api`). When one does not answer within half a minute, the run ends there: it prints the site's own reason, and
 `services.log` in the artifact holds the newest log lines of the node agent, the routers and the
 control plane.
 
@@ -218,8 +219,9 @@ Then, with an app, its database and the registry in use (`ports.sh`, `ports.py`)
   none of Oxarium's may be `open`. WireGuard's 51820 looks `open|filtered`: it answers no stranger;
 - from inside the app's sandbox, every listening TCP port of the machine on its address and on the
   sandbox's gateway, the services the gate names (8080, 8081, 5432, 5050, 3903, 8443) and
-  169.254.169.254: none may answer, except the database's router and `web.internal` (the app
-  itself, through the internal listener), which must.
+  169.254.169.254: none may answer, except the database's router, `web.internal` (the app itself,
+  through the internal listener) and 80 and 443 on the machine's address (a project's API, the
+  sign-in hosts and the console, as from outside), which must.
 
 Results: `ports/`. A wrong answer ends the run red.
 
@@ -256,8 +258,8 @@ server:
 Then the installer's last lines must say that the console has its certificate; the console, the
 site's app (`site.sh`) and the workspace's sign-in host must each serve a certificate for exactly
 their name that verifies against Pebble's root, the app's and the sign-in host's within 5 minutes;
-the app reaches the internet (`/internet` of the site's app) and its database with ufw on, its
-network has the packet size of the server's way out (the input `mtu`, e.g. 1450, else 1500); the
+the app reaches the internet (`/internet` of the site's app), its database and its own project's API
+at the server's address (`/own-api`) with ufw on, its network has the packet size of the server's way out (the input `mtu`, e.g. 1450, else 1500); the
 platform's database is `UTF8` with `C.UTF-8`; ufw stays on. After a restart of the machine all of it
 again. Results in `real/` with the installer's output; the summary has how long each certificate
 took.
