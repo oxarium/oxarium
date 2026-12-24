@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # The console in the runner's Chrome, on the installed server: `first-hour` (first-hour.mjs), the first
-# hour of somebody who has just installed it, or `pages` (console.mjs), every page the console links to.
+# hour of somebody who has just installed it, `pages` (console.mjs), every page the console links to, or
+# `logs-later` (console.mjs), the site's Logs page while a bucket comes later.
 # Results in console/PART/.
 #
-#   tests/one-server/console.sh WORKDIR REPO_ROOT first-hour|pages
+#   tests/one-server/console.sh WORKDIR REPO_ROOT first-hour|pages|logs-later
 #   env: DOMAIN, CONSOLE, PUBLIC_ADDRESS, ADMIN_EMAIL
 set -euo pipefail
-work=${1:?usage: console.sh WORKDIR REPO_ROOT first-hour|pages}
-repo=${2:?usage: console.sh WORKDIR REPO_ROOT first-hour|pages}
-part=${3:?usage: console.sh WORKDIR REPO_ROOT first-hour|pages}
+work=${1:?usage: console.sh WORKDIR REPO_ROOT first-hour|pages|logs-later}
+repo=${2:?usage: console.sh WORKDIR REPO_ROOT first-hour|pages|logs-later}
+part=${3:?usage: console.sh WORKDIR REPO_ROOT first-hour|pages|logs-later}
 cd "$work"
 # The version of the dashboard's own browser tests; it drives the Chrome that the runner has.
 [ -d browser/node_modules/playwright-core ] ||
@@ -20,6 +21,8 @@ if [ "$part" = first-hour ]; then
   rm -rf laptop
   OXA="$work/$oxa" APP_DIR="$repo/tests/one-server/first-hour-app" CA="$work/ca.pem" LAPTOP_DIR="$work/laptop" \
     node "$repo/tests/one-server/first-hour.mjs" "console/$part"
+elif [ "$part" = logs-later ]; then
+  LOGS_PROJECT=$(jq -r .project state.json) node "$repo/tests/one-server/console.mjs" "$part" "console/$part"
 else
   node "$repo/tests/one-server/console.mjs" "$part" "console/$part"
 fi

@@ -431,7 +431,11 @@ if only_enter; then
   vm 'sudo cat /usr/local/sbin/oxarium-install' > installer.sh
   "$repo/tests/recover/bucket.sh" "$work" "$work/installer.sh"
   later=true
+  # Meanwhile the site's Logs page in a browser, as somebody waits for the first line.
+  browser logs-later "the Logs page while the bucket comes later: what it says until the first line" &
+  watching=$!
   python3 -I -B "$here/later.py" state.json "$results" "$oxa" 2>&1 | tee real/later.txt || later=false
+  wait "$watching" || true
   note --argjson ok "$later" --arg said "$(tail -n 3 real/later.txt)" '{test: "the bucket that comes later: looked at to the end", ok: $ok, said: $said}'
 fi
 

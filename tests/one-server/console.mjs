@@ -4,6 +4,10 @@
 //   console.mjs pages DIR   with a site running: signs in and opens every page that the console links
 //                           to, from its first page on (the first hour, first-hour.mjs, turned two-step
 //                           verification on and left its secret in TOTP_SECRET_FILE)
+//   console.mjs logs-later DIR   while a bucket comes later (later.py): the site's Logs page, as somebody
+//                           waits for the first line (LOGS_PROJECT, the site's project id): a picture
+//                           and what the page says every 20 s, without a reload; one reload after two
+//                           minutes without a change; until a line shows, at most 6 minutes
 //
 // env: DOMAIN, CONSOLE (the console's host; console.DOMAIN unless set), ADMIN_EMAIL, ADMIN_PASSWORD_FILE,
 //      TOTP_SECRET_FILE, BROWSER_DIR (where playwright-core is)
@@ -199,9 +203,58 @@ async function pages() {
 	return { ok: seen.length > 20 && seen.every((p) => p.ok), left: queue.length, pages: seen };
 }
 
+async function logsLater() {
+	// later.py signs in at once with this second factor: a code of a later step, never the same one.
+	await new Promise((done) => setTimeout(done, 35_000));
+	await nextCode();
+	await page.goto(base);
+	await page.waitForURL(/\/login/);
+	await signIn(totp(readFileSync(process.env.TOTP_SECRET_FILE, 'utf8').trim()));
+	const ws = /^\/w\/([^/]+)/.exec(new URL(page.url()).pathname)?.[1];
+	if (!ws) return { ok: false, stopped: `no workspace after sign-in: ${page.url()}` };
+	const path = `/w/${ws}/p/${process.env.LOGS_PROJECT}/env/production/compute/logs`;
+	await page.goto(base + path);
+	await heading().waitFor({ timeout: 15_000 });
+	const start = Date.now();
+	const seen = [];
+	let reloaded = false;
+	let same = 0;
+	for (let i = 0; Date.now() - start < 6 * 60_000; i++) {
+		const lines = await page.locator('main [role="log"]').count();
+		const said = ((await page.locator('main').innerText().catch(() => '')) ?? '')
+			.split('\n')
+			.map((l) => l.trim())
+			.filter((l) => l && !/^(Logs|Compute|Overview|Services|Deployments|Domains|Live|Refresh)$/.test(l))
+			.slice(0, 4)
+			.join(' | ');
+		const s = Math.round((Date.now() - start) / 1000);
+		await picture(`${String(i).padStart(2, '0')}-${s}s`);
+		same = seen.length && seen.at(-1).said === said ? same + 1 : 0;
+		seen.push({ s, said, lines: lines > 0, reloaded });
+		if (lines > 0) break;
+		// Somebody who waits two minutes and sees no change reloads once.
+		if (!reloaded && same >= 6) {
+			await page.reload();
+			await heading().waitFor({ timeout: 15_000 });
+			reloaded = true;
+			continue;
+		}
+		await page.waitForTimeout(20_000);
+	}
+	const first = seen.find((p) => p.lines);
+	return {
+		ok: Boolean(first),
+		path: path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, 'id'),
+		first_line_after_s: first?.s ?? null,
+		reload_needed: Boolean(first?.reloaded),
+		steps: seen.map((p) => ({ step: `${p.s} s${p.reloaded ? ' (after a reload)' : ''}`, ok: true, said: p.said, errors: [], refused: [] })),
+		...look()
+	};
+}
+
 let result;
 try {
-	result = await pages();
+	result = part === 'logs-later' ? await logsLater() : await pages();
 } catch (error) {
 	await picture('stopped');
 	result = { ok: false, stopped: String(error.message).split('\n').slice(0, 6).join(' '), ...look() };
