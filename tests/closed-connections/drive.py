@@ -89,14 +89,14 @@ def sandbox():
     return anon / 1024, ticks / TICK, names
 
 
-if mode.startswith("out"):
-    threading.Thread(target=serve, daemon=True).start()
 for _ in range(100):
     try:
         socket.create_connection((app, 8080), timeout=1).close()
         break
     except OSError:
         time.sleep(0.3)
+if mode.startswith("out"):  # the host's address exists only once the sandbox's network does
+    threading.Thread(target=serve, daemon=True).start()
 time.sleep(3)
 print(mode, "processes (KiB):", sandbox()[2], flush=True)
 start, before = time.monotonic(), sandbox()[1]
