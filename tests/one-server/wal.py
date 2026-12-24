@@ -51,7 +51,8 @@ machine = speed.machine
 
 DEFAULTS = {"rounds": 3, "seconds": 75, "clients": [10, 60, 600], "scale": 50, "drain_seconds": 180,
             "workloads": ["tpcb", "insert", "select"], "idle_minutes": 15}
-CLIENTS = {"select": [10]}
+# TPC-B at 60 clients at most (one pgbench thread a client, see pgbench()).
+CLIENTS = {"select": [10], "tpcb": [10, 60]}
 PGBIN = "$(ls -d /usr/lib/postgresql/*/bin | tail -n 1)"
 PGBENCH = f"PGPASSFILE=/root/one-server/wal-pgpass {PGBIN}/pgbench"
 PSQL = f"PGPASSFILE=/root/one-server/wal-pgpass {PGBIN}/psql -XqAt"
@@ -235,8 +236,13 @@ def pgbench(db, workload, clients, seconds):
         script = "-S"
     else:
         script = "-b tpcb-like"
+    # A script of several statements with -M prepared blocks pgbench's thread while it prepares: with
+    # fewer threads than clients, a thread waits for a pool slot that another of its own clients holds
+    # inside a transaction, and nothing moves. One thread a client for TPC-B; 60 clients at most there,
+    # since 600 threads on two CPUs would measure pgbench itself.
+    jobs = clients if workload == "tpcb" else 2
     done = machine(f"""rm -rf /run/wal-pgbench; mkdir -p /run/wal-pgbench; ulimit -n 8192
-{PGBENCH} -h {db.host} -U {db.user} -n {script} -M prepared -c {clients} -j 2 -T {seconds} \\
+{PGBENCH} -h {db.host} -U {db.user} -n {script} -M prepared -c {clients} -j {jobs} -T {seconds} \\
   --log --sampling-rate=0.25 --log-prefix=/run/wal-pgbench/t main 2>&1
 echo "exit $?"
 cat /run/wal-pgbench/t.* 2>/dev/null | awk '{{print "T", $3}}'
