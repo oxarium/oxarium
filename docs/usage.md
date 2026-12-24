@@ -6,10 +6,11 @@
    TOTP app) when asked.
 2. Create a project. Each project has environments (for example `production` and `preview`), each
    with its own variables, services and database.
-3. Add a database: a private Postgres for the environment. Apps reach it through the variables
-   Oxarium injects (`DATABASE_URL`); nothing is published to the internet unless you open it.
-4. Deploy a service from an image or from source. It gets `https://<name>.apps.<domain>`, or your
-   own domain with a Let's Encrypt certificate.
+3. Add a database: a Postgres of its own for the environment. Apps reach it through the variables
+   Oxarium injects (`DATABASE_URL`). It has no port on the internet; from your own machine you
+   reach it with `oxa db tunnel`.
+4. Deploy a service from an image. It gets `https://<service>-<project>.apps.<domain>`, or your own
+   domain with a Let's Encrypt certificate.
 
 ## The `oxa` command line
 
@@ -19,10 +20,11 @@ Create an API token in the console, then:
 export OXA_API_URL=https://console.<domain>
 oxa login                           # stores the token (read without echo)
 oxa link                            # links the current directory to a project and environment
-oxa deploy                          # build and deploy the current directory
+oxa deploy --image web=ghcr.io/you/web@sha256:…   # the service `web` runs this image
 oxa vars set KEY                    # the value is read from stdin or a hidden prompt
 oxa db info                         # status, size, connection details, backup window
 oxa db backups                      # retained backups and the restore window
+oxa db tunnel                       # psql or a migration tool on your machine, through the console
 oxa mcp                             # MCP server for AI agents
 ```
 
