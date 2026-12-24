@@ -17,7 +17,7 @@ cd "$work"
 export ADMIN_PASSWORD_FILE="$work/admin-password" TOTP_SECRET_FILE="$work/totp-secret" BROWSER_DIR="$work/browser"
 if [ "$part" = first-hour ]; then
   oxa=$(find parts/cli -type f -name 'oxa-*-x86_64-unknown-linux-musl' | head -n 1)
-  [ -n "$oxa" ] || { echo "no oxa in the CLI's dry run" >&2; exit 1; }
+  [ -n "$oxa" ] || { echo "no oxa in parts/cli" >&2; exit 1; }
   rm -rf laptop
   OXA="$work/$oxa" APP_DIR="$repo/tests/one-server/first-hour-app" CA="$work/ca.pem" LAPTOP_DIR="$work/laptop" \
     node "$repo/tests/one-server/first-hour.mjs" "console/$part"

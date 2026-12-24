@@ -25,7 +25,7 @@ results=registry/results.jsonl
 note() { jq -cn "$@" >> "$results"; }   # one result per line, for registry.json
 
 oxa=$(find parts/cli -type f -name 'oxa-*-x86_64-unknown-linux-musl' | head -n 1)
-[ -n "$oxa" ] || { echo "no oxa in the CLI's dry run" >&2; exit 1; }
+[ -n "$oxa" ] || { echo "no oxa in parts/cli" >&2; exit 1; }
 chmod +x "$oxa"
 echo "$("$oxa" --version)"
 

@@ -12,8 +12,8 @@
 #   tests/one-server/parts.sh WORKDIR
 #   env: RUN_BACKEND RUN_NODE RUN_ROUTER RUN_HTTP_ROUTER RUN_DASHBOARD RUN_CLI (run ids; empty: the
 #        newest successful dry run on main; RUN_CLI=none: without `oxa`), GH_TOKEN (read-only).
-#        PUBLISHED (a version): that release comes from GitHub and GHCR, so nothing is gathered; only
-#        the registry runs, for the test's own app.
+#        PUBLISHED (a version): that release comes from GitHub and GHCR, so only its `oxa` is gathered,
+#        by the line of its page; and the registry runs, for the test's own app.
 #        PARTS_BRANCH: the newest successful dry run on this branch where a repository has one, else main.
 #        RELEASE_VERSION: the version of the package (default 0.0.0-one-server).
 # Writes WORKDIR/dist (the release as GitHub would serve it: its package, install.sh and SHA256SUMS)
@@ -29,7 +29,14 @@ cd "$work"
 REGISTRY_IMAGE=registry:3@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
 docker run -d --name one-server-registry --restart no -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE" >/dev/null
 if [ -n "${PUBLISHED:-}" ]; then
-  jq -n --arg v "$PUBLISHED" '{published: $v, page: ("https://github.com/oxarium/oxarium/releases/tag/v" + $v)}' | tee parts.json
+  # Each part of a release may have a version of its own.
+  cli=$(sed -n 's/^cli=//p' "$here/../../release/components/$PUBLISHED" 2>/dev/null || true)
+  cli=${cli:-$PUBLISHED}
+  curl -fsSL --retry 5 --retry-all-errors "https://github.com/oxarium/cli/releases/download/v$cli/install.sh" |
+    OXA_INSTALL_DIR="$PWD/parts/cli" sh
+  mv parts/cli/oxa "parts/cli/oxa-$cli-x86_64-unknown-linux-musl"
+  jq -n --arg v "$PUBLISHED" --arg cli "$cli" \
+    '{published: $v, page: ("https://github.com/oxarium/oxarium/releases/tag/v" + $v), oxa: $cli}' | tee parts.json
   exit 0
 fi
 

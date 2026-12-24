@@ -420,14 +420,8 @@ vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-before-resta
 
 if only_enter; then
   echo "== the bucket that comes later: from the runner, with oxa"
-  if [ -n "${PUBLISHED:-}" ]; then   # as its page says, each part with a version of its own
-    oxa_version=$(sed -n 's/^cli=//p' "$repo/release/components/$version")
-    curl -fsSL "https://github.com/oxarium/cli/releases/download/v${oxa_version:-$version}/install.sh" | OXA_INSTALL_DIR="$work/laptop-bin" sh
-    oxa=laptop-bin/oxa
-  else
-    oxa=$(find parts/cli -type f -name 'oxa-*-x86_64-unknown-linux-musl' | head -n 1)
-    chmod +x "$oxa"
-  fi
+  oxa=$(find parts/cli -type f -name 'oxa-*-x86_64-unknown-linux-musl' | head -n 1)
+  chmod +x "$oxa"
   vm 'sudo cat /usr/local/sbin/oxarium-install' > installer.sh
   "$repo/tests/recover/bucket.sh" "$work" "$work/installer.sh"
   later=true
