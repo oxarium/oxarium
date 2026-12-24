@@ -167,11 +167,12 @@ def setup(state_path):
 
     wait("deployment", live, seconds=900)
     owner.call("PATCH", f"/v1/projects/{project['id']}/analytics/settings", {"enabled": True})
-    # End-user sign-in for the workspace's apps: open sign-up, an emailed code.
+    # End-user sign-in for the workspace's apps: open sign-up, an emailed code; the comparisons
+    # (speed.py) also sign in with a password.
     owner.call(
         "PUT",
         f"/v1/workspaces/{workspace}/auth",
-        {"enabled": True, "signup": "open", "methods": {"email_code": True}},
+        {"enabled": True, "signup": "open", "methods": {"email_code": True, "password": True}},
     )
     wait(
         "sign-in",
