@@ -81,6 +81,10 @@ vm "curl -fsSL $site/releases/download/v$FROM_VERSION/install.sh | sudo env OXAR
 echo "$FROM_VERSION installed on the first machine in $(since "$start") s"
 vm 'sudo cat /etc/oxarium/tls/ca.pem' > ca.pem
 mail_to_files
+# A server installed from 0.1.0-rc.3 on has its private ranges among its settings. These are the ones every
+# server without such a network takes: they are in the backup, and must not come back onto the second machine.
+vm "sudo sh -c 'grep -q ^FLEET_OVERLAY_CIDR= /etc/oxarium/backend.env ||
+  printf \"FLEET_OVERLAY_CIDR=10.90.0.0/16\nFLEET_INSTANCE_CIDR=10.96.0.0/12\n\" >> /etc/oxarium/backend.env'"
 vm 'sudo systemctl restart oxarium-backend'
 names 127.0.0.1
 for _ in $(seq 1 60); do curl -fsS --cacert ca.pem "https://console.$DOMAIN/healthz" >/dev/null 2>&1 && break; sleep 2; done
@@ -184,6 +188,7 @@ scp -q -i b/key -P 2223 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/n
   recovery.key wrong.key bucket.secret debian@127.0.0.1:/tmp/
 other 'sudo install -m 0600 /tmp/recovery.key /tmp/wrong.key /root/one-server/ &&
   sudo install -m 0600 /tmp/bucket.secret /root/one-server/s3-secret && rm -f /tmp/recovery.key /tmp/wrong.key /tmp/bucket.secret'
+(cd b && SSH_PORT=2223 && . "$repo/tests/one-server/common.sh" && private_net)
 left_b() { (cd b && SSH_PORT=2223 && . "$repo/tests/one-server/common.sh" && left); }
 restore_cmd() { # key file on the machine
   echo "sudo env OXARIUM_RELEASES_URL=$url OXARIUM_RECOVERY_KEY_FILE=/root/one-server/$1 $s3_env \
@@ -235,6 +240,11 @@ result "restore from the bucket and the key" "$ok" \
 CA="$work/b/ca.pem" SSH_KEY="$work/b/key" SSH_PORT=2223 py restored state.json "$out/restored.json" && ok=true || ok=false
 result "after the restore: rows, end user, old refresh token, admin, old console session refused, secret" "$ok" \
   "$(jq -c . "$out/restored.json" 2>/dev/null || echo '{}')"
+
+ranges=$(other "sudo sed -n 's/^FLEET_[A-Z]*_CIDR=//p' /etc/oxarium/backend.env | tr '\n' ' '" || true)
+other 'ping -c 1 -W 5 10.90.0.1 >/dev/null' || ranges+="10.90.0.1 does not answer"
+[ "$ranges" = "10.190.0.0/16 10.208.0.0/12 " ] && ok=true || ok=false
+result "the restored server keeps clear of its own provider's private network" "$ok" "$(jq -nc --arg r "$ranges" '{ranges: $r}')"
 
 # --- the old server starts again beside the new one ------------------------------------------------
 mv lost/disk.qcow2 disk.qcow2

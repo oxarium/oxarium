@@ -176,38 +176,7 @@ wall_stands() { # the owner's firewall is on and still refuses what it does not 
     nftables) vm 'sudo nft list chain inet filter input' | grep -o 'policy drop' ;;
   esac
 }
-if has private-net; then
-  # This server is 10.90.0.9 there and another machine 10.90.0.1 (a network namespace), the address that
-  # the platform's own network takes first. The network comes back with every start of the machine.
-  vm 'sudo sh -s' <<'NET'
-set -e
-cat > /root/one-server/private-net.sh <<'SH'
-#!/bin/sh
-set -e
-ip netns add neighbour
-ip link add priv0 type veth peer name eth0 netns neighbour
-ip addr add 10.90.0.9/16 dev priv0
-ip link set priv0 up
-ip -n neighbour addr add 10.90.0.1/16 dev eth0
-ip -n neighbour link set eth0 up
-SH
-chmod 0755 /root/one-server/private-net.sh
-cat > /etc/systemd/system/one-server-private-net.service <<'UNIT'
-[Unit]
-Description=The provider's private network of this test
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/root/one-server/private-net.sh
-[Install]
-WantedBy=multi-user.target
-UNIT
-systemctl daemon-reload
-systemctl enable --quiet --now one-server-private-net.service
-sleep 1
-ping -c 1 -W 5 10.90.0.1 >/dev/null && echo "a private network 10.90.0.0/16, its other machine answers"
-NET
-fi
+if has private-net; then private_net; fi
 
 # What a person runs, over ssh with a terminal. OXARIUM_RELEASES_URL points install.sh at this run's
 # release; a published one is installed by the line of its page. The options after the second `--` go

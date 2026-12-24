@@ -23,10 +23,12 @@ pushed branch where a repository has one, else main), versioned `<from_version>-
    `backend.env` and `node.env`, the units, what listens).
 3. The key is read as somebody writes it down, a last backup is made, the machine is killed (no shutdown) and its
    disk is taken away.
-4. On the second machine `sh install.sh restore --yes` is refused, leaving nothing, with a wrong key and with one
-   changed byte in the newest object. Then the restore, timed from its start to the app's first answer and to its
-   first answer with all its rows and its secret. Checked after it: rows (count and checksum), the end user signs
-   in and the old refresh token refreshes, the admin signs in, the old console session is refused, the secret.
+4. The second machine has a provider's private network in 10.90.0.0/16, where the first one's platform had its own:
+   the restored server has to take other ranges than the backup's. On it `sh install.sh restore --yes` is refused,
+   leaving nothing, with a wrong key and with one changed byte in the newest object. Then the restore, timed from
+   its start to the app's first answer and to its first answer with all its rows and its secret. Checked after it:
+   rows (count and checksum), the end user signs in and the old refresh token refreshes, the admin signs in, the
+   old console session is refused, the secret.
 5. The first machine starts again from its disk beside the second: within 10 minutes it finds that it is
    superseded, and it writes no backup after that.
 

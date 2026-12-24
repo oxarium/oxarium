@@ -8,6 +8,7 @@
 #   trust_releases DIR  the machine trusts the release server that serve_release in DIR started, and keeps
 #                       install.sh and the admin's password as serve_release does (a second machine)
 #   mail_to_files       the control plane writes mail to files on the machine instead of sending it
+#   private_net         the machine gets a provider's private network where the platform's would be
 #   left                what of Oxarium is on the machine, one line each (nothing after a refused install)
 #
 # env: DOMAIN, MAIL_DIR (mail_to_files); SSH_PORT (2222; 2223 for the second machine of vm.sh)
@@ -76,6 +77,39 @@ published() { # version
 mail_to_files() {
   vm "sudo sh -c 'grep -q ^MAIL_DIR= /etc/oxarium/backend.env ||
     printf \"MAIL_DIR=%s\nMAIL_FROM=no-reply@%s\n\" \"$MAIL_DIR\" \"$DOMAIN\" >> /etc/oxarium/backend.env'"
+}
+
+# This server is 10.90.0.9 there and another machine 10.90.0.1 (a network namespace), the address that
+# the platform's own network takes first. The network comes back with every start of the machine.
+private_net() {
+  vm 'sudo sh -s' <<'NET'
+set -e
+cat > /root/one-server/private-net.sh <<'SH'
+#!/bin/sh
+set -e
+ip netns add neighbour
+ip link add priv0 type veth peer name eth0 netns neighbour
+ip addr add 10.90.0.9/16 dev priv0
+ip link set priv0 up
+ip -n neighbour addr add 10.90.0.1/16 dev eth0
+ip -n neighbour link set eth0 up
+SH
+chmod 0755 /root/one-server/private-net.sh
+cat > /etc/systemd/system/one-server-private-net.service <<'UNIT'
+[Unit]
+Description=The provider's private network of this test
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/root/one-server/private-net.sh
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --quiet --now one-server-private-net.service
+sleep 1
+ping -c 1 -W 5 10.90.0.1 >/dev/null && echo "a private network 10.90.0.0/16, its other machine answers"
+NET
 }
 
 # Nothing of Oxarium on the machine: no unit, no user, no directory. Each line printed is one thing.
