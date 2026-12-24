@@ -42,6 +42,21 @@ python3 tests/compare/charts.py platforms docs/images compare-*/result.json
 python3 tests/compare/charts.py server docs/images one-server-*/result.json
 ```
 
+## By speed, against self-hosted Supabase
+
+The [compare-speed](../../.github/workflows/compare-speed.yml) workflow asks Oxarium and self-hosted Supabase the same
+questions, with the requests that supabase-js sends (`speed.sh`, `speed.py`):
+
+1. Two virtual machines of the same size (4 GiB, 2 vCPUs) on one runner. Oxarium is installed on one, Supabase on
+   the other as its documentation says, with its defaults.
+2. They take turns: while one is measured, the other's processors are stopped. A slow minute of the runner meets both.
+3. Each call runs in a loop with 10, 60 and 600 clients (sign-in with 1 and 10), three rounds, 10 seconds each. The
+   report has answers per second, p50, p95, p99 and the processor time that the whole machine used for each answer.
+
+Read it with two things in mind. Oxarium answers over HTTPS and Supabase's setup has no TLS of its own, so its lines leave
+that cost out. And Supabase is measured twice: through the gateway that its users call, and straight at its sign-in
+service with everything else but the database paused.
+
 ## Repeat it
 
 With write access to a fork: *Actions → compare → Run workflow*. `platforms` and `rounds` are JSON lists, for example
