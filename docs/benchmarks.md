@@ -105,6 +105,30 @@ Measured on 24 December 2026: Coolify 4.7.13, Dokploy 0.31.13, CapRover 1.17.0, 
 day, a few commits before v0.1.0-rc.2. [How it is measured](../tests/compare/README.md), [the run](https://github.com/oxarium/oxarium/actions/runs/51516090311) with every image and
 its version, and [the one of Oxarium](https://github.com/oxarium/oxarium/actions/runs/51550340777). Is something unfair? Please open an issue.
 
+### Sign-in calls, next to Supabase
+
+The same requests, as `supabase-js` sends them, to Oxarium and to self-hosted Supabase on two equal machines: Debian 13, 4 GB of memory, 2 vCPUs. They
+take turns on one runner, and the processors of the one that waits are stopped. Each cell is the median of three rounds of 10 seconds: answers per second,
+then the median and the 99th percentile of the latency in milliseconds. None was refused.
+
+| | Clients | Oxarium | Supabase | Supabase without its gateway |
+| --- | ---: | ---: | ---: | ---: |
+| Who is this user? (`getUser`) | 10 | 2,361 · 4.1 / 7.1 | 911 · 10 / 29 | 1,352 · 7.1 / 17 |
+| | 60 | 2,355 · 25 / 31 | 910 · 62 / 151 | 1,355 · 42 / 94 |
+| | 600 | 2,161 · 270 / 287 | 875 · 623 / 1,518 | 1,294 · 427 / 1,029 |
+| Renew a session | 10 | 784 · 12 / 22 | 241 · 39 / 91 | 299 · 32 / 71 |
+| | 60 | 755 · 75 / 109 | 239 · 237 / 495 | 291 · 195 / 388 |
+| | 600 | 744 · 782 / 850 | 235 · 2,107 / 4,712 | 290 · 1,777 / 3,888 |
+| Sign in with a password | 1 | 53 · 19 / 22 | 13 · 78 / 98 | 13 · 76 / 87 |
+| | 10 | 101 · 98 / 123 | 23 · 401 / 809 | 25 · 381 / 696 |
+
+Oxarium answers over HTTPS here. Supabase's setup has no TLS of its own, so its numbers leave that cost out. The last column goes straight to its
+sign-in service, with everything but the database paused. A password sign-in is mostly the check of one hash, Argon2id (7 MiB, five passes) here and bcrypt
+(cost 10) there: that line compares two choices more than two programs.
+
+Measured on 24 December 2026 with Supabase Auth 2.200.0 and the parts of v0.1.0-rc.2, the node agent a few commits older. [How it is
+measured](../tests/compare/README.md#by-speed-against-self-hosted-supabase), [the run](https://github.com/oxarium/oxarium/actions/runs/51566584584).
+
 ## Installing
 
 The published v0.1.0-rc.2, installed by the line of its release page on a fresh machine with 1 GB of memory and 2 vCPU, everything from the
