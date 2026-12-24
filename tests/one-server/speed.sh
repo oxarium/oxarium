@@ -54,6 +54,9 @@ python3 -I -B "$here/speed.py" run state.json speed/compare.json speed/speed.jso
 python3 -I -B "$here/speed.py" report speed/compare.json speed/speed.jsonl > speed/speed.md || true
 { cat machine.txt; jq -c 'del(.images)' parts.json; } > speed/machine.txt
 if [ "$status" != 0 ]; then
-  vm 'sudo journalctl --no-pager -n 150 -u oxarium-backend; sudo journalctl --no-pager -k | tail -n 40' > services.log 2>&1 || true
+  vm 'sudo sh -c "tail -n 60 /var/log/oxarium-node/*.log; journalctl --no-pager -n 150 -u oxarium-node;
+    journalctl --no-pager -n 4000 -u oxarium-backend | grep -v \"request completed\" | tail -n 150;
+    ss -ltnp; for d in /sys/fs/cgroup/oxarium/*/; do echo \"\$d \$(cat \$d/cgroup.procs | tr \"\\n\" \" \")\"; done;
+    nft list ruleset; journalctl --no-pager -k | grep -v nf_conntrack | tail -n 40"' > services.log 2>&1 || true
 fi
 exit "$status"
