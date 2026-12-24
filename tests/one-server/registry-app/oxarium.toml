@@ -1,11 +1,6 @@
+# One service: a 1 GB server with the measured site (a service and a database) has room for one more
+# service of 256 MiB next to this project's database. Inside the project it is also web.internal.
 [services.web]
 kind = "web"
 builder = "dockerfile"
 port = 8080
-
-# Reached only as api.internal: what an app may call inside its project.
-[services.api]
-kind = "api"
-builder = "dockerfile"
-port = 8080
-public = false

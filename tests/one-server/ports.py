@@ -6,9 +6,9 @@
     ports.py udp LISTENERS.txt GREPPABLE...   from outside no UDP port of ours may be open
     ports.py targets LISTENERS.txt ADDRESS    what the app's sandbox tries: every listening TCP port
                                               of the machine on ADDRESS and on its gateway, the named
-                                              services, the metadata address, its database, api.internal
+                                              services, the metadata address, its database, web.internal
     ports.py probes PROBES.json               from inside the sandbox only the database's router and
-                                              api.internal may answer
+                                              web.internal may answer
     ports.py scan GREPPABLE... --edge ADDRESS from outside only 22, 80 and 443 may be open, and 443 is
                                               on ADDRESS
 
@@ -95,17 +95,17 @@ def udp(path, scans):
 def targets(path, address):
     ports = {p for n, _, p, _ in listeners(path) if n == "tcp"} | NAMED
     tried = [f"{h}:{p}" for p in sorted(ports) for h in (address, "gateway")]
-    tried += ["169.254.169.254:80", "db", "api.internal:80"]
+    tried += ["169.254.169.254:80", "db", "web.internal:80"]
     print(",".join(tried))
 
 
 def probes(path):
     said = json.load(open(path))
     # What may answer: the database's router and the project's own service, at the addresses they resolve to.
-    allowed = {said.get("db", ["", ""])[0], said.get("api.internal:80", ["", ""])[0]}
+    allowed = {said.get("db", ["", ""])[0], said.get("web.internal:80", ["", ""])[0]}
     wrong = []
     for target, (address, result) in sorted(said.items()):
-        expected = "open" if target in ("db", "api.internal:80") else "may answer" if address in allowed else "not open"
+        expected = "open" if target in ("db", "web.internal:80") else "may answer" if address in allowed else "not open"
         ok = result == "open" if expected == "open" else (result != "open" or address in allowed)
         print(f"{'ok  ' if ok else 'FAIL'} {target:28} {address:28} {result} (expected {expected})")
         if not ok:

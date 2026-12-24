@@ -2,7 +2,7 @@
 # What listens where (self-host.md), after registry.sh, with an app, its database and the registry in use:
 # the machine's listening sockets; every TCP port of the machine's addresses scanned from the runner, where
 # only 22, 80 and 443 may be open, and its UDP sockets on wide addresses, none of ours open; from inside the
-# app's sandbox, only its database's router and api.internal may answer. Results in ports/.
+# app's sandbox, only its database's router and web.internal may answer. Results in ports/.
 #
 #   tests/one-server/ports.sh WORKDIR REPO_ROOT
 #   env: DOMAIN; the machine's second network card (vm.sh, SCAN_NET): the runner reaches the machine's

@@ -206,7 +206,8 @@ Then, with an app, its database and the registry in use (`ports.sh`, `ports.py`)
   none of Oxarium's may be `open`. WireGuard's 51820 looks `open|filtered`: it answers no stranger;
 - from inside the app's sandbox, every listening TCP port of the machine on its address and on the
   sandbox's gateway, the services the gate names (8080, 8081, 5432, 5050, 3903, 8443) and
-  169.254.169.254: none may answer, except the database's router and `api.internal`, which must.
+  169.254.169.254: none may answer, except the database's router and `web.internal` (the app
+  itself, through the internal listener), which must.
 
 Results: `ports/`. A wrong answer ends the run red.
 
