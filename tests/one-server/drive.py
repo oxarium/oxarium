@@ -34,11 +34,14 @@ edge only (with the installer's own CA; nothing is fetched without checking the 
                                  as a user sees it after a restart of the machine: the owner asks
                                  for a full backup of the site's database, which must be listed with
                                  an end after SINCE (epoch seconds) within 120 s; prints the result
+  drive.py code ADDRESS SINCE    for supabase.mjs: the code of the newest mail to ADDRESS written after
+                                 SINCE (epoch milliseconds), or nothing
 
 env: DOMAIN, CONSOLE (the console's host; console.DOMAIN unless set), ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA (the installer's ca.pem), APP_IMAGE
 (the web app as 10.0.2.2:5000/...@sha256:...), SSH_KEY (the machine's throwaway key), MAIL_DIR
 (on the machine), CONTAINERD_IDLE_STOP (seconds, 0 = off). STATE.json holds the run's secrets (the token, the TOTP secret); it stays on
-the runner and is not part of the artifact. Neither secrets, codes nor tokens are printed.
+the runner and is not part of the artifact. Neither secrets, codes nor tokens are printed (but for
+`code`, whose caller keeps it to itself).
 """
 import base64
 import datetime
@@ -614,6 +617,8 @@ def main():
         visitor(sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == "backup":
         backup(sys.argv[2], int(sys.argv[3]))
+    elif len(sys.argv) == 4 and sys.argv[1] == "code":
+        print(newest_code(sys.argv[2], int(sys.argv[3])) or "")
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)

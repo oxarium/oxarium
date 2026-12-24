@@ -382,6 +382,8 @@ app_logs() { # when: what the app prints is in the console's logs, wherever the 
 }
 checks "after the install"
 only_enter || app_logs "after the install"   # without a bucket there are none yet (later.py)
+echo "== supabase-js in a page of the app"
+browser supabase "supabase-js in a page of the app: sign up, sign in, change the user, sign out"
 if [ "$wall" = nftables ]; then
   # A reload begins with `flush ruleset`, which deletes the platform's rules too: they have to be back.
   vm 'sudo systemctl reload nftables'
