@@ -83,6 +83,7 @@ jobs:
           RUN_ROUTER: ${{ inputs.router_run }}
           RUN_HTTP_ROUTER: ${{ inputs.http_router_run }}
           RUN_DASHBOARD: ${{ inputs.dashboard_run }}
+          RUN_CLI: none
         run: tests/one-server/parts.sh "$WORK"
 
       - name: Install, leave alone, measure

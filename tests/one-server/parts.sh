@@ -11,7 +11,7 @@
 #
 #   tests/one-server/parts.sh WORKDIR
 #   env: RUN_BACKEND RUN_NODE RUN_ROUTER RUN_HTTP_ROUTER RUN_DASHBOARD RUN_CLI (run ids; empty: the
-#        newest successful dry run on main), GH_TOKEN (read-only).
+#        newest successful dry run on main; RUN_CLI=none: without `oxa`), GH_TOKEN (read-only).
 # Writes WORKDIR/dist (the release as GitHub would serve it: its package, install.sh and SHA256SUMS)
 # and WORKDIR/parts.json.
 set -euo pipefail
@@ -48,7 +48,7 @@ fetch router "${RUN_ROUTER:-}"
 fetch http-router "${RUN_HTTP_ROUTER:-}"
 fetch dashboard "${RUN_DASHBOARD:-}"
 # `oxa`, for the registry's part (registry.sh): it pushes from the runner as a user does.
-fetch cli "${RUN_CLI:-}"
+[ "${RUN_CLI:-}" = none ] || fetch cli "${RUN_CLI:-}"
 
 one() { # glob: exactly one file
   local found=()
