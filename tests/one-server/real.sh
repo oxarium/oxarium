@@ -4,11 +4,14 @@
 # and the answers typed into install.sh's questions through a terminal.
 #
 #   tests/one-server/real.sh WORKDIR REPO_ROOT
-#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, NET_MTU (the machine's packet size, empty = 1500)
+#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, NET_MTU (the machine's packet size, empty = 1500),
+#        DNS_LATE (true: the names lead nowhere until the install is over)
 #
 # - The CA: Pebble and pebble-challtestsrv on the runner (host network). challtestsrv answers DNS on
 #   127.0.0.1:8053 with 127.0.0.1 for every name, which is where the machine's port 80 is forwarded, so
-#   Pebble's HTTP-01 reaches the machine's edge. Pebble's own HTTPS has a certificate of a throwaway CA
+#   Pebble's HTTP-01 reaches the machine's edge. With DNS_LATE it first says 127.0.0.2, where nobody
+#   listens, as a DNS record that is not right yet: the installer has to say that there is no
+#   certificate and why, and `oxarium-install certificates --retry` has to bring it once the name is right. Pebble's own HTTPS has a certificate of a throwaway CA
 #   of this run, which the installer gets with --acme-ca-file; the machine reaches Pebble as 10.0.2.2.
 # - The machine before the install: LANG=de_DE.UTF-8 in /etc/default/locale (not generated), the
 #   installer started with LC_CTYPE=UTF-8; ufw installed, SSH allowed, enabled.
@@ -51,8 +54,10 @@ cat > pebble/config.json <<'JSON'
   "ocspResponderURL": "", "externalAccountBindingRequired": false}}
 JSON
 chmod 0644 pebble/cert.pem pebble/key.pem pebble/config.json   # read by the container's user; a throwaway key
+leads_to=127.0.0.1
+[ "${DNS_LATE:-false}" != true ] || leads_to=127.0.0.2
 docker run -d --name one-server-challtestsrv --network host "$CHALLTESTSRV" \
-  -dns01 127.0.0.1:8053 -defaultIPv4 127.0.0.1 -defaultIPv6 "" -management 127.0.0.1:8055 \
+  -dnsserver 127.0.0.1:8053 -defaultIPv4 "$leads_to" -defaultIPv6 "" -management 127.0.0.1:8055 \
   -http01 "" -https01 "" -tlsalpn01 "" -doh "" >/dev/null
 # Pebble's nonce rejections stay on: a client has to retry them.
 docker run -d --name one-server-pebble --network host -e PEBBLE_VA_NOSLEEP=1 -v "$work/pebble:/pebble:ro" \
@@ -65,6 +70,14 @@ if ! curl -fsS -o /dev/null --cacert pebble/ca.pem https://127.0.0.1:14000/dir; 
   exit 1
 fi
 echo "Pebble answers at https://10.0.2.2:14000/dir for the machine"
+says=""
+for _ in $(seq 1 15); do says=$(python3 -I -B "$here/real.py" dns "console.$DOMAIN" 2>/dev/null) && break; sleep 1; done
+if [ "$says" != "$leads_to" ]; then
+  docker logs one-server-challtestsrv 2>&1 | tail -n 20
+  echo "::error::the run's DNS server says '$says' for console.$DOMAIN, not $leads_to"
+  exit 1
+fi
+echo "console.$DOMAIN leads to $says"
 
 echo "== the machine before the install"
 scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
@@ -143,8 +156,14 @@ echo "installed in $seconds s; its last lines:"
 grep -v '^[[:space:]]*$' real/install.txt | tail -n 12
 grep -q "waiting for another apt to finish" real/install.txt && waited=true || waited=false
 note --argjson ok "$waited" '{test: "it waits for another apt and says so", ok: $ok}'
-grep -q "console.$DOMAIN has its certificate" real/install.txt && named=true || named=false
-note --argjson ok "$named" --argjson s "$seconds" '{test: "the installer says the console has its certificate", ok: $ok, install_seconds: $s}'
+if [ "$leads_to" = 127.0.0.1 ]; then
+  grep -q "console.$DOMAIN has its certificate" real/install.txt && named=true || named=false
+  note --argjson ok "$named" --argjson s "$seconds" '{test: "the installer says the console has its certificate", ok: $ok, install_seconds: $s}'
+else
+  grep -q "no certificate yet for console.$DOMAIN: .*connection refused" real/install.txt && named=true || named=false
+  note --argjson ok "$named" --argjson s "$seconds" \
+    '{test: "the names lead nowhere: installed all the same, the installer says that there is no certificate yet and why", ok: $ok, install_seconds: $s}'
+fi
 
 # The certificates are checked against Pebble's root, the edge's other names against the installer's CA.
 curl -fsS --cacert pebble/ca.pem https://127.0.0.1:15000/roots/0 > pebble-root.pem
@@ -174,7 +193,15 @@ check_cert() { # what name seconds since
   note --arg what "$1" --arg name "$2" --argjson ok "$ok" --argjson s "$took" \
     '{test: ("the certificate of " + $what + " verifies against Pebble'"'"'s root and names exactly it"), ok: $ok, name: $name, seconds: $s}'
 }
-check_cert "the console" "console.$DOMAIN" 30 "$start"
+if [ "$leads_to" = 127.0.0.1 ]; then
+  check_cert "the console" "console.$DOMAIN" 30 "$start"
+else
+  echo "== the DNS record is right now"
+  curl -fsS -d '{"ip":"127.0.0.1"}' http://127.0.0.1:8055/set-default-ipv4
+  start=$(date +%s)
+  vm 'sudo oxarium-install certificates --retry' 2>&1 | tee real/retry.txt
+  check_cert "the console after certificates --retry" "console.$DOMAIN" 90 "$start"
+fi
 
 # The site (site.sh), with mail to files as in the gate.
 mail_to_files

@@ -262,6 +262,10 @@ platform's database is `UTF8` with `C.UTF-8`; ufw stays on. After a restart of t
 again. Results in `real/` with the installer's output; the summary has how long each certificate
 took.
 
+With the input `dns_late` too, the names lead nowhere until the install is over, as a DNS record that is not right yet. The
+install has to finish all the same and say that there is no certificate and why; then the names are put right, and
+`oxarium-install certificates --retry`, as its last lines say, has to bring the console's within 90 s.
+
 ## Comparing by speed
 
 With the input `compare` the run measures no memory phases. It compares variants of the installed

@@ -9,6 +9,8 @@
         exits with the installer's exit code.
   real.py signin-host STATE.json
         prints the first workspace's sign-in host (<slug>.auth.<domain>)
+  real.py dns NAME
+        prints the IPv4 address that the run's DNS server (127.0.0.1:8053) gives for NAME
 
 env: DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD_FILE (and for signin-host as drive.py: CA)
 """
@@ -95,11 +97,33 @@ def signin_host(state_path):
     print(f"{slug}.auth.{drive.DOMAIN}")
 
 
+def dns(name):
+    import socket
+    import struct
+
+    labels = b"".join(bytes([len(label)]) + label.encode() for label in name.split("."))
+    query = struct.pack(">6H", 1, 0x0100, 1, 0, 0, 0) + labels + b"\0" + struct.pack(">2H", 1, 1)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(2)
+        s.sendto(query, ("127.0.0.1", 8053))
+        answer = s.recv(512)
+    # After the header and the question: the first answer's name (labels, or a pointer), ten bytes, its data.
+    at = 12 + len(labels) + 1 + 4
+    while at < len(answer) and 0 < answer[at] < 192:
+        at += answer[at] + 1
+    at += 2 if at < len(answer) and answer[at] else 1
+    if struct.unpack(">H", answer[6:8])[0] < 1 or answer[at : at + 2] != b"\0\1":
+        sys.exit(f"no address for {name}")
+    print(".".join(map(str, answer[at + 10 : at + 14])))
+
+
 def main():
     if len(sys.argv) >= 6 and sys.argv[1] == "install" and sys.argv[4] == "--":
         install(sys.argv[2], sys.argv[3], sys.argv[5:])
     elif len(sys.argv) == 3 and sys.argv[1] == "signin-host":
         signin_host(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "dns":
+        dns(sys.argv[2])
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)

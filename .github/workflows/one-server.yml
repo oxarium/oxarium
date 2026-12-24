@@ -83,6 +83,10 @@ on:
         description: "Instead of the gate and the memory phases, the install as a person does it: Let's Encrypt (Pebble), ufw, busy apt, a broken locale, typed answers"
         type: boolean
         default: false
+      dns_late:
+        description: "With `real`: the names lead nowhere until the install is over, then oxarium-install certificates --retry"
+        type: boolean
+        default: false
       profile_functions:
         description: "The backend run was built with profile_generate: keep which of its functions ran (for oxarium/backend's hot-functions; no measurement)"
         type: boolean
@@ -108,6 +112,7 @@ jobs:
       CPUS: ${{ inputs.cpus || '2' }}
       OS: ${{ inputs.os || 'debian13' }}
       NET_MTU: ${{ inputs.mtu }}
+      DNS_LATE: ${{ inputs.dns_late }}
       STATEMENT_CACHE: ${{ inputs.statement_cache }}
       DROP_CODE: ${{ inputs.drop_code || '0' }}
       DB_CONNECTIONS: ${{ inputs.db_connections }}
