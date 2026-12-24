@@ -203,7 +203,7 @@ urlencode() {
 dns_check() { # domain
   own=$(ip -o addr show scope global 2>/dev/null | awk '{sub("/.*", "", $4); print $4}' | tr '\n' ' ')
   probe=check-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
-  bad=0
+  bad=0 proxied=0
   for h in "console.$1" "$probe.apps.$1" "$probe.auth.$1"; do
     got=$(getent ahosts "$h" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ')
     shown=$(printf '%s' "$h" | sed "s/^$probe\./*./")
@@ -214,9 +214,15 @@ dns_check() { # domain
       for a in $got; do case " $own " in *" $a "*) match=yes ;; esac; done
       outln "  $shown -> $got$([ $match = yes ] && echo '(this server)')"
       [ $match = yes ] || bad=2
+      case " $got" in
+        *" 104."1[6-9].* | *" 104.2"[0-7].* | *" 172.6"[4-9].* | *" 172.7"[01].* | *" 188.114."* | *" 2606:4700:"*) proxied=1 ;;
+      esac
     fi
   done
-  if [ $bad = 1 ]; then
+  if [ $proxied = 1 ]; then
+    outln "  That is Cloudflare's proxy. Set these records to 'DNS only' (the grey cloud): its free"
+    outln "  certificate covers one level of names, not *.apps.$1 and *.auth.$1."
+  elif [ $bad = 1 ]; then
     outln "  Add DNS records for console.$1, *.apps.$1 and *.auth.$1 pointing at this server."
     outln "  You can install now; certificates are issued once the names resolve."
   elif [ $bad = 2 ]; then
