@@ -15,13 +15,15 @@ COMPARE.json (every key but `variants` has a default):
                 {"name": "CPU shared, not capped", "cpu_caps": false},
                 {"name": "edge not tracked", "track_edge": false},
                 {"name": "a larger table", "sysctl": {"net.netfilter.nf_conntrack_max": 65536}},
-                {"name": "a cache of 2 GiB", "db_memory_mb": 2048}]}
+                {"name": "a cache of 2 GiB", "db_memory_mb": 2048},
+                {"name": "huge pages", "huge_pages": "always"}]}
 The first variant is the one the others are compared with. `env` goes to the control plane, `postgres`
 to the control plane's own Postgres. `cpu_caps: false` takes the CPU caps off the agent's containers
 (both routers, the databases, the app) and gives the routers more weight. `track_edge: false` keeps
 the connections to ports 80 and 443 out of the firewall's table of connections. `sysctl` sets the
 machine's kernel; another variant gets the machine's own values back. `db_memory_mb` is the memory limit
-of the user databases, their cache of the disk included. A variant may name its own `workloads`.
+of the user databases, their cache of the disk included. `huge_pages` (always, madvise or never) restarts the
+whole machine with that setting of the kernel. A variant may name its own `workloads`.
 `database_scale` (beside `rounds`, default 2) is the size of `database`'s tables, 15 MB each: 45 is a
 database larger than the memory a small one gets.
 
@@ -105,6 +107,8 @@ def comparison(path):
         for name, value in v.get("sysctl", {}).items():
             if not re.fullmatch(r"net(\.[a-z0-9_]+)+", name) or not re.fullmatch(r"[0-9]+", str(value)):
                 raise SystemExit(f"{v['name']}: sysctl {name}")
+        if v.get("huge_pages", "always") not in ("always", "madvise", "never"):
+            raise SystemExit(f"{v['name']}: huge_pages")
         for key in ("cpu_caps", "track_edge"):
             if not isinstance(v.get(key, True), bool):
                 raise SystemExit(f"{v['name']}: {key}")
@@ -193,8 +197,37 @@ def settled(name):
     raise RuntimeError(f"{name}: the agent's containers keep changing")
 
 
+def reboot(mode):
+    """Restarts the machine; its kernel gives out transparent huge pages like this from the start, to every program."""
+    boot = "cat /proc/sys/kernel/random/boot_id"
+    before = machine(f"""set -eu
+echo 'w /sys/kernel/mm/transparent_hugepage/enabled - - - - {mode}' > /etc/tmpfiles.d/zz-one-server-speed.conf
+{boot}
+sync
+systemd-run -q --on-active=1 systemctl reboot
+""").stdout.strip()
+    subprocess.run([*ON_VM[:-1], "-O", "exit", ON_VM[-1]], capture_output=True)
+
+    def back():
+        try:
+            now = machine(boot, check=False, timeout=20)
+        except subprocess.TimeoutExpired:
+            return False
+        return now.returncode == 0 and now.stdout.strip() not in ("", before)
+
+    drive.wait("the machine after its restart", back, seconds=180, every=2)
+    said = machine("""set -eu
+card=$(grep -l 52:54:00:09:00:02 /sys/class/net/*/address | cut -d/ -f5)
+ip addr add 10.9.0.2/24 dev "$card" && ip link set "$card" up
+cat /sys/kernel/mm/transparent_hugepage/enabled""").stdout
+    if f"[{mode}]" not in said:
+        raise RuntimeError(f"huge pages are {said.strip()}, not {mode}")
+
+
 def switch(variant):
     """The machine runs this variant from here on: its binary, its settings, its Postgres."""
+    if variant.get("huge_pages"):
+        reboot(variant["huge_pages"])
     table_empties()  # a full table drops the first connection to the new control plane too
     env = "".join(f"{k}={v}\n" for k, v in variant.get("env", {}).items())
     settings = "".join(f"{k} = {v}\n" for k, v in variant.get("postgres", {}).items())
