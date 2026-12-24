@@ -60,21 +60,21 @@ click to the whole page:
 
 A server with 2 GB of memory and 2 vCPUs. The clients are outside it, and each asks again as soon as it has its answer. Every cell is the median of five
 rounds of 12 seconds: answers per second, then the median and the 99th percentile of the latency in milliseconds. No request was refused and
-none failed.
+none failed. The CPU time is what the whole server spent on one answer with 60 clients, kernel included.
 
-| | 10 clients | 60 clients | 600 clients |
-| --- | ---: | ---: | ---: |
-| Query for one row through the Postgres router | 28,717 · 0.3 / 1.0 | 25,937 · 2.2 / 4.4 | 21,000 · 28 / 36 |
-| API call with a token | 9,929 · 1.0 / 2.2 | 10,000 · 6.1 / 9.8 | 7,744 · 77 / 98 |
-| Who is this user? (`getUser` of `supabase-js`) | 3,977 · 2.4 / 4.7 | 3,873 · 15 / 19 | 3,423 · 173 / 184 |
-| A new HTTPS connection for every request | 2,612 · 2.0 / 4.8 | 3,494 · 11 / 21 | 2,938 · 118 / 227 |
-| Renew a session | 1,135 · 8.2 / 17 | 1,101 · 51 / 78 | 1,098 · 535 / 585 |
+| | 10 clients | 60 clients | 600 clients | CPU per answer |
+| --- | ---: | ---: | ---: | ---: |
+| Query for one row through the Postgres router | 28,717 · 0.3 / 1.0 | 25,937 · 2.2 / 4.4 | 21,000 · 28 / 36 | 0.08 ms |
+| API call with a token | 9,929 · 1.0 / 2.2 | 10,000 · 6.1 / 9.8 | 7,744 · 77 / 98 | 0.19 ms |
+| Who is this user? (`getUser` of `supabase-js`) | 3,977 · 2.4 / 4.7 | 3,873 · 15 / 19 | 3,423 · 173 / 184 | 0.50 ms |
+| A new HTTPS connection for every request | 2,612 · 2.0 / 4.8 | 3,494 · 11 / 21 | 2,938 · 118 / 227 | 0.56 ms |
+| Renew a session | 1,135 · 8.2 / 17 | 1,101 · 51 / 78 | 1,098 · 535 / 585 | 1.6 ms |
 
 Signing in with a password is slow on purpose: checking one costs about 15 ms of a core (Argon2id, 7 MiB, five passes). One client at a time gets
 59 sign-ins per second, ten get 114. With more than that at once, the server answers `503` with a time to come back rather than let them pile up.
 
 The 600 clients of the database share 20 connections to Postgres (`pgbench`, its built-in select, as the app's own login). `pgbench` runs on the
-same two vCPUs as the database, so it takes part of them for itself. Everything else goes through the HTTPS router, over connections that stay open except
+same two vCPUs as the database, so it takes part of them for itself, and its CPU time is in the 0.08 ms. Everything else goes through the HTTPS router, over connections that stay open except
 where the table says otherwise.
 
 ## Installing
