@@ -7,8 +7,8 @@
 #                 second machine takes its place under the same names, and the first one starts again beside it
 #   at its address (CONSOLE is PUBLIC_ADDRESS) installed with this build; the second machine has another address,
 #                 so its names are others too, and then it moves to a domain
-#   without a bucket (SKIPPED=1) no server is lost: the published release, whose databases, sign-in and billing stay off
-#                 when its owner skips the backups, is upgraded to this build, which has to bring them
+#   without a bucket (SKIPPED=1) no server is lost: the published release, installed by an owner who skips the backups, is
+#                 upgraded to this build. 0.1.0-rc.2 left the databases, sign-in and billing off for it: they have to come
 #
 #   tests/recover/recover.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, CONSOLE, ADMIN_EMAIL, MAIL_DIR, FROM_VERSION (the published release the first machine starts with), SKIPPED,
@@ -38,6 +38,9 @@ kept=""
 times=()
 upgrade_s=""
 skipped() { [ -n "${SKIPPED:-}" ]; }
+# 0.1.0-rc.2 had no backup of the platform and no recovery key, and nothing that needs a database without a
+# bucket: its upgrade brings all of it. Releases after it have it from their install on.
+from_rc2() { [ "$FROM_VERSION" = 0.1.0-rc.2 ]; }
 keep_log() { # a, b, or again (the first machine, started again): what its services wrote goes into the artifact,
   # without a secret in it
   [[ " $kept " != *" $1 "* ]] || return 0
@@ -141,7 +144,13 @@ edge=127.0.0.1
 ! at_address || edge=$PUBLIC_ADDRESS
 names "$edge"
 for _ in $(seq 1 60); do curl -fsS --cacert ca.pem "https://$CONSOLE/healthz" >/dev/null 2>&1 && break; sleep 2; done
-at_address || check "the published release has no recovery key yet" vm 'test ! -e /etc/oxarium/recovery.key'
+if at_address; then
+  :
+elif from_rc2; then
+  check "the published release has no recovery key yet" vm 'sudo test ! -e /etc/oxarium/recovery.key'
+else
+  check "the published release has its recovery key" vm 'sudo test -s /etc/oxarium/recovery.key'
+fi
 
 summary() { # title
   echo "### $1"
@@ -154,10 +163,16 @@ summary() { # title
 }
 
 # The upgrade that made the recovery key: at a terminal it shows it, once, and with --yes only the command that
-# does. The log is kept without it.
+# does. The upgrade of a server that had one says nothing about it. The log is kept without the key.
 key_shown() {
   local shown ok=false
   shown=$(grep -c 'OXR1-' "$out/upgrade.log" || true)
+  if ! from_rc2; then
+    sed -i 's/OXR1-[A-Z0-9-]*/OXR1-…/g' "$out/upgrade.log"
+    [ "$shown" = 0 ] && ! grep -q 'recovery-key' "$out/upgrade.log" && ok=true
+    result "the upgrade says nothing about the key that the server had already" "$ok"
+    return
+  fi
   if [ -n "${TO_VERSION:-}" ]; then
     vm 'sudo oxarium-install recovery-key 2>/dev/null' > shown.key || true
     [ "$shown" = 1 ] && [ -s shown.key ] && grep -qF -- "$(grep -o 'OXR1-[A-Z0-9-]*' shown.key | head -n 1)" "$out/upgrade.log" && ok=true
@@ -176,8 +191,12 @@ switched_on() { # of what needs a database, and of the logs
     jq -c '[.features[] | select(IN("databases", "auth", "billing", "logs"))] | sort'
 }
 skipped_gate() {
-  local start status=0
-  check "the published release without a bucket has no databases, no sign-in and no billing" [ "$(switched_on)" = '[]' ]
+  local start status=0 all='["auth","billing","databases"]'
+  if from_rc2; then
+    check "the published release without a bucket has no databases, no sign-in and no billing" [ "$(switched_on)" = '[]' ]
+  else
+    check "the published release without a bucket has databases, sign-in and billing" [ "$(switched_on)" = "$all" ]
+  fi
   this_build
   start=$(now)
   upgrade_machine > "$out/upgrade.log" 2>&1 || status=$?
@@ -190,7 +209,7 @@ skipped_gate() {
   fi
   result "upgrade $FROM_VERSION -> this build without a bucket" true "{\"seconds\": $upgrade_s}"
   times+=("upgrade (install.sh upgrade, whole)|$upgrade_s")
-  check "the upgrade brought databases, sign-in and billing" [ "$(switched_on)" = '["auth","billing","databases"]' ]
+  check "after the upgrade the server has databases, sign-in and billing" [ "$(switched_on)" = "$all" ]
   vm 'sudo oxarium-install status' > "$out/status-a.txt" 2>&1 || true
   check "status says that the platform's backup waits for a bucket" grep -q "waiting for a bucket" "$out/status-a.txt"
   # The first project with a database on this server, its app, and somebody who signs in to it.
@@ -258,7 +277,7 @@ upgrade() {
   tail -n 15 "$out/upgrade.log"
 
   key=$(vm 'sudo stat -c "%a %U:%G" /etc/oxarium/recovery.key 2>/dev/null' || true)
-  check "the upgrade made the recovery key (root, 0600)" [ "$key" = "600 root:root" ]
+  check "the server has its recovery key (root, 0600)" [ "$key" = "600 root:root" ]
   objects=$(platform_objects)
   check "the first platform backup is in the bucket" [ -n "$objects" ]
   left_dump=$(vm 'sudo ls /var/lib/oxarium/platform-backups/ 2>/dev/null | grep -c "^before-.*\.dump$" || true')
@@ -270,7 +289,7 @@ upgrade() {
   # While the control plane is replaced, the HTTP router of the release before is still in front. The one of
   # 0.1.0-rc.2 retries a GET once and may take another connection that is ending at the same moment: one such
   # 502 is let through. Releases after it have to answer everything.
-  [ "$FROM_VERSION" != 0.1.0-rc.2 ] || forgiven=1
+  ! from_rc2 || forgiven=1
   jq -e --argjson forgiven "$forgiven" --arg session "end user's session" 'del(.app) | length > 0 and (to_entries
     | all(.value.tries > 0 and .value.failed <=
         (if .key == $session and all(.value.failures[]; .[1] == 502) then $forgiven else 0 end)))' \

@@ -28,8 +28,8 @@ address of the sign-in pages under the names that the server has now.
 2. `sh install.sh upgrade --yes` to this build, while the runner asks, as often as each may: the console's health,
    the signed-in console session, end-user sign-ins, admin sign-ins (one per second-factor step) and the app; and a
    signed-in end user asks without a pause, so that a request is under way whenever a part is replaced.
-   Checked: the recovery key exists (root, 0600), with `--yes` the key is never printed but its command is named
-   (at a terminal it is shown, once),
+   Checked: the recovery key exists (root, 0600); coming from 0.1.0-rc.2, which had none, the upgrade names the command
+   that prints it (at a terminal it shows the key, once), and coming from a later release it says nothing about it;
    the first platform backup is in the bucket, the dump made before the upgrade is gone, the timer runs, the app,
    the console and every sign-in answered all through (coming from 0.1.0-rc.2 one `502` of the signed-in end user is
    let through: that release's HTTP router can lose one GET while the control plane is replaced), and nothing else
@@ -55,10 +55,11 @@ address of the sign-in pages under the names that the server has now.
 
 **A server at a domain without a bucket**
 
-Nothing is lost here. The published release is installed by somebody who skips the backups, and leaves the databases,
-the apps' sign-in and billing off for it. `sh install.sh upgrade --yes` to this build has to bring them without a
-question: they are on, a first project gets a database with its rows, its app runs, an end user signs up and in, and
-`oxarium-install status` says that the platform's own backup waits for a bucket.
+Nothing is lost here. The published release is installed by somebody who skips the backups. 0.1.0-rc.2 leaves the
+databases, the apps' sign-in and billing off for it, and `sh install.sh upgrade --yes` to this build has to bring them
+without a question; a later release has them already. After the upgrade they are on, a first project gets a database with
+its rows, its app runs, an end user signs up and in, and `oxarium-install status` says that the platform's own backup
+waits for a bucket.
 
 `WORKDIR/recover/summary.md` has the checks and the times; the run's artifact keeps the logs, also what the services
 wrote on each machine (`server-*.log`), which must hold no password, key or token. Secrets (the recovery key, the
