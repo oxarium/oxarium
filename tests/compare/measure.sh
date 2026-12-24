@@ -129,11 +129,11 @@ vm "printf 'w /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise\n' | s
 reboot_it
 rest madvise
 detail "restarted with madvise, after the rest"
-# And once more as Debian ships it: is it the setting, or the second restart?
-vm 'sudo rm /etc/tmpfiles.d/thp.conf'
+# The same, and pages of 64 KiB for every program.
+vm "printf 'w /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise\nw /sys/kernel/mm/transparent_hugepage/hugepages-64kB/enabled - - - - always\n' | sudo tee /etc/tmpfiles.d/thp.conf"
 reboot_it
 rest always
-detail "restarted again as Debian ships it, after the rest"
+detail "restarted with madvise and 64 KiB pages for all, after the rest"
 
 files=()
 for name in fresh installed-first installed-last installed-again restarted-first restarted-last restarted-again; do

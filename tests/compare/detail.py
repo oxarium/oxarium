@@ -15,6 +15,8 @@ print("kernel", os.uname().release)
 base = "/sys/kernel/mm/transparent_hugepage/"
 print("thp:", "enabled", read(base + "enabled").strip(), "| defrag", read(base + "defrag").strip(), "| shmem", read(base + "shmem_enabled").strip(),
       "| khugepaged", {k: read(base + "khugepaged/" + k).strip() for k in ("max_ptes_none", "pages_to_scan", "scan_sleep_millisecs", "pages_collapsed", "full_scans")})
+print("sizes:", " ".join(f"{n[10:]}={(re.search(r'\[(\w+)\]', read(base + n + '/enabled')) or [0, '?'])[1]}" for n in sorted(os.listdir(base)) if n.startswith("hugepages-")),
+      "| 64kB faults", read(base + "hugepages-64kB/stats/anon_fault_alloc").strip())
 print("vmstat:", " ".join(l for l in read("/proc/vmstat").splitlines() if l.startswith(("thp_fault", "thp_collapse", "thp_file"))))
 print("buddy:", read("/proc/buddyinfo").replace("\n", " | "))
 for pid in sorted((p for p in os.listdir("/proc") if p.isdigit()), key=int):
