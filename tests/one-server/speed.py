@@ -216,6 +216,8 @@ systemd-run -q --on-active=1 systemctl reboot
         return now.returncode == 0 and now.stdout.strip() not in ("", before)
 
     drive.wait("the machine after its restart", back, seconds=180, every=2)
+    # An answer on SSH is not the end of the start: a service restarted while systemd still starts it is "canceled".
+    machine("timeout 150 systemctl is-system-running --wait; [ -z \"$(systemctl list-jobs --no-legend)\" ]", timeout=170)
     said = machine("""set -eu
 card=$(grep -l 52:54:00:09:00:02 /sys/class/net/*/address | cut -d/ -f5)
 ip addr add 10.9.0.2/24 dev "$card" && ip link set "$card" up
