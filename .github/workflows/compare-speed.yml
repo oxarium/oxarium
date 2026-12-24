@@ -1,0 +1,105 @@
+# The same calls of supabase-js, answered by Oxarium and by self-hosted Supabase: two machines of the same size on
+# one runner, in turns. What is counted, and what to keep in mind: tests/compare/README.md.
+name: compare-speed
+
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Rounds, each with both machines in turn
+        required: false
+        default: "3"
+      seconds:
+        description: Seconds of each measurement
+        required: false
+        default: "10"
+      backend_run:
+        description: Run id of oxarium/backend's release dry run (empty = newest successful on main)
+        required: false
+      node_run:
+        description: Run id of oxarium/node's release dry run (empty = newest successful on main)
+        required: false
+      router_run:
+        description: Run id of oxarium/router's release dry run (empty = newest successful on main)
+        required: false
+      http_router_run:
+        description: Run id of oxarium/http-router's release dry run (empty = newest successful on main)
+        required: false
+      dashboard_run:
+        description: Run id of oxarium/dashboard's release dry run (empty = newest successful on main)
+        required: false
+  push:
+    branches: ['bench/supabase*']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  speed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      DOMAIN: speed.test
+      ADMIN_EMAIL: owner@speed.test
+      MAIL_DIR: /run/oxarium-backend/mail
+      MEMORY_MB: "4096"   # what Supabase's documentation asks for
+      CPUS: "2"
+      SPEED_NET: "1"
+      ROUNDS: ${{ inputs.rounds || '3' }}
+      SECONDS_EACH: ${{ inputs.seconds || '10' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check the inputs, name the work directory, make room for two machines
+        env:
+          RUNS: ${{ inputs.backend_run }} ${{ inputs.node_run }} ${{ inputs.router_run }} ${{ inputs.http_router_run }} ${{ inputs.dashboard_run }}
+        run: |
+          for id in $RUNS; do [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::not a run id: $id"; exit 1; }; done
+          [[ "$ROUNDS" =~ ^[1-9]$ && "$SECONDS_EACH" =~ ^[1-9][0-9]?$ ]] || { echo "::error::rounds or seconds"; exit 1; }
+          echo "WORK=$RUNNER_TEMP/speed" >> "$GITHUB_ENV"
+          df -h / | tail -n 1
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h / | tail -n 1
+
+      - name: Boot both machines
+        run: |
+          tests/one-server/vm.sh "$WORK"
+          MACHINE=2 DISK_GB=40 tests/one-server/vm.sh "$WORK/supabase"
+
+      # Only here is the token in the environment: Supabase's setup runs on its machine and never sees it.
+      - name: Gather Oxarium's parts from the release dry runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_BACKEND: ${{ inputs.backend_run }}
+          RUN_NODE: ${{ inputs.node_run }}
+          RUN_ROUTER: ${{ inputs.router_run }}
+          RUN_HTTP_ROUTER: ${{ inputs.http_router_run }}
+          RUN_DASHBOARD: ${{ inputs.dashboard_run }}
+          RUN_CLI: none
+        run: tests/one-server/parts.sh "$WORK"
+
+      - name: Install Oxarium
+        run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: Install Supabase, then measure both in turns
+        run: tests/compare/speed.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: Report
+        if: ${{ !cancelled() }}
+        run: cat "$WORK/speed/speed.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compare-speed
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/speed/speed
+            ${{ runner.temp }}/speed/parts.json
+            ${{ runner.temp }}/speed/install.log
+            ${{ runner.temp }}/speed/services.log
+            ${{ runner.temp }}/speed/supabase/install.log
