@@ -28,12 +28,28 @@
   - its own namespaces and cgroup limits for memory, CPU and processes;
   - a seccomp profile and no new privileges;
   - a reduced capability set.
-- **Databases are private.** Every database has its own roles with SCRAM passwords, is reached
-  through the Postgres router, and is not published to the internet unless you open it.
+- **Databases are private.** Every database has its own roles with SCRAM passwords and is reached
+  through the Postgres router. It has no port on the internet: apps reach it inside the server, and
+  you reach it with `oxa db tunnel`, which signs in at the console.
 - **Secrets at rest.** Environment variables and credentials are stored encrypted
   (XChaCha20-Poly1305, with key ids for rotation) in the control-plane database.
 - **Sign-in protection.** The console throttles sign-in attempts per address and per account, asks
   for TOTP, checks CSRF, and keeps an audit log.
+- **One client cannot use up the server's memory.** Both routers count what a client makes them hold, together and per address, and
+  refuse the rest before memory runs out. Their public checks attack them in 27 ways inside a 128 MiB limit while a normal
+  client has to keep getting its answers.
+- **Memory-safe code.** The control plane, the node agent and both routers are written in Rust, with `unsafe` refused by the
+  compiler in our own code. Dependencies are pinned and checked for known vulnerabilities on every change.
+
+## What it does not protect against
+
+- **The loss of the server.** Everything is on one machine. What you can get back is what is in your backup bucket.
+- **Whoever is root on the server, or an owner of the workspace.** Both can read the data by design; the audit log shows what
+  a person or an agent did through the console, the API or the CLI.
+- **A flood of traffic larger than the server's network connection.** Put a CDN or a DDoS filter in front if you expect one.
+- **Bugs in your own app.** The sandbox keeps them away from the server and from other apps, not from the app's own data.
+
+Nobody outside the project has audited the code yet.
 
 ## Reporting a vulnerability
 
