@@ -61,6 +61,8 @@ _spec.loader.exec_module(drive)
 BACKENDS = os.environ.get("BACKENDS", "/opt/oxarium-speed")
 DEFAULTS = {"rounds": 3, "seconds": 12, "clients": [10, 60, 600], "workloads": ["api", "user", "database"]}
 CLIENTS = {"signin": [1, 10]}
+# How many end users the clients of `signin` take turns at.
+CROWD = 20
 SERVICES = [
     ("backend", "control plane"),
     ("postgres", "its Postgres"),
@@ -235,10 +237,11 @@ systemctl start oxarium-backend
 class EndUser:
     """One signed-in end user of the app. Its access token lives ten minutes: `fresh` gets the next."""
 
-    def __init__(self, state):
+    def __init__(self, state, email=None):
         self.state = state
+        self.email = email or state["visitors"][0]
         self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=drive.tls()))
-        self.session, _ = drive.end_user_sign_in(state, self.opener, state["visitors"][0])
+        self.session, _ = drive.end_user_sign_in(state, self.opener, self.email)
         self.password = None
 
     def call(self, method, path, body, token=None):
@@ -267,7 +270,7 @@ class EndUser:
             password = secrets.token_urlsafe(24)
             self.call("PUT", "/auth/v1/user", {"password": password}, self.fresh())
             self.password = password
-        return {"email": self.state["visitors"][0], "password": self.password}
+        return {"email": self.email, "password": self.password}
 
     def refresh_tokens(self, count):
         """Those of as many new sessions."""
@@ -280,11 +283,11 @@ def cpu():
     return json.loads(machine("python3 -I -B /root/one-server/pss.py --cpu").stdout)
 
 
-def wrk(url, headers, clients, seconds, body=None, tokens=None, say=False):
+def wrk(url, headers, clients, seconds, bodies=None, tokens=None, say=False):
     with tempfile.TemporaryDirectory() as d:  # 0700
         files = {"WRK_HEADERS": "".join(f"{k}: {v}\n" for k, v in headers.items())}
-        if body:
-            files["WRK_BODY"] = json.dumps(body)
+        if bodies:
+            files["WRK_BODIES"] = "".join(f"{json.dumps(b)}\n" for b in bodies)
         if tokens:
             files["WRK_TOKENS"] = "".join(f"{t}\n" for t in tokens)
         for name, text in files.items():
@@ -359,13 +362,15 @@ def run(state_path, compare_path, out_path):
     state, c = json.load(open(state_path)), comparison(compare_path)
     wanted = {w for v in c["variants"] for w in v.get("workloads", c["workloads"])}
     person = EndUser(state) if wanted & {"user", "refresh", "signin"} else None
+    # Each client signs in as somebody else: one user's passwords are only checked a few at a time.
+    crowd = [EndUser(state, f"signin{i}@{drive.DOMAIN}") for i in range(CROWD)] if "signin" in wanted else []
     scale = int(c.get("database_scale", 2))
     bench = Bench(state, scale) if "database" in wanted else None
 
     def prepared(workload, clients):
         """What a run needs and does not measure."""
         if workload == "signin":
-            return {"body": person.sign_in()}
+            return {"bodies": [p.sign_in() for p in crowd]}
         if workload == "refresh":
             # Some to spare: wrk takes one to look at, and an answer that did not come brought none.
             return {"tokens": person.refresh_tokens(clients + clients // 5 + 10)}

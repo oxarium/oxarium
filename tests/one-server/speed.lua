@@ -1,15 +1,22 @@
 -- For wrk (speed.py): the request's headers come from the file WRK_HEADERS, so that no token is on a
 -- command line, and one line `RESULT {...}` says what was measured. Latencies in microseconds.
--- WRK_BODY: a file with the body of a POST. WRK_TOKENS: a file with refresh tokens, one a line and more
--- than there are connections: each request takes one, and its answer brings the next.
+-- WRK_BODIES: a file with bodies of a POST, one a line, which the requests take in turns. WRK_TOKENS: a
+-- file with refresh tokens, one a line and more than there are connections: each request takes one, and
+-- its answer brings the next.
 for line in io.lines(os.getenv("WRK_HEADERS")) do
   local name, value = line:match("^([^:]+): (.*)$")
   wrk.headers[name] = value
 end
 
-local body, tokens = os.getenv("WRK_BODY"), os.getenv("WRK_TOKENS")
-if body then
-  wrk.method, wrk.body = "POST", io.open(body):read("*a")
+local bodies, tokens = os.getenv("WRK_BODIES"), os.getenv("WRK_TOKENS")
+
+-- This thread's share of a file's lines (wrk has at most two threads).
+local function share(file, keep)
+  local at = 0
+  for line in io.lines(file) do
+    if at % 2 == number then keep(line) end
+    at = at + 1
+  end
 end
 
 local threads = {}
@@ -27,6 +34,19 @@ local function note(status, headers, answer)
 end
 if os.getenv("WRK_SAY") then response = note end
 
+if bodies then
+  local mine, at = {}, 0
+
+  function init()
+    share(bodies, function(line) mine[#mine + 1] = line end)
+  end
+
+  function request()
+    at = at % #mine + 1
+    return wrk.format("POST", nil, nil, mine[at])
+  end
+end
+
 if tokens then
   local mine, first, last = {}, 1, 0
   local function keep(token)
@@ -35,11 +55,7 @@ if tokens then
   end
 
   function init()
-    local at = 0
-    for token in io.lines(tokens) do
-      if at % 2 == number then keep(token) end  -- wrk has two threads
-      at = at + 1
-    end
+    share(tokens, keep)
   end
 
   function request()
