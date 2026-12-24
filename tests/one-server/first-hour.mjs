@@ -218,6 +218,19 @@ async function navigate(name) {
 	return true;
 }
 const deadEnd = (what) => current.dead_ends.push(what);
+/** Presses "Approve", and signs in once more where the server asks for it (with its answer). */
+async function approve() {
+	if (!(await press(/^Approve/))) return false;
+	const dialog = page.getByRole('dialog', { name: "Confirm it's you" });
+	await dialog.waitFor({ timeout: 5_000 }).catch(() => {});
+	if (await dialog.isVisible()) {
+		await nextCode();
+		await dialog.getByLabel(/code/i).fill(totp(secret));
+		await press(/^Confirm/, dialog);
+		await dialog.waitFor({ state: 'detached', timeout: 30_000 });
+	}
+	return true;
+}
 const outside = (what) => current.outside.push(what);
 
 /** What a copy button next to a line puts on the clipboard: the line exactly as the console gives it. */
@@ -330,7 +343,10 @@ async function consoleToken(s) {
 		deadEnd('the form names no token');
 		await name.fill('oxa');
 	}
-	s.permissions_for = (await sheet.getByRole('radio', { checked: true }).allTextContents().catch(() => [])).map((t) => t.trim());
+	s.permissions_for = await sheet
+		.getByRole('radio', { checked: true })
+		.evaluateAll((all) => all.map((r) => (r.getAttribute('aria-label') ?? r.closest('label')?.innerText ?? r.innerText ?? '').trim()))
+		.catch(() => []);
 	for (const scope of DEPLOY_SCOPES) {
 		const box = scopeBox(sheet, scope);
 		if ((await box.count()) === 0) {
@@ -495,26 +511,15 @@ await step('approved, and open at its address', async (s) => {
 	if (!deployed) await deployFromOutside(s);
 	await page.goto(base + project);
 	await settled();
-	// The deployment waits for somebody to approve it: where the console says so.
-	let approved = await press(/^Approve/);
-	if (!approved) {
-		await navigate('Approvals');
-		approved = await press(/^Approve/);
-	}
-	if (!approved) deadEnd('no Approve on the project page or under Approvals');
-	else {
-		const dialog = page.getByRole('dialog');
-		if ((await visible(dialog).count()) > 0) {
-			const code = visible(dialog.getByLabel(/code/i));
-			if ((await code.count()) > 0) {
-				await nextCode();
-				await code.first().fill(totp(secret));
-			}
-			await press(/^Approve|^Confirm/, dialog);
-		}
-	}
-	await page.goto(base + project);
 	const open = visible(main().getByRole('link', { name: /^Open / }));
+	if ((await open.count()) > 0) deadEnd('the page offers to open the app before a release is live');
+	// The deployment waits for somebody to approve it: where the console says so.
+	if (!(await approve())) {
+		await navigate('Approvals');
+		if (!(await approve())) deadEnd('no Approve on the project page or under Approvals');
+		await page.goto(base + project);
+	}
+	// The page goes on by itself: "Open app" comes once the release is live.
 	await open.first().waitFor({ timeout: 600_000 });
 	const href = await open.first().getAttribute('href');
 	noteAddresses('the project page', [href]);
@@ -550,7 +555,8 @@ await step('a database that the app uses', async (s) => {
 		deadEnd('the app does not have the database until it starts again; the page says: ' + (s.notices.join(' / ') || 'nothing'));
 		laptopRuns(deployLine, 'console: the project page');
 		await page.goto(base + project);
-		await press(/^Approve/);
+		await settled();
+		await approve();
 		for (let i = 0; i < 30 && (s.app_says = await ask()) !== 'database: 42'; i++) await page.waitForTimeout(10_000);
 	}
 	return s.app_says === 'database: 42';
@@ -592,23 +598,29 @@ await step("sign-in for the app's users", async (s) => {
 	if (s.on_after_s === null) deadEnd('sign-in is not on after 10 minutes');
 	await page.goto(base + here);
 	await settled();
-	const login = visible(main().getByRole('link', { name: /sign-in page|login/i }));
-	const lines = await copyables();
-	noteAddresses('the sign-in page', lines.map((l) => l.value));
-	s.shown = lines.map((l) => l.label + ': ' + l.value);
-	const end = Date.now() + 300_000;
-	while ((await login.count()) === 0 && Date.now() < end) {
+	// A link to follow, or one to copy.
+	const link = async () => {
+		const login = visible(main().getByRole('link', { name: /sign-in page|login/i }));
+		if ((await login.count()) > 0) return login.first().getAttribute('href');
+		return (await copyables()).find((l) => /\/signin\b/.test(l.value))?.value ?? null;
+	};
+	let href = await link();
+	for (const end = Date.now() + 300_000; !href && Date.now() < end; href = await link()) {
 		await page.waitForTimeout(10_000);
 		await page.reload();
 		await settled();
 	}
-	if ((await login.count()) === 0) return deadEnd('the sign-in page for the app never shows') && false;
-	const href = await login.first().getAttribute('href');
+	if (!href) return deadEnd('the sign-in page for the app never shows') && false;
 	noteAddresses('the sign-in page', [href]);
 	const visit = await context.newPage();
 	s.answer = (await visit.goto(href, { timeout: 120_000 }).catch(() => null))?.status() ?? 'no answer';
+	// What a user of the app meets there: its name, and somewhere to type the address.
+	s.sign_in_page = ((await visit.locator('h1').first().textContent().catch(() => '')) ?? '').trim();
+	const asks = (await visit.locator('input[type="email"]').count().catch(() => 0)) > 0;
+	if (s.answer === 200 && !asks) deadEnd('the sign-in page does not ask for an e-mail address');
+	await visit.screenshot({ path: join(dir, 'app-sign-in.jpg'), type: 'jpeg', quality: 70 }).catch(() => {});
 	await visit.close();
-	return s.answer === 200;
+	return s.answer === 200 && asks;
 });
 
 await step('a domain of its own', async (s) => {
@@ -637,16 +649,13 @@ await step('a domain of its own', async (s) => {
 	await press(/^Add( domain)?$/, (await visible(dialog).count()) ? dialog : main());
 	await page.getByText(own).first().waitFor({ timeout: 30_000 });
 	s.domain = own;
-	s.records = (await reading()).lines;
+	// The records to be made, as the page shows them: type, name, value. (Nobody can make them for a
+	// name below nip.io, so the page goes on waiting for them.)
+	s.records = ((await main().innerText()).replace(/\s+/g, ' ').match(/\b(TXT|CNAME|A) \S*shop-\S+ \S+/g) ?? []);
 	noteAddresses('the domains page', s.records);
-	if (address && !s.records.some((r) => r.includes(address))) deadEnd(`the records shown do not name the server's address ${address}`);
-	const end = Date.now() + 300_000;
-	while (Date.now() < end && (await page.getByText(/Active|Certificate until/).count()) === 0) {
-		await press(/^Check now/);
-		await page.waitForTimeout(15_000);
-	}
-	s.state = (await page.getByText(/Active|Certificate until|Not found yet|Failed|point somewhere else/).allTextContents()).slice(0, 4);
-	return (await page.getByText(/Active|Certificate until/).count()) > 0;
+	const leads = s.records.some((r) => /^(CNAME|A) /.test(r) && [address, appHost].includes(r.split(' ').pop()));
+	if (!leads) deadEnd("no record shown leads to this server's address or to the app's");
+	return leads;
 });
 
 await step('the recovery key kept somewhere safe', async (s) => {
