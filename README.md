@@ -23,7 +23,7 @@
 </table>
 
 > [!NOTE]
-> **No release yet.** The install commands work from the first one on. *Watch → Custom → Releases* tells you when.
+> **The first trial release is out: [v0.1.0-rc.2](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.2)**, with its own two install commands. The ones below work from 0.1.0 on.
 
 ## What you get
 
@@ -64,7 +64,7 @@ Already on Supabase or Vercel? `oxa import` copies the project into a preview, a
 
 ## Quick start
 
-Point `console.`, `*.apps.` and `*.auth.` of your domain at a fresh Debian 13 server (x86_64, 1 GB of RAM or more), then run:
+Point `console.`, `*.apps.` and `*.auth.` of your domain at a fresh Debian or Ubuntu server (x86_64, 1 GB of RAM or more), then run:
 
 ```sh
 curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.sh | sudo sh
@@ -128,7 +128,7 @@ Memory and CPU are [measured](docs/benchmarks.md#next-to-other-platforms), three
 - **43 to 61 seconds** to bring a small database back to a chosen moment
 - **No `unsafe`** in our Rust code: the compiler refuses it
 
-**Not there yet:** a release, [a backup of the platform itself](docs/usage.md#if-the-server-is-lost), several servers, ARM, file storage, a REST API over your tables,
+**Not there yet:** a release that is not a trial, [a backup of the platform itself](docs/usage.md#if-the-server-is-lost), several servers, ARM, file storage, a REST API over your tables,
 a security audit by somebody else.
 
 ## How it works
