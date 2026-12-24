@@ -208,6 +208,8 @@ SQL
   echo "$1: internet, database, encoding ($encoding), $ufw"
 }
 checks "after the install"
+echo "the installer's list of certificates:"
+vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-before-restart.txt || true
 
 echo "== a restart of the machine"
 boot=$(vm 'cat /proc/sys/kernel/random/boot_id')
@@ -226,6 +228,8 @@ check_cert "the console after the restart" "console.$DOMAIN" 90 "$restarted"
 check_cert "an app after the restart" "$app" 90 "$restarted"
 check_cert "the sign-in host after the restart" "$signin" 90 "$restarted"
 checks "after the restart"
+echo "the installer's list of certificates after the restart:"
+vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-after-restart.txt || true
 
 jq -s '{tests: ., ok: (map(.ok) | all)}' "$results" > real/real.json
 {
@@ -237,6 +241,14 @@ jq -s '{tests: ., ok: (map(.ok) | all)}' "$results" > real/real.json
   echo
   echo '```'
   grep -v '^[[:space:]]*$' real/install.txt | tail -n 60
+  echo '```'
+  echo
+  echo "\`oxarium-install certificates\` after the install and after the restart:"
+  echo
+  echo '```'
+  cat real/certificates-before-restart.txt
+  echo '---'
+  cat real/certificates-after-restart.txt
   echo '```'
 } > real/summary.md
 jq -r '.tests[] | "\(if .ok then "ok  " else "FAIL" end) \(.test)"' real/real.json
