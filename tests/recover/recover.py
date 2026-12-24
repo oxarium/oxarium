@@ -16,8 +16,7 @@
                                         on the second machine: rows, the end user and the old refresh token,
                                         the admin, the old console session refused, the app's secret
 
-env: DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA, APP_IMAGE (site), SSH_KEY, MAIL_DIR, SSH_PORT (2222),
-     CA_FROM_MACHINE (first: fetch the CA from the machine over ssh once it has one)
+env: DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA, APP_IMAGE (site), SSH_KEY, MAIL_DIR, SSH_PORT (2222)
 Secrets (the end user's password, the tokens, the session) stay in STATE.json (0600) and are never printed.
 """
 
@@ -28,7 +27,6 @@ import json
 import os
 import secrets
 import ssl
-import subprocess
 import sys
 import threading
 import time
@@ -323,42 +321,23 @@ def outages(samples):
 # ---------------------------------------------------------------- the second machine
 
 
-def machine_ca():
-    """The CA of the machine's self-signed certificate, once the restore has made one."""
-    ca = os.environ["CA"]
-    if os.path.exists(ca) and os.path.getsize(ca) > 0:
-        return True
-    if not os.environ.get("CA_FROM_MACHINE"):
-        return False
-    got = subprocess.run(
-        ["ssh", "-i", os.environ["SSH_KEY"], "-p", os.environ.get("SSH_PORT", "2222"), "-o",
-         "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
-         "-o", "ConnectTimeout=5", "debian@127.0.0.1", "sudo cat /etc/oxarium/tls/ca.pem 2>/dev/null"],
-        capture_output=True, text=True, timeout=30,
-    ).stdout
-    if "BEGIN CERTIFICATE" not in got:
-        return False
-    with open(ca, "w") as f:
-        f.write(got)
-    return True
-
-
 def first(path, start, out):
     state = json.load(open(path))
     start = float(start)
     result = {"app_first_answer_s": None, "app_whole_s": None}
-    deadline = time.time() + 2400
+    deadline = time.time() + 900
     while time.time() < deadline:
-        if machine_ca():
-            s, body = request(state["app"] + "/", timeout=5)
-            now = round(time.time() - start, 1)
-            if s in (200, 503) and result["app_first_answer_s"] is None and body is not None:
-                # 503 with the app's own reason: the app runs, its database is not back yet.
-                result["app_first_answer_s"] = now
-            if s == 200 and isinstance(body, dict) and body.get("checksum") == state["checksum"] and \
-                    body.get("secret_sha256") == state["secret_sha256"]:
-                result["app_whole_s"] = now
-                break
+        if result["app_first_answer_s"] is None:
+            # /plain needs no database: only the app itself says this (the router has a 503 of its own).
+            s, body = request(state["app"] + "/plain", timeout=5)
+            if s == 200 and body == {"plain": True}:
+                result["app_first_answer_s"] = round(time.time() - start, 1)
+        s, body = request(state["app"] + "/", timeout=5)
+        now = round(time.time() - start, 1)
+        if s == 200 and isinstance(body, dict) and body.get("checksum") == state["checksum"] and \
+                body.get("secret_sha256") == state["secret_sha256"]:
+            result["app_whole_s"] = now
+            break
         time.sleep(1)
     save(out, result)
     print(json.dumps(result))

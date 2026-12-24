@@ -215,10 +215,10 @@ refused "one changed byte in the newest object is refused before anything change
 s3 put-object --bucket recover --key "$newest" --body good.oxp >/dev/null
 
 # The restore, timed to the app's first answer and to its first answer with all of its rows and its secret.
+# Asked with the CA (CA=) that the first machine's clients trust: they go on without a change.
 names "$edge"
-rm -f b/ca.pem
 start=$(now)
-CA="$work/b/ca.pem" CA_FROM_MACHINE=1 SSH_KEY="$work/b/key" SSH_PORT=2223 py first state.json "$start" "$out/first.json" \
+SSH_KEY="$work/b/key" SSH_PORT=2223 py first state.json "$start" "$out/first.json" \
   > "$out/first.log" 2>&1 &
 first=$!
 set +e
@@ -237,10 +237,12 @@ tail -n 15 "$out/restore.log"
 wait "$first" && ok=true || ok=false
 result "restore from the bucket and the key" "$ok" \
   "$(jq -c --argjson s "$restore_s" '{restore_s: $s} + .' "$out/first.json" 2>/dev/null || echo '{}')"
-CA="$work/b/ca.pem" SSH_KEY="$work/b/key" SSH_PORT=2223 py restored state.json "$out/restored.json" && ok=true || ok=false
+SSH_KEY="$work/b/key" SSH_PORT=2223 py restored state.json "$out/restored.json" && ok=true || ok=false
 result "after the restore: rows, end user, old refresh token, admin, old console session refused, secret" "$ok" \
   "$(jq -c . "$out/restored.json" 2>/dev/null || echo '{}')"
 
+other 'sudo cat /etc/oxarium/tls/ca.pem' 2>/dev/null | cmp -s - ca.pem && ok=true || ok=false
+result "the restored server has the CA of its certificate for new clients too" "$ok"
 ranges=$(other "sudo sed -n 's/^FLEET_[A-Z]*_CIDR=//p' /etc/oxarium/backend.env | tr '\n' ' '" || true)
 other 'ping -c 1 -W 5 10.90.0.1 >/dev/null' || ranges+="10.90.0.1 does not answer"
 [ "$ranges" = "10.190.0.0/16 10.208.0.0/12 " ] && ok=true || ok=false
