@@ -264,6 +264,14 @@ restarted=$(date +%s)
 check_cert "the console after the restart" "console.$DOMAIN" 90 "$restarted"
 check_cert "an app after the restart" "$app" 90 "$restarted"
 check_cert "the sign-in host after the restart" "$signin" 90 "$restarted"
+# The app and its database start with the machine, a moment after the console: how long is noted.
+back=false
+for _ in $(seq 1 60); do
+  curl -fsS -o /dev/null --max-time 30 --cacert ca.pem "https://$app/new" 2>/dev/null && { back=true; break; }
+  sleep 1
+done
+note --argjson ok "$back" --argjson s "$(( $(date +%s) - restarted ))" \
+  '{test: "the app and its database answer again after the restart (seconds after the console)", ok: $ok, seconds: $s}'
 checks "after the restart"
 echo "the installer's list of certificates after the restart:"
 vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-after-restart.txt || true
