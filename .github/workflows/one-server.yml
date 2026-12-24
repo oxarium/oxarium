@@ -68,6 +68,9 @@ on:
       compare:
         description: "Instead of the memory phases, compare variants by speed: JSON, see tests/one-server/speed.py (empty = no)"
         required: false
+      projects:
+        description: "Instead of the memory phases, this many projects on the machine, each with an app and a database (empty = no)"
+        required: false
       profile_functions:
         description: "The backend run was built with profile_generate: keep which of its functions ran (for oxarium/backend's hot-functions; no measurement)"
         type: boolean
@@ -101,6 +104,7 @@ jobs:
       SPEED_NET: ${{ inputs.compare && '1' || '' }}
       SCAN_NET: "1"
       LAYER_MB: ${{ inputs.layer_mb || '300' }}
+      PROJECTS: ${{ inputs.projects }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -118,6 +122,7 @@ jobs:
           [[ "$CPUS" =~ ^[1-4]$ ]] || { echo "::error::cpus is not 1 to 4 (the runner has 4)"; exit 1; }
           [[ "$DROP_CODE" =~ ^[012]$ ]] || { echo "::error::drop_code is not 0, 1 or 2"; exit 1; }
           [[ "$LAYER_MB" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "::error::layer_mb is not 1 to 9999"; exit 1; }
+          [[ "$PROJECTS" =~ ^([2-9]|[1-9][0-9])?$ ]] || { echo "::error::projects is not 2 to 99"; exit 1; }
           [[ "$DB_CONNECTIONS" =~ ^([2-9]|1[0-4])?$ ]] || { echo "::error::db_connections is not 2 to 14"; exit 1; }
           [[ "$STATEMENT_CACHE" =~ ^[0-9]{0,4}$ ]] || { echo "::error::statement_cache is not a number under 10000"; exit 1; }
           [[ "$PG_SHARED_BUFFERS_MB" =~ ^([1-9][0-9]?)?$ ]] || { echo "::error::pg_shared_buffers_mb is not 1 to 99"; exit 1; }
@@ -161,26 +166,34 @@ jobs:
         if: ${{ inputs.compare && !cancelled() }}
         run: cat "$WORK/speed/speed.md" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Many projects on the machine, visited in turn
+        if: ${{ !inputs.compare && inputs.projects }}
+        run: tests/one-server/many.sh "$WORK" "$GITHUB_WORKSPACE" "$PROJECTS"
+
+      - name: Report the many projects
+        if: ${{ !inputs.compare && inputs.projects && !cancelled() }}
+        run: cat "$WORK/many/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Measure (site, then quiet, normal, load, quiet again and first visits)
-        if: ${{ !inputs.compare }}
+        if: ${{ !inputs.compare && !inputs.projects }}
         run: tests/one-server/measure.sh "$WORK" "$GITHUB_WORKSPACE"
 
       - name: Report
-        if: ${{ !inputs.compare }}
+        if: ${{ !inputs.compare && !inputs.projects }}
         run: python3 -I -B tests/one-server/report.py "$WORK" >> "$GITHUB_STEP_SUMMARY"
 
       # After the measurement, so that it measures nothing of them: the registry on the server, then what
       # listens where with an app, its database and the registry in use.
       - name: The registry on the server (oxa deploy from the runner)
-        if: ${{ !inputs.compare && !inputs.profile_functions }}
+        if: ${{ !inputs.compare && !inputs.projects && !inputs.profile_functions }}
         run: tests/one-server/registry.sh "$WORK" "$GITHUB_WORKSPACE"
 
       - name: What listens where (a scan from outside, probes from inside an app)
-        if: ${{ !inputs.compare && !inputs.profile_functions && !cancelled() }}
+        if: ${{ !inputs.compare && !inputs.projects && !inputs.profile_functions && !cancelled() }}
         run: tests/one-server/ports.sh "$WORK" "$GITHUB_WORKSPACE"
 
       - name: Report the registry and the ports
-        if: ${{ !inputs.compare && !inputs.profile_functions && !cancelled() }}
+        if: ${{ !inputs.compare && !inputs.projects && !inputs.profile_functions && !cancelled() }}
         run: |
           {
             echo "### The registry on the server"
@@ -237,13 +250,14 @@ jobs:
             ${{ runner.temp }}/one-server/registry.json
             ${{ runner.temp }}/one-server/registry/
             ${{ runner.temp }}/one-server/ports/
+            ${{ runner.temp }}/one-server/many/
 
       # After the report and the upload, so that the numbers are kept: a phase whose traffic
       # failed (under 95 % ok in normal) or one in which the kernel killed something for memory is
       # no measurement, and the run ends red. The memory targets fail nothing.
       # An instrumented control plane is slower: its numbers measure nothing.
       - name: Judge the measurement
-        if: ${{ !inputs.compare && !inputs.profile_functions }}
+        if: ${{ !inputs.compare && !inputs.projects && !inputs.profile_functions }}
         run: |
           jq -e '.verdict.measured' "$WORK/result.json" >/dev/null || {
             jq -r '.verdict.reasons[] | "::error::" + .' "$WORK/result.json"

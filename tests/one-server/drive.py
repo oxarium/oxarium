@@ -124,19 +124,9 @@ def sign_in(email, password, secret=None):
     return c
 
 
-def setup(state_path):
-    email = os.environ["ADMIN_EMAIL"]
-    password = open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip()
-    owner = sign_in(email, password)
-    # The API creates nothing for an account without a second factor.
-    enrol = owner.call("POST", "/v1/me/mfa/totp")
-    secret = enrol["secret"]
-    owner.call("POST", "/v1/me/mfa/totp/enable", {"code": totp(secret)})
-    owner = sign_in(email, password, secret)
-    me = owner.call("GET", "/v1/me")
-    workspace = me["workspaces"][0]["id"]
-
-    project = owner.call("POST", f"/v1/workspaces/{workspace}/projects", {"name": "Site"})
+def make_site(owner, workspace, name):
+    """A project with a database and the site's app, deployed; returns when both are ready."""
+    project = owner.call("POST", f"/v1/workspaces/{workspace}/projects", {"name": name})
     envs = owner.call("GET", f"/v1/projects/{project['id']}/environments")["data"]
     env = next(e for e in envs if e["kind"] == "production")
     owner.call("POST", f"/v1/environments/{env['id']}/database")
@@ -170,6 +160,22 @@ def setup(state_path):
         return d if d["status"] == "ready" else None
 
     wait("deployment", live, seconds=900)
+    return project, env, database
+
+
+def setup(state_path):
+    email = os.environ["ADMIN_EMAIL"]
+    password = open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip()
+    owner = sign_in(email, password)
+    # The API creates nothing for an account without a second factor.
+    enrol = owner.call("POST", "/v1/me/mfa/totp")
+    secret = enrol["secret"]
+    owner.call("POST", "/v1/me/mfa/totp/enable", {"code": totp(secret)})
+    owner = sign_in(email, password, secret)
+    me = owner.call("GET", "/v1/me")
+    workspace = me["workspaces"][0]["id"]
+
+    project, env, database = make_site(owner, workspace, "Site")
     owner.call("PATCH", f"/v1/projects/{project['id']}/analytics/settings", {"enabled": True})
     # End-user sign-in for the workspace's apps: open sign-up, an emailed code; the comparisons
     # (speed.py) also sign in with a password.
