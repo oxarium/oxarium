@@ -2,7 +2,8 @@
 # The registry on the server (self-host.md "The registry on the server"), after the measurement: `oxa deploy`
 # from the runner builds the app here and pushes it through the server's own edge, as a user does; pushes by
 # whoever may not; the registry's memory at rest and the first push after a rest; a collection after
-# retention; a push while the disk is short. Results in registry/ and registry.json (no tokens).
+# retention; a push while the disk is short; the deploy action of the same CLI as GitHub runs it (a push to
+# production, one to staging, a pull request and its close). Results in registry/ and registry.json (no tokens).
 #
 #   tests/one-server/registry.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, LAYER_MB (the large layer, default 300)
@@ -224,6 +225,113 @@ note --arg r "${refused:-}" --argjson st "$status" --argjson ok "$ok" --argjson 
   '{test: "a push while the disk is short: 507 disk_full, oxa says so, running apps keep going", ok: $ok,
     seconds_to_507: (if $r == "" then null else ($r | tonumber) end), oxa_exit: $st, app_answers: $run}'
 docker logout "$host" >/dev/null 2>&1 || true
+
+echo "== the deploy action, as GitHub runs it"
+# deploy-action/deploy.sh of the commit the CLI was built from, with the variables its action.yml gives it, the
+# built oxa (oxa-path) and the action's token of usage.md. Exit 0 for ready, held and deleted.
+cli_commit=$(jq -r .cli.commit parts.json)
+mkdir -p action
+gh api "repos/oxarium/cli/contents/deploy-action/deploy.sh?ref=$cli_commit" -H "Accept: application/vnd.github.raw" > action/deploy.sh
+action_token=$(jq -r .action_token registry-secrets.json)
+staging=$(jq -r .staging registry-secrets.json)
+for _ in $(seq 1 24); do   # the disk test's 507 ends when the node reports the space again
+  [ "$(curl -s -o /dev/null -w '%{http_code}' --cacert ca.pem -u "oxa:$action_token" \
+    "https://$host/v1/registry/token?service=$host&scope=repository:$ref/web:pull,push")" != 507 ] && break
+  sleep 5
+done
+action() { # name VAR=value...: runs the action, its outputs in registry/action-NAME.out; prints nothing, returns its exit
+  local name=$1
+  shift
+  : > "registry/action-$name.out"
+  env OXA_API_URL="https://$host" OXA_TOKEN="$action_token" OXA_CA_FILE="$work/ca.pem" OXA_REGISTRY= \
+    INPUT_PROJECT="$project" INPUT_WORKSPACE= INPUT_DIRECTORY=app INPUT_ENVIRONMENT=production INPUT_OXA_VERSION= \
+    INPUT_OXA_PATH="$work/$oxa" INPUT_OXA_DOWNLOAD_URL= INPUT_OXA_SHA256= INPUT_WAIT_TIMEOUT=20m INPUT_COMMENT=false \
+    GITHUB_OUTPUT="$work/registry/action-$name.out" GITHUB_STEP_SUMMARY= GITHUB_REF_NAME=main GITHUB_SHA="$(printf %040d 1)" \
+    RUNNER_TEMP="$work/action" ACTION_PATH="$work/action" EVENT_ACTION= PR_NUMBER= PR_BRANCH= PR_SHA= PR_HEAD_REPO= \
+    "$@" bash action/deploy.sh > "registry/action-$name.log" 2>&1
+}
+out() { sed -n "s/^$2=//p" "registry/action-$1.out" | tail -n 1; }   # name key
+answers() { # url salt: the app at that address answers with the salt
+  local h=${1#https://} said=""
+  h=${h%%/*}
+  grep -q " $h\$" /etc/hosts || echo "${EDGE:-127.0.0.1} $h" | sudo tee -a /etc/hosts >/dev/null
+  for _ in $(seq 1 60); do
+    said=$(curl -fsS --max-time 10 --cacert ca.pem "$1" 2>&1 || true)
+    [ "$said" = "registry app $2" ] && return 0
+    sleep 2
+  done
+  echo "$1 does not answer with $2: $said" >&2
+  return 1
+}
+gone() { # url: the edge answers 404 for its host
+  local code=""
+  for _ in $(seq 1 30); do
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 --cacert ca.pem "$1" || true)
+    [ "$code" = 404 ] && return 0
+    sleep 2
+  done
+  echo "$1 still answers $code" >&2
+  return 1
+}
+told() { # name: the end of the action's log, masked
+  tail -n 15 "registry/action-$1.log" | sed -E 's/(ox[a-z]_|Bearer |Basic )[A-Za-z0-9+\/=_.-]+/\1<hidden>/g' >&2
+}
+
+# A push to production: built and pushed, held for a person (status held, exit 0); the owner approves.
+app action-production
+code=0 && action push-production EVENT_NAME=push || code=$?
+id=$(out push-production deployment-id)
+ok=false
+if [ "$code" = 0 ] && [ "$(out push-production status)" = held ] && [ -n "$(out push-production approval-id)" ]; then
+  python3 -I -B "$here/registry.py" approve state.json registry-secrets.json "$id" >> "$results"
+  python3 -I -B "$here/registry.py" wait registry-secrets.json "$id" && page action-production && ok=true
+else
+  told push-production
+fi
+echo "a push to production: exit $code, status $(out push-production status); approved and live: $ok"
+note --argjson c "$code" --arg s "$(out push-production status)" --argjson ok "$ok" \
+  '{test: "the deploy action, a push to production: held (exit 0), the owner approves, the page answers", ok: $ok, exit: $c, status: $s}'
+
+# A push to staging: ready without anybody's approval, at its own address; production keeps its page.
+app action-staging
+code=0 && action push-staging EVENT_NAME=push INPUT_ENVIRONMENT=staging || code=$?
+url=$(out push-staging url)
+ok=false
+if [ "$code" = 0 ] && [ "$(out push-staging status)" = ready ] && [ -n "$url" ]; then
+  answers "$url" action-staging && page action-production && ok=true
+else
+  told push-staging
+fi
+echo "a push to staging: exit $code, status $(out push-staging status), $url answers: $ok"
+note --argjson c "$code" --arg s "$(out push-staging status)" --argjson ok "$ok" \
+  '{test: "the deploy action, a push to staging: ready without approval, its address answers, production unchanged", ok: $ok, exit: $c, status: $s}'
+# Room for the preview on a small server: staging goes, as a user would remove it.
+python3 -I -B "$here/registry.py" drop state.json "$staging" || echo "staging could not be deleted" >&2
+
+# A pull request: a preview of its branch at the address in the outputs; closed, the preview is gone.
+app action-preview
+pr=(EVENT_NAME=pull_request PR_BRANCH=feature/gate PR_NUMBER=7 PR_SHA="$(printf %040d 2)" PR_HEAD_REPO="$GITHUB_REPOSITORY")
+code=0 && action pr-opened "${pr[@]}" EVENT_ACTION=opened || code=$?
+url=$(out pr-opened url)
+ok=false
+if [ "$code" = 0 ] && [ "$(out pr-opened status)" = ready ] && [ -n "$url" ]; then
+  answers "$url" action-preview && ok=true
+else
+  told pr-opened
+fi
+echo "a pull request: exit $code, status $(out pr-opened status), its preview $url answers: $ok"
+note --argjson c "$code" --arg s "$(out pr-opened status)" --argjson ok "$ok" \
+  '{test: "the deploy action, a pull request: a preview at the address in its outputs answers", ok: $ok, exit: $c, status: $s}'
+code=0 && action pr-closed "${pr[@]}" EVENT_ACTION=closed || code=$?
+ok=false
+if [ "$code" = 0 ] && [ "$(out pr-closed status)" = deleted ]; then
+  [ -z "$url" ] || gone "$url" && ok=true
+else
+  told pr-closed
+fi
+echo "the pull request closed: exit $code, status $(out pr-closed status), the preview's host gone: $ok"
+note --argjson c "$code" --arg s "$(out pr-closed status)" --argjson ok "$ok" \
+  '{test: "the deploy action, the pull request closed: the preview is deleted, its host answers 404", ok: $ok, exit: $c, status: $s}'
 
 jq -s '{tests: ., ok: (map(.ok) | all)}' "$results" > registry.json
 jq -r '.tests[] | "\(if .ok then "ok  " else "FAIL" end) \(.test)"' registry.json

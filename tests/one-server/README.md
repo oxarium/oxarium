@@ -192,6 +192,12 @@ After the measurement, so that it measures nothing of it (`registry.sh`, `regist
   test, then the night's collection: the layer only the first used is gone, the second's are not.
 - A short disk (87 % of the volumes' file system): the token service answers a push with `507`,
   `oxa deploy` says so before it builds, and the app keeps answering.
+- The deploy action (`oxarium/cli`'s `deploy-action/deploy.sh` of the commit the CLI was built from),
+  with the variables GitHub gives it, the built `oxa` and a token as `docs/usage.md` describes: a push
+  to production is held (`status=held`, exit 0) until the owner approves, then the page answers; a
+  push to `staging` is `ready` without approval at its own address; a pull request gets a preview
+  at the address in the outputs, and when it is closed the preview is deleted and its host answers
+  `404`.
 
 Results: `registry.json` and `registry/`. The tokens stay in `registry-secrets.json` on the runner.
 

@@ -9,6 +9,7 @@
                                                    a token's deployment to production waits for a human:
                                                    the deploy token may not approve it, the owner does;
                                                    prints the result line (JSON)
+    registry.py drop STATE.json ENVIRONMENT        the owner deletes an environment (staging, after its test)
 
 env: as drive.py (DOMAIN, CA, ADMIN_EMAIL, ADMIN_PASSWORD_FILE). REGISTRY.json holds tokens; it is
 written 0600, stays on the runner and is not part of the artifact. No token is printed.
@@ -57,6 +58,8 @@ def prepare(state_path, out_path):
         body = {"name": name, "scopes": scopes, "project_id": project_id, "expires_in_days": 1}
         return me.call("POST", f"/v1/workspaces/{ws}/tokens", body)["token"]
 
+    # Where the deploy action sends a push with `environment: staging`, made in the console as a user does.
+    staging = me.call("POST", f"/v1/projects/{project['id']}/environments", {"name": "staging"})
     other_ws = me.call("POST", "/v1/workspaces", {"name": "Other"})
     other_project = me.call("POST", f"/v1/workspaces/{other_ws['id']}/projects", {"name": "Elsewhere"})
     write_secret(
@@ -68,6 +71,15 @@ def prepare(state_path, out_path):
             "environment": env["id"],
             "app": f"https://web-{project['ref']}.apps.{drive.DOMAIN}",
             "other_ref": other_project["ref"],
+            "staging": staging["id"],
+            # The deploy action's token (usage.md): it also deletes a pull request's preview. Not among
+            # `tokens`, which are all tried as attackers too.
+            "action_token": token(
+                workspace,
+                "deploy action",
+                ["deployments:write", "deployments:read", "projects:read", "projects:write"],
+                project["id"],
+            ),
             "tokens": {
                 # What `oxa deploy` uses: may deploy this project only.
                 "deploy": token(
@@ -80,7 +92,7 @@ def prepare(state_path, out_path):
             },
         },
     )
-    print(f"project {project['ref']} with a database; four tokens; a second workspace")
+    print(f"project {project['ref']} with a database and a staging environment; five tokens; a second workspace")
 
 
 def ask(url, headers=None, method="GET"):
@@ -225,6 +237,10 @@ def approve(state_path, reg_path, deployment):
     sys.exit(0)
 
 
+def drop(state_path, environment):
+    owner(json.load(open(state_path))).call("DELETE", f"/v1/environments/{environment}")
+
+
 def main():
     if len(sys.argv) == 4 and sys.argv[1] == "prepare":
         prepare(sys.argv[2], sys.argv[3])
@@ -234,6 +250,8 @@ def main():
         images(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 4 and sys.argv[1] == "wait":
         wait_ready(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 4 and sys.argv[1] == "drop":
+        drop(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 5 and sys.argv[1] == "approve":
         approve(sys.argv[2], sys.argv[3], sys.argv[4])
     else:
