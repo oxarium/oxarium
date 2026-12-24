@@ -90,6 +90,7 @@ jobs:
       PG_SHARED_BUFFERS_MB: ${{ inputs.pg_shared_buffers_mb }}
       PG_MALLOC_KIB: ${{ inputs.pg_malloc_kib }}
       COMPARE: ${{ inputs.compare }}
+      PROFILE_FUNCTIONS: ${{ inputs.profile_functions && '1' || '' }}
       SPEED_NET: ${{ inputs.compare && '1' || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

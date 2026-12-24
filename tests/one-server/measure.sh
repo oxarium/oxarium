@@ -4,7 +4,7 @@
 #
 #   tests/one-server/measure.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, QUIET_SECONDS, NORMAL_SECONDS, LOAD_SECONDS, AFTER_SECONDS,
-#        WAKE_VISITS, DROP_CODE
+#        WAKE_VISITS, DROP_CODE, PROFILE_FUNCTIONS (1: also what a visitor waits for, once)
 set -euo pipefail
 work=${1:?usage: measure.sh WORKDIR REPO_ROOT}
 repo=${2:?usage: measure.sh WORKDIR REPO_ROOT}
@@ -67,6 +67,11 @@ if [ "${WAKE_VISITS:-0}" -gt 0 ]; then
   # What the node agent did, with its own times.
   vm 'sudo journalctl --no-pager -o short-iso-precise -u oxarium-node |
     grep -E "containerd (started|stopped)|woke instance|app instance (started|ready|is asleep)|postgres is sleeping"' > wakes.log || true
+fi
+
+# For the profile of which functions run (profile.sh), not for the measurement.
+if [ -n "${PROFILE_FUNCTIONS:-}" ]; then
+  python3 -I -B "$here/drive.py" visitor state.json
 fi
 
 vm 'sudo systemctl stop one-server-pss'

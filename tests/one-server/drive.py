@@ -24,6 +24,10 @@ edge only (with the installer's own CA; nothing is fetched without checking the 
                                  the app and its database sleep after a minute; each visit comes
                                  when both are asleep, in turn to a page that needs the app only
                                  and to one that needs the database too
+  drive.py visitor STATE.json    once, unmeasured (for the profile of which functions run): what a
+                                 visitor waits for and a normal day does not do every minute: an
+                                 end user signs up and in with a password, refreshes the session,
+                                 reads and leaves it; the admin signs in, opens the console, leaves
 
 env: DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA (the installer's ca.pem), APP_IMAGE
 (the web app as 10.0.2.2:5000/...@sha256:...), SSH_KEY (the machine's throwaway key), MAIL_DIR
@@ -487,6 +491,68 @@ def phase(kind, state_path, seconds, phases_path):
     print(json.dumps({"phase": kind, "requests": tally.summary()}))
 
 
+def visitor(state_path):
+    """An end user with a password, and the admin in the console, once each. Nothing is measured;
+    the password is made here and never written or printed."""
+    state = json.load(open(state_path))
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls()))
+
+    def auth(path, body=None, bearer=None, method="POST"):
+        req = urllib.request.Request(
+            state["api_host"] + path,
+            data=None if body is None else json.dumps(body).encode(),
+            method=method,
+            headers={"apikey": state["ref"], "Content-Type": "application/json", "User-Agent": BROWSER},
+        )
+        if bearer:
+            req.add_header("Authorization", f"Bearer {bearer}")
+        with opener.open(req, timeout=30) as resp:
+            return json.loads(resp.read() or b"{}")
+
+    done, failed = [], []
+
+    def step(name, fn):
+        # Each step on its own: one that fails leaves the rest of the profile.
+        try:
+            fn()
+            done.append(name)
+        except Exception as error:  # noqa: BLE001 - reported below
+            failed.append(f"{name}: {type(error).__name__} {getattr(error, 'code', '')}".strip())
+
+    step("end user with a password", lambda: end_user_with_password(auth))
+    step("admin in the console", lambda: admin_in_console(state))
+    print(json.dumps({"phase": "visitor", "done": done, "failed": failed}))
+    for line in failed:
+        print(f"::warning::visitor step failed: {line}")
+
+
+def end_user_with_password(auth):
+    import secrets
+
+    email, password = f"password-visitor@{DOMAIN}", secrets.token_urlsafe(24)
+    asked = mailed_since()
+    signed_up = auth("/auth/v1/signup", {"email": email, "password": password})
+    if not signed_up.get("access_token"):
+        # Confirmations on: the code of the mail confirms the address.
+        code = wait("sign-up code", lambda: newest_code(email, asked), seconds=60, every=1)
+        auth("/auth/v1/verify", {"email": email, "token": code, "type": "signup"})
+    session = auth("/auth/v1/token?grant_type=password", {"email": email, "password": password})
+    session = auth("/auth/v1/token?grant_type=refresh_token", {"refresh_token": session["refresh_token"]})
+    auth("/auth/v1/user", bearer=session["access_token"], method="GET")
+    auth("/auth/v1/logout", {}, bearer=session["access_token"])
+
+
+def admin_in_console(state):
+    admin_password = open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip()
+    owner = sign_in(os.environ["ADMIN_EMAIL"], admin_password, state["totp_secret"])
+    with owner.opener.open(urllib.request.Request(CONSOLE + "/", headers={"User-Agent": BROWSER}), timeout=30) as r:
+        r.read()
+    owner.call("GET", "/v1/me")
+    owner.call("GET", f"/v1/projects/{state['project']}")
+    owner.call("GET", f"/v1/environments/{state['environment']}/services")
+    owner.call("POST", "/v1/auth/logout")
+
+
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "setup":
         setup(sys.argv[2])
@@ -496,6 +562,8 @@ def main():
         phase(sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4])
     elif len(sys.argv) == 5 and sys.argv[1] == "wake":
         wake(sys.argv[2], int(sys.argv[3]), sys.argv[4])
+    elif len(sys.argv) == 3 and sys.argv[1] == "visitor":
+        visitor(sys.argv[2])
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)
