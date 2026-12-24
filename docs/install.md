@@ -33,8 +33,8 @@ sudo sh install.sh
      server's own HTTPS edge.
 5. **Creates your admin account and prints a health summary.**
 
-On a 1 GB server with a fast connection the whole run takes about three minutes (see
-[benchmarks](benchmarks.md)).
+On a 1 GB server with a fast connection the whole run takes about a minute and a half (see
+[benchmarks](benchmarks.md#installing)).
 
 ## The questions
 
