@@ -18,7 +18,7 @@
     <td align="center"><b>&lt; 100 MB</b><br><sub>RAM at rest,<br>the whole platform</sub></td>
     <td align="center"><b>28,717 / s</b><br><sub>database queries<br>on 2 vCPUs</sub></td>
     <td align="center"><b>0.19 ms</b><br><sub>of CPU<br>per API call</sub></td>
-    <td align="center"><b>0.75 s</b><br><sub>until a sleeping app<br>answers</sub></td>
+    <td align="center"><b>0.6 s</b><br><sub>until a sleeping app<br>answers</sub></td>
   </tr>
 </table>
 
@@ -117,7 +117,7 @@ RAM and CPU are [measured](docs/benchmarks.md#next-to-other-platforms). A dash: 
 ## Battle-tested
 
 - **27 attacks** on the two routers in every build, while a normal client must still get every answer ([HTTP](https://github.com/oxarium/http-router/actions/workflows/ci.yml), [Postgres](https://github.com/oxarium/router/actions/workflows/ci.yml))
-- **74,520 requests** in three minutes on a 1 GB server, none failed ([runs](https://github.com/oxarium/oxarium/actions/workflows/one-server.yml))
+- **82,920 requests** in three minutes on a 1 GB server, none failed ([runs](https://github.com/oxarium/oxarium/actions/workflows/one-server.yml))
 - **0 failed requests** during an upgrade and a rollback
 - **43 to 61 seconds** to bring a small database back to a chosen moment
 - **No `unsafe`** in our Rust code: the compiler refuses it
