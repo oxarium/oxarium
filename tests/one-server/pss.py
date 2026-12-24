@@ -91,6 +91,52 @@ def group(pid, me):
     return "system"
 
 
+# Services of one process each, whose own program file is split by what its pages hold.
+SINGLE = ("backend", "containerd", "node", "http_router", "router")
+
+
+def program_kib(pid):
+    """PSS of the process's own program file (KiB), by what the pages hold: `code` (executable),
+    `rodata` (read-only, never written: constants, strings, unwind tables), `relocated` (pages
+    of the file the process wrote: data relocated at start, then made read-only by RELRO, and
+    writable data it changed; these are anonymous copies), `data` (writable, still the file's).
+    Ordering the code by what runs helps only where `code` is the larger part."""
+    try:
+        exe = os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")
+    except OSError:
+        return None
+    out = dict.fromkeys(("code", "rodata", "relocated", "data"), 0)
+    mine, pss, anon, mode = False, 0, 0, ""
+
+    def add():
+        if not mine:
+            return
+        own = max(0, pss - anon)
+        if "x" in mode:
+            out["code"] += own
+        elif "w" in mode:
+            out["data"] += own
+        else:
+            out["rodata"] += own
+        out["relocated"] += anon
+
+    for line in (read(f"/proc/{pid}/smaps") or "").splitlines():
+        head = line.split()
+        if not head:
+            continue
+        if "-" in head[0] and not head[0].endswith(":"):
+            add()
+            mode = head[1] if len(head) > 1 else ""
+            path = line.split(None, 5)[5].strip() if len(head) > 5 else ""
+            mine, pss, anon = path.removesuffix(" (deleted)") == exe, 0, 0
+        elif head[0] == "Pss:":
+            pss = int(head[1])
+        elif head[0] == "Anonymous:":
+            anon = int(head[1])
+    add()
+    return out
+
+
 KINDS = {}
 
 
@@ -137,7 +183,7 @@ def postgres_role(pid):
 
 
 def sample(me):
-    groups, parts, counts, pg = {}, {}, {}, []
+    groups, parts, counts, pg, program = {}, {}, {}, [], {}
     for name in os.listdir("/proc"):
         if not name.isdigit():
             continue
@@ -153,8 +199,12 @@ def sample(me):
         counts[g] = counts.get(g, 0) + 1
         if g == "postgres":
             pg.append({"role": postgres_role(pid), **{k: kib.get(k, 0) for k in PART_NAMES}})
+        if g in SINGLE and (own := program_kib(pid)):
+            mine = program.setdefault(g, dict.fromkeys(own, 0))
+            for k, v in own.items():
+                mine[k] += v
     return {"t": time.time(), "kib": groups, "parts_kib": parts, "processes": counts, "postgres": pg,
-            "mem": meminfo()}
+            "program_kib": program, "mem": meminfo()}
 
 
 def page_out(me, exact):
