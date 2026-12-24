@@ -2,7 +2,7 @@
 # 16 MiB, WAL-G's upload concurrency, its overwrite guard, and no archive, each a database of its own on
 # one installed server, in turns. Once with the bucket beside the server (Garage, --local-s3), once as far
 # as R2 from a VPS (40 ms more for each answer). The node agent is a test build (node branch
-# bench/wal-segments) that takes these settings per database from a file; nothing of it is a release.
+# bench/wal-segments, built from ci/bench-wal-segments) that takes these settings per database from a file; nothing of it is a release.
 # Starts with a push to bench/wal*; the plan is tests/one-server/wal-plan.json on that branch.
 name: wal
 
@@ -48,7 +48,7 @@ jobs:
       IDLE: ""
       # The parts: the release dry runs of rc.3's gates, and the agent's test build.
       RUN_BACKEND: "51635831110"
-      RUN_NODE: "51646741754"
+      RUN_NODE: "51647795791"
       RUN_ROUTER: "51505539666"
       RUN_HTTP_ROUTER: "51603238679"
       RUN_DASHBOARD: "51642470902"
