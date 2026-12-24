@@ -29,6 +29,9 @@ The workloads, each with as many clients as `clients` says, all in a loop with o
   api        an API call with a token: the control plane and its own Postgres, through the edge
   user       a signed-in end user asks who they are: the control plane, the Postgres router and the
              Workspace DB, through the edge
+  refresh    signed-in end users get their next tokens, each client with a session of its own
+  signin     an end user signs in with a password, which is mostly one hash: always with 1 and 10 clients,
+             as a server refuses more hashes than it has room for
   meta       the console's public settings: the edge and the control plane, no database
   connect    the same, and every request opens a connection of its own (TLS included; the latency
              begins when the connection is open)
@@ -37,10 +40,12 @@ The workloads, each with as many clients as `clients` says, all in a loop with o
 
 env: as drive.py, and BACKENDS (the directory with the variants' binaries on the machine).
 """
+import concurrent.futures
 import importlib.util
 import json
 import os
 import re
+import secrets
 import statistics
 import subprocess
 import sys
@@ -55,6 +60,7 @@ _spec.loader.exec_module(drive)
 
 BACKENDS = os.environ.get("BACKENDS", "/opt/oxarium-speed")
 DEFAULTS = {"rounds": 3, "seconds": 12, "clients": [10, 60, 600], "workloads": ["api", "user", "database"]}
+CLIENTS = {"signin": [1, 10]}
 SERVICES = [
     ("backend", "control plane"),
     ("postgres", "its Postgres"),
@@ -73,6 +79,10 @@ def machine(script, check=True, timeout=300):
     if check and done.returncode:
         raise RuntimeError(f"on the machine: exit {done.returncode}: {done.stderr[-1500:]}")
     return done
+
+
+def clients_of(c, workload):
+    return CLIENTS.get(workload, c["clients"])
 
 
 def comparison(path):
@@ -229,31 +239,54 @@ class EndUser:
         self.state = state
         self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=drive.tls()))
         self.session, _ = drive.end_user_sign_in(state, self.opener, state["visitors"][0])
+        self.password = None
+
+    def call(self, method, path, body, token=None):
+        headers = {"apikey": self.state["ref"], "Content-Type": "application/json", "User-Agent": drive.BROWSER}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        req = urllib.request.Request(self.state["api_host"] + path, data=json.dumps(body).encode(), method=method, headers=headers)
+        with self.opener.open(req, timeout=30) as resp:
+            return json.loads(resp.read())
 
     def fresh(self):
-        req = urllib.request.Request(
-            self.state["api_host"] + "/auth/v1/token?grant_type=refresh_token",
-            data=json.dumps({"refresh_token": self.session["refresh_token"]}).encode(),
-            method="POST",
-            headers={"apikey": self.state["ref"], "Content-Type": "application/json", "User-Agent": drive.BROWSER},
-        )
-        with self.opener.open(req, timeout=30) as resp:
-            self.session = json.loads(resp.read())
+        self.session = self.call("POST", "/auth/v1/token?grant_type=refresh_token", {"refresh_token": self.session["refresh_token"]})
         return self.session["access_token"]
+
+    def sign_in(self):
+        """The body of a sign-in with a password (which this end user gets here, the first time)."""
+        if self.password is None:
+            password = secrets.token_urlsafe(24)
+            self.call("PUT", "/auth/v1/user", {"password": password}, self.fresh())
+            self.password = password
+        return {"email": self.state["visitors"][0], "password": self.password}
+
+    def refresh_tokens(self, count):
+        """Those of as many new sessions."""
+        body = self.sign_in()
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            return list(pool.map(lambda _: self.call("POST", "/auth/v1/token?grant_type=password", body)["refresh_token"], range(count)))
 
 
 def cpu():
     return json.loads(machine("python3 -I -B /root/one-server/pss.py --cpu").stdout)
 
 
-def wrk(url, headers, clients, seconds):
-    with tempfile.NamedTemporaryFile("w", suffix=".headers") as f:  # 0600
-        f.write("".join(f"{k}: {v}\n" for k, v in headers.items()))
-        f.flush()
+def wrk(url, headers, clients, seconds, body=None, tokens=None):
+    with tempfile.TemporaryDirectory() as d:  # 0700
+        files = {"WRK_HEADERS": "".join(f"{k}: {v}\n" for k, v in headers.items())}
+        if body:
+            files["WRK_BODY"] = json.dumps(body)
+        if tokens:
+            files["WRK_TOKENS"] = "".join(f"{t}\n" for t in tokens)
+        for name, text in files.items():
+            with open(os.path.join(d, name), "w") as f:
+                f.write(text)
         done = subprocess.run(
-            ["wrk", "-t", "2", "-c", str(clients), "-d", f"{seconds}s", "--timeout", "10s",
+            ["wrk", "-t", str(min(2, clients)), "-c", str(clients), "-d", f"{seconds}s", "--timeout", "10s",
              "-s", os.path.join(HERE, "speed.lua"), url],
-            env={**os.environ, "WRK_HEADERS": f.name}, capture_output=True, text=True, timeout=seconds + 60,
+            env={**os.environ, **{name: os.path.join(d, name) for name in files}},
+            capture_output=True, text=True, timeout=seconds + 60,
         )
     line = next((x for x in done.stdout.splitlines() if x.startswith("RESULT ")), None)
     if line is None:
@@ -315,13 +348,27 @@ rm -rf /run/one-server-pgbench""", check=False, timeout=seconds + 120)
 def run(state_path, compare_path, out_path):
     state, c = json.load(open(state_path)), comparison(compare_path)
     wanted = {w for v in c["variants"] for w in v.get("workloads", c["workloads"])}
-    person = EndUser(state) if "user" in wanted else None
+    person = EndUser(state) if wanted & {"user", "refresh", "signin"} else None
     scale = int(c.get("database_scale", 2))
     bench = Bench(state, scale) if "database" in wanted else None
 
-    def measured(workload, clients, seconds, token):
+    def prepared(workload, clients):
+        """What a run needs and does not measure."""
+        if workload == "signin":
+            return {"body": person.sign_in()}
+        if workload == "refresh":
+            # Some to spare: wrk takes one to look at, and an answer that did not come brought none.
+            return {"tokens": person.refresh_tokens(clients + clients // 5 + 10)}
+        return {}
+
+    def measured(workload, clients, seconds, token, extra):
         if workload == "database":
             return bench.run(clients, seconds)
+        if workload in ("refresh", "signin"):
+            grant = "password" if workload == "signin" else "refresh_token"
+            return wrk(f"{state['api_host']}/auth/v1/token?grant_type={grant}",
+                       {"apikey": state["ref"], "Content-Type": "application/json", "User-Agent": drive.BROWSER},
+                       clients, seconds, **extra)
         url, headers = {
             "api": (f"{drive.CONSOLE}/v1/projects/{state['project']}", {"Authorization": f"Bearer {state['token']}"}),
             "user": (f"{state['api_host']}/auth/v1/user", {"apikey": state["ref"], "Authorization": f"Bearer {token}"}),
@@ -341,10 +388,11 @@ def run(state_path, compare_path, out_path):
                 token = person.fresh() if person else None
                 for workload in variant.get("workloads", c["workloads"]):
                     # Connections open, caches filled: a large database's takes a while.
-                    measured(workload, 10, 45 if workload == "database" and scale > 10 else 3, token)
-                    for clients in c["clients"]:
+                    measured(workload, 10, 45 if workload == "database" and scale > 10 else 3, token, prepared(workload, 10))
+                    for clients in clients_of(c, workload):
+                        extra = prepared(workload, clients)
                         before = cpu()
-                        result = measured(workload, clients, c["seconds"], token)
+                        result = measured(workload, clients, c["seconds"], token, extra)
                         after = cpu()
                         line = {"round": turn + 1, "variant": variant["name"], "workload": workload, "clients": clients, **result,
                                 "cpu_us": {k: v - before.get(k, 0) for k, v in after.items()}}
@@ -391,7 +439,7 @@ def report(compare_path, out_path):
           "a service, in microseconds. The percentages compare with the first variant.\n")
     slower = []
     for workload in dict.fromkeys(x["workload"] for x in lines if "workload" in x):
-        for clients in c["clients"]:
+        for clients in clients_of(c, workload):
             rows = {}
             for variant in c["variants"]:
                 runs = [x for x in lines if (x.get("workload"), x.get("clients"), x["variant"]) == (workload, clients, variant["name"])]
