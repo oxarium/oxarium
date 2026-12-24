@@ -3,7 +3,8 @@
 # CPUS) on the runner's KVM, from an official cloud image (OS: debian13, the default and the one measured,
 # debian12, ubuntu2404 or ubuntu2204; each pinned by its dated folder and the checksum its folder publishes),
 # with a disk of 20 GB (DISK_GB) and no swap. A NoCloud seed adds the user debian with a throwaway SSH key and
-# nothing else, on every system.
+# nothing else, on every system. NET_MTU gives its network card a smaller packet size, as some providers'
+# networks have (1450, 1460).
 #
 #   tests/one-server/vm.sh WORKDIR
 #
@@ -100,7 +101,7 @@ if jq -e '(.database_scale // 0) > 10' <<<"${COMPARE:-null}" >/dev/null 2>&1; th
 qemu-system-x86_64 -name one-server -machine q35,accel=kvm -cpu host -smp "${CPUS:-2}" -m "${MEMORY_MB:-1024}" \
   -drive "file=disk.qcow2,if=virtio,cache=$cache" -drive file=seed.iso,if=virtio,media=cdrom \
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:443-:443,hostfwd=tcp:127.0.0.1:80-:80 \
-  -device virtio-net-pci,netdev=n0 "${second[@]}" -display none -serial file:console.log -monitor none \
+  -device "virtio-net-pci,netdev=n0${NET_MTU:+,host_mtu=$NET_MTU}" "${second[@]}" -display none -serial file:console.log -monitor none \
   -daemonize -pidfile qemu.pid
 
 ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5)

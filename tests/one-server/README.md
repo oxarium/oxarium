@@ -256,7 +256,8 @@ server:
 Then the installer's last lines must say that the console has its certificate; the console, the
 site's app (`site.sh`) and the workspace's sign-in host must each serve a certificate for exactly
 their name that verifies against Pebble's root, the app's and the sign-in host's within 5 minutes;
-the app reaches the internet (`/internet` of the site's app) and its database with ufw on; the
+the app reaches the internet (`/internet` of the site's app) and its database with ufw on, its
+network has the packet size of the server's way out (the input `mtu`, e.g. 1450, else 1500); the
 platform's database is `UTF8` with `C.UTF-8`; ufw stays on. After a restart of the machine all of it
 again. Results in `real/` with the installer's output; the summary has how long each certificate
 took.

@@ -4,7 +4,7 @@
 # and the answers typed into install.sh's questions through a terminal.
 #
 #   tests/one-server/real.sh WORKDIR REPO_ROOT
-#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR
+#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, NET_MTU (the machine's packet size, empty = 1500)
 #
 # - The CA: Pebble and pebble-challtestsrv on the runner (host network). challtestsrv answers DNS on
 #   127.0.0.1:8053 with 127.0.0.1 for every name, which is where the machine's port 80 is forwarded, so
@@ -203,9 +203,13 @@ SELECT pg_encoding_to_char(encoding), datcollate, datctype FROM pg_database WHER
 SQL
 )
   note --arg w "$1" --arg e "$encoding" '{test: ("the platform'"'"'s database is UTF8 with C.UTF-8, " + $w), ok: ($e == "UTF8 C.UTF-8 C.UTF-8"), said: $e}'
+  # The apps' network takes the packet size of the server's way out (veths on the instances' bridge).
+  mtus=$(vm "ip -o link show type veth | sed -n 's/.* mtu \([0-9]*\) .*/\1/p' | sort -u | tr '\n' ' '" || true)
+  note --arg w "$1" --arg m "${mtus% }" --arg want "${NET_MTU:-1500}" \
+    '{test: ("the apps'"'"' network has the packet size of the server'"'"'s (" + $want + "), " + $w), ok: ($m == $want), said: $m}'
   ufw=$(vm 'sudo ufw status | head -n 1' || true)
   note --arg w "$1" --arg u "$ufw" '{test: ("ufw is still active, " + $w), ok: ($u == "Status: active"), said: $u}'
-  echo "$1: internet, database, encoding ($encoding), $ufw"
+  echo "$1: internet, database, encoding ($encoding), packet size of the apps' network ${mtus% }, $ufw"
 }
 checks "after the install"
 echo "the installer's list of certificates:"
