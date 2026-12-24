@@ -5,8 +5,8 @@ the load phase exercises the Postgres router's connection path (it is never publ
 `/plain` needs no database, so its first visit wakes the app and leaves the database asleep.
 `/internet` fetches a page of the internet from inside the sandbox (real.sh: with ufw on).
 `/own-api?host=HOST&address=ADDRESS` calls the project's own API as the server side of an app does:
-by its public name, which leads back to this machine. The test's names are in no public DNS, so the
-request brings the machine's address.
+by its public name, which leads back to this machine. The test's names are in no public DNS: the
+request brings the machine's address, or none, and then the name has to be in the app's hosts file.
 """
 import html
 import http.client
@@ -57,7 +57,8 @@ def internet():
 
 
 def own_api(asked):
-    host, address = asked["host"][0], asked["address"][0]
+    host = asked["host"][0]
+    address = asked.get("address", [host])[0]
     context = ssl.create_default_context()
     context.check_hostname = False  # the certificate is checked from outside (drive.py, real.sh)
     context.verify_mode = ssl.CERT_NONE

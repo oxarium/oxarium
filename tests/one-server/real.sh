@@ -5,13 +5,14 @@
 #
 #   tests/one-server/real.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, NET_MTU (the machine's packet size, empty = 1500),
-#        DNS_LATE (true: the names lead nowhere until the install is over),
+#        TROUBLE (words. dns-late: the names lead nowhere until the install is over; private-net: the
+#        provider's private network is where the platform's own networks would be),
 #        PUBLISHED (a version: that release from GitHub, by the line of its page, its images from GHCR
 #        without a login; empty: the parts of dry runs, served by the runner)
 #
 # - The CA: Pebble and pebble-challtestsrv on the runner (host network). challtestsrv answers DNS on
 #   127.0.0.1:8053 with 127.0.0.1 for every name, which is where the machine's port 80 is forwarded, so
-#   Pebble's HTTP-01 reaches the machine's edge. With DNS_LATE it first says 127.0.0.2, where nobody
+#   Pebble's HTTP-01 reaches the machine's edge. With dns-late it first says 127.0.0.2, where nobody
 #   listens, as a DNS record that is not right yet: the installer has to say that there is no
 #   certificate and why, and `oxarium-install certificates --retry` has to bring it once the name is right. Pebble's own HTTPS has a certificate of a throwaway CA
 #   of this run, which the installer gets with --acme-ca-file; the machine reaches Pebble as 10.0.2.2.
@@ -57,7 +58,8 @@ cat > pebble/config.json <<'JSON'
 JSON
 chmod 0644 pebble/cert.pem pebble/key.pem pebble/config.json   # read by the container's user; a throwaway key
 leads_to=127.0.0.1
-[ "${DNS_LATE:-false}" != true ] || leads_to=127.0.0.2
+has() { [[ " ${TROUBLE:-} " == *" $1 "* ]]; }
+if has dns-late; then leads_to=127.0.0.2; fi
 docker run -d --name one-server-challtestsrv --network host "$CHALLTESTSRV" \
   -dnsserver 127.0.0.1:8053 -defaultIPv4 "$leads_to" -defaultIPv6 "" -management 127.0.0.1:8055 \
   -http01 "" -https01 "" -tlsalpn01 "" -doh "" >/dev/null
@@ -89,7 +91,7 @@ set -e
 install -m 0644 /tmp/acme-ca.pem /root/one-server/acme-ca.pem && rm -f /tmp/acme-ca.pem
 echo 'LANG=de_DE.UTF-8' > /etc/default/locale
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq && apt-get install -y -qq --no-install-recommends ufw >/dev/null
+apt-get update -qq && apt-get install -y -qq --no-install-recommends ufw iputils-ping >/dev/null
 ufw allow 22/tcp >/dev/null
 ufw --force enable >/dev/null
 ufw status | head -n 1
@@ -105,6 +107,38 @@ for f in held:
 time.sleep(45)
 PY
 PREP
+if has private-net; then
+  # This server is 10.90.0.9 there and another machine 10.90.0.1 (a network namespace), the address that
+  # the platform's own network takes first. The network comes back with every start of the machine.
+  vm 'sudo sh -s' <<'NET'
+set -e
+cat > /root/one-server/private-net.sh <<'SH'
+#!/bin/sh
+set -e
+ip netns add neighbour
+ip link add priv0 type veth peer name eth0 netns neighbour
+ip addr add 10.90.0.9/16 dev priv0
+ip link set priv0 up
+ip -n neighbour addr add 10.90.0.1/16 dev eth0
+ip -n neighbour link set eth0 up
+SH
+chmod 0755 /root/one-server/private-net.sh
+cat > /etc/systemd/system/one-server-private-net.service <<'UNIT'
+[Unit]
+Description=The provider's private network of this test
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/root/one-server/private-net.sh
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --quiet --now one-server-private-net.service
+sleep 1
+ping -c 1 -W 5 10.90.0.1 >/dev/null && echo "a private network 10.90.0.0/16, its other machine answers"
+NET
+fi
 
 # What a person runs, over ssh with a terminal. OXARIUM_RELEASES_URL points install.sh at this run's
 # release; a published one is installed by the line of its page. The options after the second `--` go
@@ -246,13 +280,25 @@ checks() { # when: the app (internet, database, its own project's API), the plat
   # As the server side of an app calls it: by the public name, which leads back to this server.
   said=$(curl -sS --max-time 60 --cacert ca.pem "https://$app/own-api?host=$api&address=$edge" 2>&1 || true)
   note --arg w "$1" --arg said "$said" '{test: ("the app reaches its own project'"'"'s API with ufw on, " + $w), ok: ($said | startswith("own api 200 ")), said: $said}'
+  # By the name alone. On a server behind address translation the name's address is not the server's own,
+  # so the app's hosts file has it (here the test's names are in no DNS that the app could ask).
+  if [ "${PUBLISHED:-}" != 0.1.0-rc.2 ]; then
+    said=$(curl -sS --max-time 60 --cacert ca.pem "https://$app/own-api?host=$api" 2>&1 || true)
+    note --arg w "$1" --arg said "$said" '{test: ("the app reaches its own project'"'"'s API by its name alone, " + $w), ok: ($said | startswith("own api 200 ")), said: $said}'
+  fi
+  if has private-net; then
+    said=$(vm "sudo sed -n 's/^FLEET_[A-Z]*_CIDR=//p' /etc/oxarium/backend.env | tr '\n' ' '" || true)
+    vm 'ping -c 1 -W 5 10.90.0.1 >/dev/null' || said+="10.90.0.1 does not answer"
+    note --arg w "$1" --arg said "$said" '{test: ("the platform keeps clear of the provider'"'"'s private network, whose other machine still answers, " + $w), ok: ($said == "10.190.0.0/16 10.208.0.0/12 "), said: $said}'
+    echo "$1: the platform's ranges beside a private 10.90.0.0/16: $said"
+  fi
   encoding=$(vm 'cd / && sudo -u postgres psql -XAt -F " " -d postgres' 2>/dev/null <<'SQL' || true
 SELECT pg_encoding_to_char(encoding), datcollate, datctype FROM pg_database WHERE datname = 'oxarium'
 SQL
 )
   note --arg w "$1" --arg e "$encoding" '{test: ("the platform'"'"'s database is UTF8 with C.UTF-8, " + $w), ok: ($e == "UTF8 C.UTF-8 C.UTF-8"), said: $e}'
   # The apps' network takes the packet size of the server's way out (veths on the instances' bridge).
-  mtus=$(vm "ip -o link show type veth | sed -n 's/.* mtu \([0-9]*\) .*/\1/p' | sort -u | tr '\n' ' '" || true)
+  mtus=$(vm "ip -o link show type veth master oxarium-br0 | sed -n 's/.* mtu \([0-9]*\) .*/\1/p' | sort -u | tr '\n' ' '" || true)
   note --arg w "$1" --arg m "${mtus% }" --arg want "${NET_MTU:-1500}" \
     '{test: ("the apps'"'"' network has the packet size of the server'"'"'s (" + $want + "), " + $w), ok: ($m == $want), said: $m}'
   ufw=$(vm 'sudo ufw status | head -n 1' || true)

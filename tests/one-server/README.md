@@ -267,7 +267,7 @@ The installer's last lines must say that the console has its certificate; the co
 site's app (`site.sh`) and the workspace's sign-in host must each serve a certificate for exactly
 their name that verifies against Pebble's root, the app's and the sign-in host's within 5 minutes;
 the app reaches the internet (`/internet` of the site's app), its database and its own project's API
-at the server's address (`/own-api`) with ufw on, its network has the packet size of the server's way out (the input `mtu`, e.g. 1450, else 1500); the
+(`/own-api`: at the server's address, and by the name alone) with ufw on, its network has the packet size of the server's way out (the input `mtu`, e.g. 1450, else 1500); the
 platform's database is `UTF8` with `C.UTF-8`; ufw stays on. After a restart of the machine all of it
 again. Results in `real/` with the installer's output; the summary has how long each certificate
 took.
@@ -275,9 +275,13 @@ took.
 With the input `published`, a version, the machine installs that release from GitHub by the line of its page, and pulls its
 images from GHCR without a login, as everybody does. Only the certificates still come from Pebble.
 
-With the input `dns_late` too, the names lead nowhere until the install is over, as a DNS record that is not right yet. The
-install has to finish all the same and say that there is no certificate and why; then the names are put right, and
-`oxarium-install certificates --retry`, as its last lines say, has to bring the console's within 90 s.
+The input `trouble` names what is not right on the server, one word or more:
+
+- `dns-late`: the names lead nowhere until the install is over, as a DNS record that is not right yet. The install has to
+  finish all the same and say that there is no certificate and why; then the names are put right, and
+  `oxarium-install certificates --retry`, as its last lines say, has to bring the console's within 90 s.
+- `private-net`: the server is also in a private network of its provider, 10.90.0.0/16, the range that the platform's own
+  network takes when it is free. The platform has to take other ranges, and the other machine there still answers.
 
 ## Comparing by speed
 
@@ -311,11 +315,6 @@ Postgres instead of five:
 `"track_edge": false` keeps connections to the edge out of the firewall's table of connections, and
 `"sysctl": {…}` sets the machine's kernel. `"db_memory_mb"` is the user databases' memory limit; with
 `"database_scale": 45` beside `rounds` their tables are larger than what a small one may keep in memory.
-
-## Not covered
-
-A real server pulls the three images from GHCR without a login. That can be tried only once the
-packages are public.
 
 ## Repeating it
 
