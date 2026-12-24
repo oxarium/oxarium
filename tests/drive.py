@@ -153,7 +153,7 @@ def shortest():
     check(code == 0, f"address, Enter, account, Enter: exits 0 (got {code})")
     check("https://203.0.113.5\n" in summary and "https://<name>.apps.203-0-113-5.nip.io" in summary, "the summary names both hosts")
     check("letsencrypt.org/repository" in summary and "ada@example.org" in summary, "and Let's Encrypt's terms with the contact")
-    check("databases have none" in summary, "and that there are no backups yet")
+    check("no backups and no app logs" in summary, "and that there are no backups yet")
     check(SECRETS["admin"] not in shown, "the password never shows")
     a, val, _ = record()
     check(val("--console-host") == "203.0.113.5" and val("--domain") == "203-0-113-5.nip.io", "console at the address, apps below nip.io")

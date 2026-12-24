@@ -324,7 +324,7 @@ questions() {
   ask_account
   ask_certificates
 
-  SUMMARY_MAIL=later SUMMARY_S3="later (until then databases have none)" SUMMARY_OAUTH="" SUMMARY_TG=""
+  SUMMARY_MAIL=later SUMMARY_S3="later (until then no backups and no app logs)" SUMMARY_OAUTH="" SUMMARY_TG=""
   analytics=embedded
   outln ""; outln "-- Optional --"
   outln "Mail, backups to a bucket, sign-in with GitHub or Google, Telegram alerts, more web analytics."
@@ -455,11 +455,11 @@ ask_extras() {
   fi
 
   # Object storage.
-  outln ""; outln "-- Object storage (database backups, WAL archive, point-in-time restore) --"
+  outln ""; outln "-- Object storage (database backups and app logs) --"
   choose s3_choice "Where should backups go?" 1 \
     "An S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, Wasabi, ...)" \
     "On this server (Garage): backups work, but they are lost with this server's disk" \
-    "Skip: no backups (add a bucket later)"
+    "Nowhere yet: databases run without backups, and the console shows no app logs"
   if [ "$s3_choice" = 1 ]; then
     ask_required s3_endpoint "Endpoint URL (e.g. https://<account>.r2.cloudflarestorage.com)" "${OXARIUM_S3_ENDPOINT:-}"
     ask_required s3_region "Region" "${OXARIUM_S3_REGION:-auto}"
@@ -476,7 +476,7 @@ ask_extras() {
     arg --local-s3
     SUMMARY_S3="Garage on this server (copy backups off it, or move to a bucket elsewhere later)"
   else
-    outln "  Without object storage your databases have no backups, WAL archive or restore."
+    outln "  Add a bucket any time with 'oxa settings storage': backups and app logs start by themselves."
   fi
 
   # Optional extras.
@@ -559,7 +559,7 @@ answers_from_env() {
     [ -z "${OXARIUM_S3_PREFIX:-}" ] || arg --s3-prefix "$OXARIUM_S3_PREFIX"
     case "${OXARIUM_S3_PATH_STYLE:-false}" in true | 1) arg --s3-path-style ;; esac
   else
-    say "No OXARIUM_S3_ENDPOINT (or OXARIUM_S3=local): databases get no backups."
+    say "No OXARIUM_S3_ENDPOINT (or OXARIUM_S3=local): databases run without backups, and the console shows no app logs."
   fi
   if [ -n "${OXARIUM_GITHUB_OAUTH_CLIENT_ID:-}" ]; then
     secret_env OXARIUM_GITHUB_OAUTH_CLIENT_SECRET_FILE "$WORK/github-secret" "the GitHub client secret"
