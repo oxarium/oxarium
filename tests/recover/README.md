@@ -10,7 +10,9 @@ has another address or gets a domain.
 Two machines on one runner (`tests/one-server/vm.sh`, the second with `MACHINE=2`), the bucket on the runner as
 well: Garage, the build that `oxarium-install --local-s3` uses (`bucket.sh`), reached by both machines as
 `http://10.0.2.2:3900`. This build is a release of the dry runs (`tests/one-server/parts.sh`, the newest of the
-pushed branch where a repository has one, else main), versioned `<from_version>-recover`.
+pushed branch where a repository has one, else main), versioned `<from_version>-recover`. With `to_version` a published
+release takes its place everywhere, from GitHub and GHCR as for everybody, and the upgrade is the line of its release
+notes, typed at a terminal.
 
 On the first machine there is always the same: the admin with a second factor, a project with a secret variable, a
 database with 5000 rows, the app (`app/`: it answers the sha256 of its secret, the row count and a checksum over all
@@ -26,7 +28,8 @@ address of the sign-in pages under the names that the server has now.
 2. `sh install.sh upgrade --yes` to this build, while the runner asks, as often as each may: the console's health,
    the signed-in console session, end-user sign-ins, admin sign-ins (one per second-factor step) and the app; and a
    signed-in end user asks without a pause, so that a request is under way whenever a part is replaced.
-   Checked: the recovery key exists (root, 0600), with `--yes` the key is never printed but its command is named,
+   Checked: the recovery key exists (root, 0600), with `--yes` the key is never printed but its command is named
+   (at a terminal it is shown, once),
    the first platform backup is in the bucket, the dump made before the upgrade is gone, the timer runs, the app,
    the console and every sign-in answered all through (coming from 0.1.0-rc.2 one `502` of the signed-in end user is
    let through: that release's HTTP router can lose one GET while the control plane is replaced), and nothing else

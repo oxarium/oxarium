@@ -11,7 +11,8 @@
 #                 when its owner skips the backups, is upgraded to this build, which has to bring them
 #
 #   tests/recover/recover.sh WORKDIR REPO_ROOT
-#   env: DOMAIN, CONSOLE, ADMIN_EMAIL, MAIL_DIR, FROM_VERSION (the published release the first machine starts with), SKIPPED
+#   env: DOMAIN, CONSOLE, ADMIN_EMAIL, MAIL_DIR, FROM_VERSION (the published release the first machine starts with), SKIPPED,
+#        TO_VERSION (a published release in place of this build, everywhere)
 # WORKDIR holds the first machine (vm.sh) and this build's release (tests/one-server/parts.sh); the second machine
 # goes to WORKDIR/b. Writes WORKDIR/recover/ (results.jsonl, summary.md and the logs).
 set -euo pipefail
@@ -70,6 +71,18 @@ names() { # address
   for n in ${APP_NAMES:-}; do echo "$1 $n # the recover gate" | sudo tee -a /etc/hosts >/dev/null; done
 }
 py() { python3 -I -B "$here/recover.py" "$@"; }
+# What a machine is upgraded to, or installed and restored with: this build, or a published release.
+this_build() { if [ -n "${TO_VERSION:-}" ]; then published "$TO_VERSION"; else serve_release "$repo"; fi; }
+# This build is upgraded to with --yes; a published release by the line of its notes, at a terminal.
+upgrade_machine() {
+  if [ -n "${TO_VERSION:-}" ]; then
+    # shellcheck disable=SC2029
+    ssh -tt "${ssh_opts[@]}" debian@127.0.0.1 \
+      "curl -fsSL $site/releases/download/v$version/install.sh | sudo sh -s -- upgrade --version $version"
+  else
+    vm "sudo env OXARIUM_RELEASES_URL=$url sh /root/one-server/install.sh upgrade --yes"
+  fi
+}
 export CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-password" SSH_PORT=2222
 
 # --- the bucket, the app's image ---------------------------------------------------------------
@@ -102,7 +115,7 @@ export APP_IMAGE="10.0.2.2:5000/one-server/recover@$digest"
 new_password
 # shellcheck disable=SC2034  # set by published and serve_release (common.sh)
 version="" site="" url=""
-if at_address; then serve_release "$repo"; else published "$FROM_VERSION"; fi
+if at_address; then this_build; else published "$FROM_VERSION"; fi
 if ! skipped; then
   scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
     bucket.secret debian@127.0.0.1:/tmp/s3-secret
@@ -140,6 +153,23 @@ summary() { # title
   for t in "${times[@]}"; do echo "| ${t%|*} | ${t##*|} |"; done
 }
 
+# The upgrade that made the recovery key: at a terminal it shows it, once, and with --yes only the command that
+# does. The log is kept without it.
+key_shown() {
+  local shown ok=false
+  shown=$(grep -c 'OXR1-' "$out/upgrade.log" || true)
+  if [ -n "${TO_VERSION:-}" ]; then
+    vm 'sudo oxarium-install recovery-key 2>/dev/null' > shown.key || true
+    [ "$shown" = 1 ] && [ -s shown.key ] && grep -qF -- "$(grep -o 'OXR1-[A-Z0-9-]*' shown.key | head -n 1)" "$out/upgrade.log" && ok=true
+    sed -i 's/OXR1-[A-Z0-9-]*/OXR1-…/g' "$out/upgrade.log"
+    result "at a terminal the upgrade shows the recovery key once" "$ok"
+  else
+    [ "$shown" = 0 ] && ok=true
+    result "with --yes the upgrade never prints the recovery key" "$ok"
+  fi
+  check "the upgrade names the key's command" grep -q 'oxarium-install recovery-key' "$out/upgrade.log"
+}
+
 # --- the published release without a bucket, upgraded ------------------------------------------------
 switched_on() { # of what needs a database, and of the logs
   curl -fsS --cacert ca.pem "https://$CONSOLE/v1/meta" |
@@ -148,10 +178,11 @@ switched_on() { # of what needs a database, and of the logs
 skipped_gate() {
   local start status=0
   check "the published release without a bucket has no databases, no sign-in and no billing" [ "$(switched_on)" = '[]' ]
-  serve_release "$repo"
+  this_build
   start=$(now)
-  vm "sudo env OXARIUM_RELEASES_URL=$url sh /root/one-server/install.sh upgrade --yes" > "$out/upgrade.log" 2>&1 || status=$?
+  upgrade_machine > "$out/upgrade.log" 2>&1 || status=$?
   upgrade_s=$(since "$start")
+  key_shown
   tail -n 20 "$out/upgrade.log"
   if [ "$status" -ne 0 ]; then
     result "upgrade $FROM_VERSION -> this build without a bucket" false "{\"seconds\": $upgrade_s}"
@@ -201,7 +232,7 @@ upgrade() {
   local probe start status key objects left_dump timer ok forgiven=0
   py view state.json "$out/view-before.json" >/dev/null
   machine_view > "$out/machine-before.txt"
-  serve_release "$repo"
+  this_build
   rm -f "$out/probe.json.started" "$out/stop-probe"
   py probe state.json "$out/probe.json" "$out/stop-probe" > "$out/probe.log" 2>&1 &
   probe=$!
@@ -209,10 +240,11 @@ upgrade() {
   sleep 5
   start=$(now)
   set +e
-  vm "sudo env OXARIUM_RELEASES_URL=$url sh /root/one-server/install.sh upgrade --yes" > "$out/upgrade.log" 2>&1
+  upgrade_machine > "$out/upgrade.log" 2>&1
   status=$?
   set -e
   upgrade_s=$(since "$start")
+  key_shown
   sleep 20   # what comes back after the upgrade's end is counted too
   touch "$out/stop-probe"
   wait "$probe" || true
@@ -227,8 +259,6 @@ upgrade() {
 
   key=$(vm 'sudo stat -c "%a %U:%G" /etc/oxarium/recovery.key 2>/dev/null' || true)
   check "the upgrade made the recovery key (root, 0600)" [ "$key" = "600 root:root" ]
-  if ! grep -q 'OXR1-' "$out/upgrade.log" && grep -q 'oxarium-install recovery-key' "$out/upgrade.log"; then ok=true; else ok=false; fi
-  result "with --yes the upgrade names the key's command and never prints the key" "$ok"
   objects=$(platform_objects)
   check "the first platform backup is in the bucket" [ -n "$objects" ]
   left_dump=$(vm 'sudo ls /var/lib/oxarium/platform-backups/ 2>/dev/null | grep -c "^before-.*\.dump$" || true')
@@ -278,7 +308,7 @@ second_address="" speed_net=1
 MACHINE=2 SPEED_NET=$speed_net PUBLIC_ADDRESS=$second_address "$repo/tests/one-server/vm.sh" "$work/b" > "$out/vm-b.log" 2>&1 ||
   { tail -n 30 "$out/vm-b.log"; exit 1; }
 if at_address; then edge=$second_address; else edge=$(MACHINE=2 "$repo/tests/one-server/card.sh" "$work/b"); fi
-on_b trust_releases ..
+if [ -n "${TO_VERSION:-}" ]; then on_b published "$TO_VERSION"; else on_b trust_releases ..; fi
 backend_bin=$(compgen -G 'parts/backend/oxarium-backend-linux-amd64/oxarium-backend-*-linux-amd64' | head -n 1)
 "$backend_bin" recovery-key --new wrong.key >/dev/null
 scp -q -i b/key -P 2223 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
@@ -289,8 +319,8 @@ on_b private_net
 restore_cmd() { # key file on the machine, oxarium-install's arguments
   local key=$1
   shift
-  echo "sudo env OXARIUM_RELEASES_URL=$url OXARIUM_RECOVERY_KEY_FILE=/root/one-server/$key $s3_env \
-    sh /root/one-server/install.sh restore --yes -- --insecure-registry 10.0.2.2:5000 $*"
+  echo "sudo env ${url:+OXARIUM_RELEASES_URL=$url} OXARIUM_RECOVERY_KEY_FILE=/root/one-server/$key $s3_env \
+    sh /root/one-server/install.sh restore ${TO_VERSION:+--version $TO_VERSION} --yes -- --insecure-registry 10.0.2.2:5000 $*"
 }
 refused() { # what, what the output must say, key file
   local said

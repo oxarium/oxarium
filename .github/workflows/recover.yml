@@ -29,6 +29,9 @@ on:
         description: The published release the first machine is installed with
         required: false
         default: "0.1.0-rc.2"
+      to_version:
+        description: "A published release in place of this build, by its own lines and from GitHub and GHCR (e.g. 0.1.0-rc.3)"
+        required: false
   push:
     branches: ["ci/recover*"]
 
@@ -68,6 +71,7 @@ jobs:
       ADMIN_EMAIL: owner@one-server.test
       MAIL_DIR: /run/oxarium-backend/mail
       FROM_VERSION: ${{ inputs.from_version || '0.1.0-rc.2' }}
+      TO_VERSION: ${{ inputs.to_version }}
       PARTS_BRANCH: ${{ github.ref_name }}
       MEMORY_MB: "1024"
       CPUS: "2"
@@ -82,6 +86,7 @@ jobs:
         run: |
           for id in $RUNS; do [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::not a run id: $id"; exit 1; }; done
           [[ "$FROM_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::from_version is not a version"; exit 1; }
+          [[ "$TO_VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)?$ ]] || { echo "::error::to_version is not a version"; exit 1; }
           [[ "$PARTS_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::odd branch name"; exit 1; }
           {
             echo "WORK=$RUNNER_TEMP/one-server"
