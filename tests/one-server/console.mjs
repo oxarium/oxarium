@@ -131,12 +131,23 @@ const layout = () =>
 			const box = el.getBoundingClientRect();
 			return box.width >= 4 && box.height >= 4 && getComputedStyle(el).visibility !== 'hidden';
 		};
-		const say = (el) => `"${(el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 60)}"`;
-		const bare = 'table, ul, ol, dl, form, input, select, textarea, [role=status], [role=alert], .empty';
+		const say = (el) => `<${el.tagName.toLowerCase()}> "${(el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 60)}"`;
+		// What is painted under an element: the nearest one with a colour or a picture of its own. The
+		// paper is the one surface with a texture (as in the dashboard's surface test).
+		const painted = (el) => {
+			const { backgroundColor: color, backgroundImage: image } = getComputedStyle(el);
+			return !(color === 'transparent' || /rgba\(.*,\s*0\)$/.test(color)) || image !== 'none';
+		};
+		const onPaper = (el) => {
+			let under = el.matches('input, select, textarea') ? el.parentElement : el;
+			while (under && under !== document.body && !painted(under)) under = under.parentElement;
+			return !!under && getComputedStyle(under).backgroundImage.includes('url(') && !under.closest('[data-card], [data-surface]');
+		};
+		const read = 'table, ul, ol, dl, form, input, select, textarea, [role=status], [role=alert], .empty';
 		const own = 'header, nav, [role=tablist], [role=dialog], [role=menu], .sr-only, .headline, .bar';
-		for (const el of main.querySelectorAll(bare)) {
+		for (const el of main.querySelectorAll(read)) {
 			if (!seen(el) || el.closest(own) || el.querySelector('[data-card], [data-surface]')) continue;
-			if (!el.closest('[data-card], [data-surface], .notice')) found.push(`on the paper: ${say(el)}`);
+			if (onPaper(el)) found.push(`on the paper: ${say(el)}`);
 		}
 		for (const card of main.querySelectorAll('[data-card]')) {
 			const edge = card.getBoundingClientRect().left;
