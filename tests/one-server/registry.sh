@@ -273,8 +273,11 @@ gone() { # url: the edge answers 404 for its host
   echo "$1 still answers $code" >&2
   return 1
 }
-told() { # name: the end of the action's log, masked
+told() { # name: the end of the action's log, masked, and why its deployment ended as it did
+  local id
   tail -n 15 "registry/action-$1.log" | sed -E 's/(ox[a-z]_|Bearer |Basic )[A-Za-z0-9+\/=_.-]+/\1<hidden>/g' >&2
+  id=$(out "$1" deployment-id)
+  [ -z "$id" ] || python3 -I -B "$here/registry.py" wait registry-secrets.json "$id" >&2 || true
 }
 
 # A push to production: built and pushed, held for a person (status held, exit 0); the owner approves.
