@@ -1,0 +1,91 @@
+# What writing to a database costs with the WAL archive (tests/one-server/wal.py): segments of 1, 4 or
+# 16 MiB, WAL-G's upload concurrency, its overwrite guard, and no archive, each a database of its own on
+# one installed server, in turns. Once with the bucket beside the server (Garage, --local-s3), once as far
+# as R2 from a VPS (40 ms more for each answer). The node agent is a test build (node branch
+# bench/wal-segments) that takes these settings per database from a file; nothing of it is a release.
+# Starts with a push to bench/wal*; the plan is tests/one-server/wal-plan.json on that branch.
+name: wal
+
+on:
+  push:
+    branches: ["bench/wal*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  wal:
+    name: the bucket ${{ matrix.where }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - where: beside the server
+            name: near
+            far: ""
+          - where: 40 ms away
+            name: far
+            far: "1"
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ADMIN_EMAIL: owner@one-server.test
+      MAIL_DIR: /run/oxarium-backend/mail
+      DOMAIN: one-server.test
+      CONSOLE: console.one-server.test
+      PUBLIC_ADDRESS: ""
+      MEMORY_MB: "2048"
+      CPUS: "2"
+      DISK_GB: "40"
+      OS: debian13
+      SPEED_NET: "1"
+      SCAN_NET: "1"
+      LAYER_MB: "300"
+      FAR: ${{ matrix.far }}
+      IDLE: ""
+      # The parts: the release dry runs of rc.3's gates, and the agent's test build.
+      RUN_BACKEND: "51635831110"
+      RUN_NODE: "51646741754"
+      RUN_ROUTER: "51505539666"
+      RUN_HTTP_ROUTER: "51603238679"
+      RUN_DASHBOARD: "51642470902"
+      RUN_CLI: none
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Name the work directory
+        run: echo "WORK=$RUNNER_TEMP/one-server" >> "$GITHUB_ENV"
+
+      - name: Boot the machine
+        run: tests/one-server/vm.sh "$WORK"
+
+      - name: Gather the parts from the release dry runs
+        run: tests/one-server/parts.sh "$WORK"
+
+      - name: Install (the gate)
+        run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: Write to the databases (the variants in turns)
+        run: tests/one-server/wal.sh "$WORK" "$GITHUB_WORKSPACE" tests/one-server/wal-plan.json
+
+      - name: Report
+        if: ${{ !cancelled() }}
+        run: cat "$WORK/wal/wal.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wal-${{ matrix.name }}-${{ github.run_id }}
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/one-server/wal/
+            ${{ runner.temp }}/one-server/parts.json
+            ${{ runner.temp }}/one-server/machine.txt
+            ${{ runner.temp }}/one-server/install.log
+            ${{ runner.temp }}/one-server/console.log

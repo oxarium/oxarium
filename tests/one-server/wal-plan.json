@@ -1,0 +1,14 @@
+{
+  "rounds": 3,
+  "seconds": 60,
+  "drain_seconds": 150,
+  "clients": [10, 60, 600],
+  "scale": 50,
+  "workloads": ["tpcb", "insert", "select"],
+  "variants": [
+    {"name": "1 MiB", "segment": 1},
+    {"name": "4 MiB", "segment": 4},
+    {"name": "16 MiB", "segment": 16},
+    {"name": "no archive", "segment": 1, "archive": false}
+  ]
+}
