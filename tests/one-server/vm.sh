@@ -39,6 +39,11 @@ if [ -n "${PUBLIC_ADDRESS:-}" ]; then
     # In that network QEMU has no 10.0.2.2: it connects there as any program of the runner does.
     sudo ip addr replace 10.0.2.2/32 dev lo
     sudo iptables -t nat -A OUTPUT -p tcp -d 10.0.2.2 -j DNAT --to-destination 127.0.0.1
+    # The runner would call the address from that same address, and the machine drops packets that claim to
+    # come from itself. From 127.0.0.1 QEMU makes them the network's gateway's.
+    sudo ip route replace local "$PUBLIC_ADDRESS/32" dev lo table local proto kernel scope host src 127.0.0.1
+    [[ "$(ip -4 route get "$PUBLIC_ADDRESS")" == *" src 127.0.0.1 "* ]] ||
+      { echo "calls to $PUBLIC_ADDRESS do not start at 127.0.0.1: $(ip -4 route get "$PUBLIC_ADDRESS")" >&2; exit 1; }
   fi
 fi
 
