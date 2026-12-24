@@ -273,12 +273,14 @@ The installer's last lines must say that the console has its certificate; the co
 site's app (`site.sh`) and the workspace's sign-in host must each serve a certificate for exactly
 their name that verifies against Pebble's root, the app's and the sign-in host's within 5 minutes;
 the app reaches the internet (`/internet` of the site's app), its database and its own project's API
-(`/own-api`: at the server's address, and by the name alone) with the firewall on, its network has the
+(`/own-api`: at the server's address, and by the name alone) with the firewall on, a line that it prints
+is in the console's logs within four minutes (`check.py`; before there is a bucket there are none), its network has the
 packet size of the server's way out (the input `mtu`, e.g. 1450, else 1500); the platform's database is
 `UTF8` with `C.UTF-8`; the firewall still refuses the rest. After a restart of the machine all of it
 again. With `address` the console's certificate is one for the address, which lives for six days: the next
 one has to be due at half of that, and asked for early it has to reach the edge without a refused visit.
-Results in `real/` with the installer's output; the summary has how long each certificate took.
+Results in `real/` with the installer's output and what the services wrote (`server.log`), which must hold no
+password, key or token; the summary has how long each certificate took.
 
 After an install with only Enter the bucket comes later (`later.py`). Before it: databases, sign-in and
 billing work, backups are off and say so, and no output of the apps waits on the server's disk. Then `oxa

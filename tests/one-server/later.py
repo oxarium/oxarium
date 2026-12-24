@@ -21,37 +21,9 @@ here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import drive  # noqa: E402 - the gate's own client, beside this file
 import real  # noqa: E402 - the terminal it types in
+from check import Check, in_the_logs, say  # noqa: E402
 
 WAITING_CHUNKS = "/var/lib/oxarium-node/logs/chunks"
-
-
-class Check:
-    def __init__(self, path):
-        self.path = path
-
-    def note(self, test, ok, said="", seconds=None):
-        line = {"test": test, "ok": bool(ok), "said": str(said)[:400]}
-        if seconds is not None:
-            line["seconds"] = round(seconds)
-        with open(self.path, "a") as f:
-            f.write(json.dumps(line) + "\n")
-        took = "" if seconds is None else f": {round(seconds)} s"
-        print(("ok   " if ok else "FAIL ") + test + took + ("" if ok else f" ({line['said']})"), flush=True)
-        return bool(ok)
-
-    def until(self, test, since, limit, probe):
-        """Asks `probe` until it says yes: (True, what it says) or (False, why not yet)."""
-        ok, said = False, "never asked"
-        while time.time() - since < limit:
-            try:
-                ok, said = probe()
-            except Exception as error:  # noqa: BLE001 - the server restarts in between
-                ok, said = False, error
-            if ok:
-                break
-            time.sleep(3)
-        self.note(test, ok, said, time.time() - since if ok else None)
-        return said if ok else None
 
 
 def moment(text):
@@ -148,7 +120,12 @@ def restore(check, owner, path):
         return str(rows[0][0]) == "1", f"rows {rows}"
 
     check.until("restored from the bucket into a preview, with the row written before the backup", start, 420, answers)
-    owner.call("DELETE", f"/v1/environments/{made['environment_id']}")
+    try:   # An environment with a database in it is not deleted: the database first, by its name.
+        owner.call("DELETE", f"/v1/databases/{made['id']}", {"confirm_name": made["ref"]})
+        owner.call("DELETE", f"/v1/environments/{made['environment_id']}")
+        check.note("the restored database and its preview are deleted again", True)
+    except RuntimeError as error:
+        check.note("the restored database and its preview are deleted again", False, error)
 
 
 def main():
@@ -171,13 +148,7 @@ def main():
 
     check.until("the server took the bucket (after its restart the console has logs)", since, 120, logs_on)
     # Output from now on. The agent hands it over after a minute at most.
-    word = f"said-{secrets.token_hex(6)}"
-    drive.visit(state, owner.opener, f"/say?word={word}")
-    spoken = time.time()
-
-    def shown():
-        lines = owner.call("GET", f"/v1/environments/{state['environment']}/logs?q={word}")["data"]
-        return any(word in line["line"] for line in lines), f"{len(lines)} lines"
+    word, spoken = say(state, owner.opener), time.time()
 
     for kind, path in databases.items():
         def backed_up(path=path):
@@ -187,7 +158,7 @@ def main():
 
         check.until(f"the {kind}'s database, there since before, has its first backup and is healthy",
                     since, 420, backed_up)
-    check.until("what the app prints is in the console's logs", spoken, 240, shown)
+    in_the_logs(check, owner, state, word, spoken, ", soon after the bucket came")
     restore(check, owner, databases["project"])
 
     def platform():
