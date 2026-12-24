@@ -30,8 +30,10 @@ vm 'sudo install -d -m 0700 /root/one-server && sudo mkdir -p /root/one-server/r
     sudo install -m 0600 /tmp/admin-password /root/one-server/admin-password &&
     sudo install -m 0755 /tmp/install.sh /root/one-server/install.sh && rm -f /tmp/admin-password /tmp/release.tgz'
 
+# GATE_S3= (set and empty) skips the storage question, as somebody who only presses Enter does.
+s3=${GATE_S3-local}
 run_install() {
-  vm "sudo env OXARIUM_DOMAIN=$DOMAIN OXARIUM_TLS=self-signed OXARIUM_S3=local \
+  vm "sudo env OXARIUM_DOMAIN=$DOMAIN OXARIUM_TLS=self-signed ${s3:+OXARIUM_S3=$s3} \
     OXARIUM_ADMIN_EMAIL=$ADMIN_EMAIL OXARIUM_ADMIN_NAME='Site Owner' OXARIUM_WORKSPACE_NAME='Site' \
     OXARIUM_ADMIN_PASSWORD_FILE=/root/one-server/admin-password \
     sh /root/one-server/install.sh --from /root/one-server/release --yes -- --insecure-registry 10.0.2.2:5000" 2>&1

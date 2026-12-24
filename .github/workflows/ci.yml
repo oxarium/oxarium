@@ -25,10 +25,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: shellcheck
-        run: shellcheck -S warning install.sh tests/run.sh tests/one-server/*.sh
+        run: shellcheck -S warning install.sh tests/run.sh tests/one-server/*.sh tests/compare/*.sh
       - name: The one-server scripts parse
         run: |
-          for f in tests/one-server/*.py tests/one-server/site/*.py; do
+          for f in tests/one-server/*.py tests/one-server/site/*.py tests/compare/*.py; do
             python3 -I -B -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$f"
           done
 

@@ -1,0 +1,38 @@
+# What a platform costs before anybody uses it
+
+The [compare](../../.github/workflows/compare.yml) workflow installs Oxarium and four other self-hosted platforms,
+each on a fresh machine of its own, and measures what the install added. The table in
+[docs/benchmarks.md](../../docs/benchmarks.md) comes from it.
+
+## How
+
+1. A virtual machine with 4 GiB of memory, 2 vCPUs, 40 GB of disk and no swap, from the pinned Debian 13 cloud image
+   (`tests/one-server/vm.sh`). 4 GiB is the most that one of the platforms asks for.
+2. A look at the fresh machine: the memory of every process, the CPU time used so far, the disk (`footprint.py`).
+3. The install, as the platform's own documentation says, with its defaults (`measure.sh` has the commands and the links).
+4. Ten minutes of rest after the console answers. Nothing is clicked, set up or deployed.
+5. A look, ten more minutes, a last look.
+
+Memory is the sum of **PSS** over all processes of the machine: a page that several processes share is split between
+them, so the numbers add up, for one process as for thirty containers. The fresh machine's own use is taken off. Page
+cache that no process maps is not counted, because the kernel gives it back when somebody needs it.
+
+`footprint.py` does not know any platform: it is the same look for all of them.
+
+## What to keep in mind
+
+- **They are not the same product.** Coolify, Dokploy and CapRover are deployment panels: sign-in for your users,
+  billing and analytics are apps you add yourself. Supabase is a backend without a place to run your app. Each line
+  is what that project ships as its default.
+- **It is the state after the install,** the lowest that each of them has. Coolify starts its proxy when its
+  first server is set up in the console, so the proxy is not in its number.
+- **Install times are not compared yet.** Oxarium has no release: its parts come from this repository's release dry
+  runs and lie next to the machine, while the others download theirs from the internet.
+- The versions are the newest on the day of the run; the run's report names every image.
+
+## Repeat it
+
+With write access to a fork: *Actions → compare → Run workflow*. `platforms` and `rounds` are JSON lists, for example
+`["oxarium","coolify"]` and `[1,2,3]`; every pair gets a machine of its own.
+
+Something unfair or out of date? Open an issue: a better way to measure is welcome, also when Oxarium looks worse in it.

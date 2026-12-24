@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Boots the measured machine: a real virtual machine with 1 GiB of memory and 2 vCPUs (MEMORY_MB,
 # CPUS) on the runner's KVM, from the official Debian 13 cloud image (pinned by its dated folder and SHA-512),
-# with a 20 GB disk and no swap. A NoCloud seed adds a throwaway SSH key and nothing else.
+# with a disk of 20 GB (DISK_GB) and no swap. A NoCloud seed adds a throwaway SSH key and nothing else.
 #
 #   tests/one-server/vm.sh WORKDIR
 #
@@ -33,7 +33,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommen
 
 curl -fsSL --retry 3 -o "$IMAGE" "https://cloud.debian.org/images/cloud/trixie/$IMAGE_DIR/$IMAGE"
 echo "$IMAGE_SHA512  $IMAGE" | sha512sum -c --quiet -
-qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" disk.qcow2 20G
+qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" disk.qcow2 "${DISK_GB:-20}G"
 
 # The throwaway key exists only for this run.
 ssh-keygen -q -t ed25519 -N '' -C one-server -f key

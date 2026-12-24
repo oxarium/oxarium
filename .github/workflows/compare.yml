@@ -1,0 +1,129 @@
+# What each self-hosted platform costs before anybody uses it: installed on the same fresh machine as its own
+# documentation says, then left alone and measured. How and why: tests/compare/README.md.
+name: compare
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: JSON list of oxarium, coolify, dokploy, caprover, supabase (empty = all)
+        required: false
+      rounds:
+        description: JSON list of round numbers, one machine each (empty = one round)
+        required: false
+      memory_mb:
+        description: Memory of the machine in MiB (the most that one of them asks for is 4096)
+        required: false
+        default: "4096"
+      backend_run:
+        description: Run id of oxarium/backend's release dry run (empty = newest successful on main)
+        required: false
+      node_run:
+        description: Run id of oxarium/node's release dry run (empty = newest successful on main)
+        required: false
+      router_run:
+        description: Run id of oxarium/router's release dry run (empty = newest successful on main)
+        required: false
+      http_router_run:
+        description: Run id of oxarium/http-router's release dry run (empty = newest successful on main)
+        required: false
+      dashboard_run:
+        description: Run id of oxarium/dashboard's release dry run (empty = newest successful on main)
+        required: false
+  push:
+    branches: ['bench/compare*']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  measure:
+    name: ${{ matrix.platform }} (${{ matrix.round }})
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        platform: ${{ fromJSON(inputs.platforms || '["oxarium","coolify","dokploy","caprover","supabase"]') }}
+        round: ${{ fromJSON(inputs.rounds || '[1]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      DOMAIN: compare.test
+      ADMIN_EMAIL: owner@compare.test
+      MAIL_DIR: /run/oxarium-backend/mail
+      MEMORY_MB: ${{ inputs.memory_mb || '4096' }}
+      CPUS: "2"
+      DISK_GB: "40"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check the inputs and name the work directory
+        env:
+          RUNS: ${{ inputs.backend_run }} ${{ inputs.node_run }} ${{ inputs.router_run }} ${{ inputs.http_router_run }} ${{ inputs.dashboard_run }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          for id in $RUNS; do [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::not a run id: $id"; exit 1; }; done
+          [[ "$PLATFORM" =~ ^(oxarium|coolify|dokploy|caprover|supabase)$ ]] || { echo "::error::no such platform"; exit 1; }
+          [[ "$MEMORY_MB" =~ ^[0-9]+$ ]] || { echo "::error::memory_mb is not a number"; exit 1; }
+          echo "WORK=$RUNNER_TEMP/compare" >> "$GITHUB_ENV"
+
+      - name: Boot the machine
+        run: tests/one-server/vm.sh "$WORK"
+
+      # Only here is the token in the environment: the other platforms' install scripts run on the machine and never see it.
+      - name: Gather Oxarium's parts from the release dry runs
+        if: ${{ matrix.platform == 'oxarium' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_BACKEND: ${{ inputs.backend_run }}
+          RUN_NODE: ${{ inputs.node_run }}
+          RUN_ROUTER: ${{ inputs.router_run }}
+          RUN_HTTP_ROUTER: ${{ inputs.http_router_run }}
+          RUN_DASHBOARD: ${{ inputs.dashboard_run }}
+        run: tests/one-server/parts.sh "$WORK"
+
+      - name: Install, leave alone, measure
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: tests/compare/measure.sh "$PLATFORM" "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: Report
+        run: python3 -I tests/compare/report.py "$WORK/result.json" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compare-${{ matrix.platform }}-${{ matrix.round }}
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/compare/result.json
+            ${{ runner.temp }}/compare/install.log
+            ${{ runner.temp }}/compare/after.txt
+            ${{ runner.temp }}/compare/machine.txt
+            ${{ runner.temp }}/compare/parts.json
+
+  table:
+    needs: measure
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: ${{ runner.temp }}/results
+      - name: Side by side
+        run: |
+          mapfile -t files < <(find "$RUNNER_TEMP/results" -name result.json | sort)
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::no result"; exit 1; }
+          python3 -I tests/compare/report.py "${files[@]}" | tee compare.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compare
+          path: compare.md
