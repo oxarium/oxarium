@@ -1,7 +1,7 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.webp">
-    <img src="docs/images/hero-light.webp" width="100%" alt="Oxarium. Vercel and Supabase alternative. Built with Rust. AI agent first. The whole platform in under 100 MB of RAM.">
+    <img src="docs/images/hero-light.webp" width="100%" alt="Oxarium. Give your agent its own cloud. The open-source Vercel and Supabase alternative, built with Rust.">
   </picture>
 </h1>
 
