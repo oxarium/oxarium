@@ -1,0 +1,243 @@
+#!/usr/bin/env bash
+# The install as a person does it on a fresh server, instead of gate.sh and the memory phases (input
+# `real`): Let's Encrypt through Pebble on the runner, ufw on, apt busy, a locale that does not exist,
+# and the answers typed into install.sh's questions through a terminal.
+#
+#   tests/one-server/real.sh WORKDIR REPO_ROOT
+#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR
+#
+# - The CA: Pebble and pebble-challtestsrv on the runner (host network). challtestsrv answers DNS on
+#   127.0.0.1:8053 with 127.0.0.1 for every name, which is where the machine's port 80 is forwarded, so
+#   Pebble's HTTP-01 reaches the machine's edge. Pebble's own HTTPS has a certificate of a throwaway CA
+#   of this run, which the installer gets with --acme-ca-file; the machine reaches Pebble as 10.0.2.2.
+# - The machine before the install: LANG=de_DE.UTF-8 in /etc/default/locale (not generated), the
+#   installer started with LC_CTYPE=UTF-8; ufw installed, SSH allowed, enabled.
+# - First try: refused because ufw is active, nothing left behind; then the commands it printed, as printed.
+# - The install, typed (real.py), while a process holds apt's and dpkg's locks for 45 s from its start.
+# - Then: the certificates of the console, an app (site.sh) and the workspace's sign-in host verify
+#   against Pebble's root and name exactly their host; the app reaches the internet and its database with
+#   ufw on; the platform's database is UTF8 with C.UTF-8; all of it again after a restart of the machine.
+# Results in real/ (real.json, summary.md, the installer's output; no secrets).
+set -euo pipefail
+work=${1:?usage: real.sh WORKDIR REPO_ROOT}
+repo=${2:?usage: real.sh WORKDIR REPO_ROOT}
+here="$repo/tests/one-server"
+cd "$work"
+# shellcheck source=common.sh
+. "$here/common.sh"
+umask 077
+mkdir -p real
+results=real/results.jsonl
+: > "$results"
+note() { jq -cn "$@" >> "$results"; }   # one result per line, for real.json
+new_password
+site="" url=""   # set by serve_release (and version)
+serve_release "$repo"
+export ADMIN_PASSWORD_FILE="$work/admin-password" SSH_KEY="$work/key"
+
+echo "== the CA on the runner (Pebble)"
+PEBBLE=ghcr.io/letsencrypt/pebble@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef
+CHALLTESTSRV=ghcr.io/letsencrypt/pebble-challtestsrv@sha256:df85447c39114cd2b3da971e751682ad2db19a996034b47d5392cd4a0f43406a
+mkdir -p pebble && chmod 0755 pebble
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=one-server-acme-https \
+  -keyout pebble/ca.key -out pebble/ca.pem 2>/dev/null
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=pebble -keyout pebble/key.pem -out pebble/csr 2>/dev/null
+openssl x509 -req -in pebble/csr -CA pebble/ca.pem -CAkey pebble/ca.key -CAcreateserial -days 1 \
+  -extfile <(printf 'subjectAltName=IP:10.0.2.2,IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\n') \
+  -out pebble/cert.pem 2>/dev/null
+cat > pebble/config.json <<'JSON'
+{"pebble": {"listenAddress": "0.0.0.0:14000", "managementListenAddress": "127.0.0.1:15000",
+  "certificate": "/pebble/cert.pem", "privateKey": "/pebble/key.pem", "httpPort": 80, "tlsPort": 443,
+  "ocspResponderURL": "", "externalAccountBindingRequired": false}}
+JSON
+chmod 0644 pebble/cert.pem pebble/key.pem pebble/config.json   # read by the container's user; a throwaway key
+docker run -d --name one-server-challtestsrv --network host "$CHALLTESTSRV" \
+  -dns01 127.0.0.1:8053 -defaultIPv4 127.0.0.1 -defaultIPv6 "" -management 127.0.0.1:8055 \
+  -http01 "" -https01 "" -tlsalpn01 "" -doh "" >/dev/null
+# Pebble's nonce rejections stay on: a client has to retry them.
+docker run -d --name one-server-pebble --network host -e PEBBLE_VA_NOSLEEP=1 -v "$work/pebble:/pebble:ro" \
+  "$PEBBLE" -config /pebble/config.json -dnsserver 127.0.0.1:8053 >/dev/null
+for _ in $(seq 1 30); do curl -fsS -o /dev/null --cacert pebble/ca.pem https://127.0.0.1:14000/dir 2>/dev/null && break; sleep 1; done
+if ! curl -fsS -o /dev/null --cacert pebble/ca.pem https://127.0.0.1:14000/dir; then
+  docker logs one-server-challtestsrv 2>&1 | tail -n 20
+  docker logs one-server-pebble 2>&1 | tail -n 20
+  echo "::error::Pebble does not answer"
+  exit 1
+fi
+echo "Pebble answers at https://10.0.2.2:14000/dir for the machine"
+
+echo "== the machine before the install"
+scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+  pebble/ca.pem debian@127.0.0.1:/tmp/acme-ca.pem
+vm 'sudo sh -s' <<'PREP'
+set -e
+install -m 0644 /tmp/acme-ca.pem /root/one-server/acme-ca.pem && rm -f /tmp/acme-ca.pem
+echo 'LANG=de_DE.UTF-8' > /etc/default/locale
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq && apt-get install -y -qq --no-install-recommends ufw >/dev/null
+ufw allow 22/tcp >/dev/null
+ufw --force enable >/dev/null
+ufw status | head -n 1
+locale -a 2>/dev/null | grep -qi '^de_DE' && echo "de_DE is generated (it should not be)" || echo "LANG=de_DE.UTF-8, not generated"
+# Like apt: fcntl locks on dpkg's frontend lock and apt's lists lock, for 45 s.
+cat > /root/one-server/apt-lock.py <<'PY'
+import fcntl
+import time
+
+held = [open(p, "a") for p in ("/var/lib/dpkg/lock-frontend", "/var/lib/apt/lists/lock")]
+for f in held:
+    fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+time.sleep(45)
+PY
+PREP
+
+# What a person runs, over ssh with a terminal; OXARIUM_RELEASES_URL points install.sh at this run's
+# release, the options after `--` go to oxarium-install.
+remote="curl -fsSL '$site/releases/latest/download/install.sh' | sudo env LC_CTYPE=UTF-8 OXARIUM_RELEASES_URL=$url sh -s -- -- \
+--acme-directory https://10.0.2.2:14000/dir --acme-ca-file /root/one-server/acme-ca.pem --insecure-registry 10.0.2.2:5000"
+typed() { # name: the typed install; its output in real/NAME.txt
+  # shellcheck disable=SC2154 # ssh_opts: common.sh
+  python3 -I -B "$here/real.py" install "real/$1.txt" "$ADMIN_EMAIL" -- \
+    ssh -tt "${ssh_opts[@]}" debian@127.0.0.1 "export LC_CTYPE=UTF-8; $remote"
+}
+
+echo "== first try: ufw is active"
+ok=false
+if typed first-try; then
+  echo "::error::installed with ufw active"
+elif ! grep -q "ufw is active" real/first-try.txt; then
+  echo "::error::refused, but not because ufw is active:"
+  tail -n 20 real/first-try.txt
+elif [ -n "$(left)" ]; then
+  echo "::error::refused, but something was left:"
+  left
+else
+  ok=true
+fi
+# The commands it printed: the indented lines after the one that says so, up to an empty line.
+mapfile -t commands < <(awk '/ufw is active/ {on = 1; next} on && /^[[:space:]]*$/ {if (n) exit; next}
+  on && /^[[:space:]]+/ {sub(/^[[:space:]]+(\$ )?(sudo )?/, ""); print; n++; next} on && n {exit}' real/first-try.txt)
+[ "${#commands[@]}" -gt 0 ] || { echo "::error::the refusal printed no commands"; ok=false; }
+note --argjson ok "$ok" --argjson n "${#commands[@]}" '{test: "refused while ufw is active, nothing left, with the commands to run", ok: $ok, commands: $n}'
+$ok || { tail -n 30 real/first-try.txt; exit 1; }
+for c in "${commands[@]}"; do
+  echo "\$ sudo $c"
+  vm "sudo sh -c $(printf '%q' "$c")"
+done
+
+echo "== the install, typed, while apt is busy"
+vm 'sudo systemd-run --quiet --unit one-server-apt-lock python3 /root/one-server/apt-lock.py'
+start=$(date +%s)
+set +e
+typed install
+status=$?
+set -e
+seconds=$(( $(date +%s) - start ))
+if [ "$status" -ne 0 ]; then
+  echo "::error::the typed install failed after $seconds s (exit $status)"
+  tail -n 60 real/install.txt
+  vm 'sudo journalctl --no-pager -n 150 -u "oxarium-*" -u "postgresql@*"' || true
+  exit 1
+fi
+echo "installed in $seconds s; its last lines:"
+grep -v '^[[:space:]]*$' real/install.txt | tail -n 12
+grep -q "waiting for another apt to finish" real/install.txt && waited=true || waited=false
+note --argjson ok "$waited" '{test: "it waits for another apt and says so", ok: $ok}'
+grep -q "console.$DOMAIN has its certificate" real/install.txt && named=true || named=false
+note --argjson ok "$named" --argjson s "$seconds" '{test: "the installer says the console has its certificate", ok: $ok, install_seconds: $s}'
+
+# The certificates are checked against Pebble's root, the edge's other names against the installer's CA.
+curl -fsS --cacert pebble/ca.pem https://127.0.0.1:15000/roots/0 > pebble-root.pem
+curl -fsS --cacert pebble/ca.pem https://127.0.0.1:15000/intermediates/0 > pebble-intermediate.pem
+vm 'sudo cat /etc/oxarium/tls/ca.pem' > installer-ca.pem
+cat installer-ca.pem pebble-root.pem > ca.pem
+export CA="$work/ca.pem"
+certified() { # name: its certificate verifies against Pebble's root and names exactly it
+  local shown san
+  shown=$(openssl s_client -connect 127.0.0.1:443 -servername "$1" -verify_hostname "$1" -verify_return_error \
+    -CAfile pebble-root.pem -untrusted pebble-intermediate.pem </dev/null 2>/dev/null) || return 1
+  san=$(openssl x509 -noout -ext subjectAltName <<<"$shown" 2>/dev/null | tail -n +2 | tr -d ' ')
+  [ "$san" = "DNS:$1" ]
+}
+until_certified() { # name seconds since: prints the seconds since `since` when certified, or fails
+  local end=$((SECONDS + $2))
+  while [ $SECONDS -lt $end ]; do
+    certified "$1" && { echo $(( $(date +%s) - $3 )); return 0; }
+    sleep 3
+  done
+  return 1
+}
+check_cert() { # what name seconds since
+  local took ok=true
+  took=$(until_certified "$2" "$3" "$4") || { ok=false; took=null; }
+  echo "$1 ($2): $([ "$ok" = true ] && echo "certified, $took s" || echo "no certificate from Pebble within $3 s")"
+  note --arg what "$1" --arg name "$2" --argjson ok "$ok" --argjson s "$took" \
+    '{test: ("the certificate of " + $what + " verifies against Pebble'"'"'s root and names exactly it"), ok: $ok, name: $name, seconds: $s}'
+}
+check_cert "the console" "console.$DOMAIN" 30 "$start"
+
+# The site (site.sh), with mail to files as in the gate.
+mail_to_files
+vm 'sudo systemctl restart oxarium-backend'
+for _ in $(seq 1 60); do
+  curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null 2>&1 && break
+  sleep 2
+done
+vm "sed -n 's/^containerd_idle_stop_seconds *= *\([0-9]*\)\$/\1/p' /etc/oxarium-node/config.toml" > idle-stop.txt
+[ -s idle-stop.txt ] || echo 0 > idle-stop.txt
+"$here/site.sh" "$work" "$repo"
+site_ready=$(date +%s)
+app="web-$(jq -r .ref state.json).apps.$DOMAIN"
+signin=$(python3 -I -B "$here/real.py" signin-host state.json)
+check_cert "an app" "$app" 300 "$site_ready"
+check_cert "the workspace's sign-in host" "$signin" 300 "$site_ready"
+
+checks() { # when: the app (internet, database), the platform's database, ufw
+  local said encoding ufw
+  said=$(curl -sS --max-time 60 --cacert ca.pem "https://$app/internet" 2>&1 || true)
+  note --arg w "$1" --arg said "$said" '{test: ("the app reaches the internet with ufw on, " + $w), ok: ($said == "internet 200"), said: $said}'
+  said=$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' --cacert ca.pem "https://$app/new" 2>&1 || true)
+  note --arg w "$1" --arg said "$said" '{test: ("the app reaches its database with ufw on, " + $w), ok: ($said == "200"), said: $said}'
+  encoding=$(vm 'cd / && sudo -u postgres psql -XAt -F " " -d postgres' 2>/dev/null <<'SQL' || true
+SELECT pg_encoding_to_char(encoding), datcollate, datctype FROM pg_database WHERE datname = 'oxarium'
+SQL
+)
+  note --arg w "$1" --arg e "$encoding" '{test: ("the platform'"'"'s database is UTF8 with C.UTF-8, " + $w), ok: ($e == "UTF8 C.UTF-8 C.UTF-8"), said: $e}'
+  ufw=$(vm 'sudo ufw status | head -n 1' || true)
+  note --arg w "$1" --arg u "$ufw" '{test: ("ufw is still active, " + $w), ok: ($u == "Status: active"), said: $u}'
+  echo "$1: internet, database, encoding ($encoding), $ufw"
+}
+checks "after the install"
+
+echo "== a restart of the machine"
+boot=$(vm 'cat /proc/sys/kernel/random/boot_id')
+vm 'sudo systemctl reboot' || true
+for _ in $(seq 1 60); do
+  sleep 3
+  now=$(vm 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null || true)
+  [ -n "$now" ] && [ "$now" != "$boot" ] && break
+done
+for _ in $(seq 1 60); do
+  curl -fsS --cacert ca.pem --resolve "console.$DOMAIN:443:127.0.0.1" "https://console.$DOMAIN/healthz" >/dev/null 2>&1 && break
+  sleep 2
+done
+restarted=$(date +%s)
+check_cert "the console after the restart" "console.$DOMAIN" 90 "$restarted"
+check_cert "an app after the restart" "$app" 90 "$restarted"
+check_cert "the sign-in host after the restart" "$signin" 90 "$restarted"
+checks "after the restart"
+
+jq -s '{tests: ., ok: (map(.ok) | all)}' "$results" > real/real.json
+{
+  echo "### The install as a person does it"
+  echo
+  jq -r '.tests[] | "- \(if .ok then "ok" else "**FAIL**" end) \(.test)\(if .seconds then ": \(.seconds) s" else "" end)\(if (.ok | not) and .said then " (\(.said))" else "" end)"' real/real.json
+  echo
+  echo "The installer's output (typed answers; the password is never shown):"
+  echo
+  echo '```'
+  grep -v '^[[:space:]]*$' real/install.txt | tail -n 60
+  echo '```'
+} > real/summary.md
+jq -r '.tests[] | "\(if .ok then "ok  " else "FAIL" end) \(.test)"' real/real.json
+jq -e .ok real/real.json >/dev/null

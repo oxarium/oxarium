@@ -3,9 +3,11 @@
 `/` uses one kept connection, as an app does; `/new` opens a new connection for each request, so
 the load phase exercises the Postgres router's connection path (it is never published outside).
 `/plain` needs no database, so its first visit wakes the app and leaves the database asleep.
+`/internet` fetches a page of the internet from inside the sandbox (real.sh: with ufw on).
 """
 import html
 import os
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import psycopg
@@ -42,8 +44,19 @@ def content(path):
     return fresh() if path == "/new" else query()
 
 
+def internet():
+    with urllib.request.urlopen("https://deb.debian.org/debian/", timeout=20) as r:
+        return f"internet {r.status}".encode()
+
+
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/internet":
+            try:
+                self.answer(200, "text/plain", internet())
+            except Exception as error:  # noqa: BLE001 - the 503's text, which real.sh prints
+                self.answer(503, "text/plain", " ".join(str(error).split()).encode())
+            return
         try:
             n, notes = content(self.path)
         except Exception as error:  # noqa: BLE001 - the 503's text, which the driver prints

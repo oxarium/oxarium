@@ -233,6 +233,34 @@ has been idle longest. The run is red when a project is refused, when a first vi
 the kernel ended something for memory. The summary has the time of the first visits, asleep and
 awake, and the lowest memory available.
 
+## The install as a person does it
+
+With the input `real` the run does not use `gate.sh` and measures no memory phases (`real.sh`,
+`real.py`; what both install scripts need is in `common.sh`). It installs as somebody does on a fresh
+server:
+
+- **Let's Encrypt**, played by Pebble on the runner (the digest `oxarium/backend` pins for its
+  tests) with pebble-challtestsrv as its DNS: every name resolves to the runner's loopback, where
+  the machine's port 80 is forwarded, so Pebble's HTTP-01 reaches the machine's edge. The installer
+  gets Pebble's directory and the CA of Pebble's own HTTPS (`--acme-directory`, `--acme-ca-file`).
+- **A locale that does not exist**: `LANG=de_DE.UTF-8` in `/etc/default/locale`, not generated,
+  and `LC_CTYPE=UTF-8` in the installer's environment, as ssh passes a laptop's.
+- **ufw** installed and enabled, SSH allowed. The first try must be refused for it, leaving nothing
+  behind; then the commands that it printed are run as printed (the indented lines after the one
+  that says `ufw is active`).
+- **apt busy**: a process holds dpkg's and apt's locks (fcntl, as apt does) for 45 s from the start
+  of the install; the installer has to wait and say so.
+- **Typed answers**: `curl … | sudo sh` over `ssh -tt`, the questions answered in a terminal: the
+  domain, Let's Encrypt (Enter), its e-mail, the admin, backups on this server, the rest skipped.
+
+Then the installer's last lines must say that the console has its certificate; the console, the
+site's app (`site.sh`) and the workspace's sign-in host must each serve a certificate for exactly
+their name that verifies against Pebble's root, the app's and the sign-in host's within 5 minutes;
+the app reaches the internet (`/internet` of the site's app) and its database with ufw on; the
+platform's database is `UTF8` with `C.UTF-8`; ufw stays on. After a restart of the machine all of it
+again. Results in `real/` with the installer's output; the summary has how long each certificate
+took.
+
 ## Comparing by speed
 
 With the input `compare` the run measures no memory phases. It compares variants of the installed

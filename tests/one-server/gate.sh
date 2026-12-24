@@ -14,22 +14,13 @@ set -euo pipefail
 work=${1:?usage: gate.sh WORKDIR REPO_ROOT}
 repo=${2:?usage: gate.sh WORKDIR REPO_ROOT}
 cd "$work"
-ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
-# The commands are written here and run on the machine: expanding them on this side is meant.
-# shellcheck disable=SC2029
-vm() { ssh "${ssh_opts[@]}" debian@127.0.0.1 "$@"; }
-
-# The admin's password exists only on the runner and in the machine.
+# shellcheck source=common.sh
+. "$repo/tests/one-server/common.sh"
 umask 077
-head -c 24 /dev/urandom | base64 | tr -d '/+=' > admin-password
-
-# The release is served as GitHub serves one (release_server.py), over HTTPS with a certificate of
-# a throwaway CA that the machine trusts as it trusts GitHub's. The machine installs exactly as a
-# user does: curl | sh, the release downloaded by install.sh itself.
+new_password
+version="" site="" url=""   # set by serve_release
+serve_release "$repo"
 package=$(cd dist && ls oxarium-*-linux-amd64.tar.gz)
-version=${package#oxarium-}; version=${version%-linux-amd64.tar.gz}
-mkdir -p "releases/$version"
-cp "dist/$package" dist/install.sh dist/SHA256SUMS "releases/$version/"
 # Three releases that must be refused, each leaving nothing behind: one changed byte in the package,
 # a SHA256SUMS that does not list the package, an install.sh cut off in the middle.
 mkdir -p "releases/$version-flip" "releases/$version-unlisted" "releases/$version-cut"
@@ -41,25 +32,6 @@ echo "$(sha256sum "dist/$package" | cut -d' ' -f1)  oxarium-$version-flip-linux-
 cp "dist/$package" "releases/$version-unlisted/oxarium-$version-unlisted-linux-amd64.tar.gz"
 grep ' install.sh$' dist/SHA256SUMS > "releases/$version-unlisted/SHA256SUMS"
 head -c "$(( $(stat -c %s dist/install.sh) / 2 ))" dist/install.sh > "releases/$version-cut/install.sh"
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=one-server-releases \
-  -keyout releases-ca.key -out releases-ca.pem 2>/dev/null
-openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=10.0.2.2 \
-  -keyout releases.key -out releases.csr 2>/dev/null
-openssl x509 -req -in releases.csr -CA releases-ca.pem -CAkey releases-ca.key -CAcreateserial -days 1 \
-  -extfile <(printf 'subjectAltName=IP:10.0.2.2\nextendedKeyUsage=serverAuth\n') -out releases.pem 2>/dev/null
-python3 -I -B "$repo/tests/one-server/release_server.py" releases "$version" releases.pem releases.key 4443 \
-  > release-server.log 2>&1 &
-site=https://10.0.2.2:4443   # as https://github.com/oxarium/oxarium
-url=$site/releases
-scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-  releases-ca.pem admin-password debian@127.0.0.1:/tmp/
-vm "sudo install -m 0644 /tmp/releases-ca.pem /usr/local/share/ca-certificates/one-server-releases.crt &&
-    sudo update-ca-certificates >/dev/null && sudo install -d -m 0700 /root/one-server &&
-    sudo install -m 0600 /tmp/admin-password /root/one-server/admin-password && rm -f /tmp/admin-password /tmp/releases-ca.pem"
-for _ in $(seq 1 20); do vm "curl -fsSL -o /dev/null $url/latest" && break; sleep 1; done
-# For the uninstall at the end, as a user would keep it.
-vm "curl -fsSL -o /tmp/install.sh $site/releases/latest/download/install.sh &&
-    sudo install -m 0755 /tmp/install.sh /root/one-server/install.sh && rm -f /tmp/install.sh"
 
 # GATE_S3= (set and empty) skips the storage question, as somebody who only presses Enter does.
 s3=${GATE_S3-local}
@@ -70,18 +42,6 @@ run_install() { # install.sh's URL, its options before --
     ${s3:+OXARIUM_S3=$s3} OXARIUM_ADMIN_EMAIL=$ADMIN_EMAIL OXARIUM_ADMIN_NAME='Site Owner' OXARIUM_WORKSPACE_NAME='Site' \
     OXARIUM_ADMIN_PASSWORD_FILE=/root/one-server/admin-password \
     sh -s -- --yes $* -- --insecure-registry 10.0.2.2:5000" 2>&1
-}
-# Nothing of Oxarium on the machine: no unit, no user, no directory. Each line printed is one thing.
-left() {
-  vm 'sudo sh -s' <<'LEFT'
-systemctl list-unit-files --no-legend "oxarium*" | sed "s/^/unit: /"
-getent passwd oxarium oxarium-registry oxarium-garage oxarium-analytics | sed "s/^/user: /"
-for d in /opt/oxarium /etc/oxarium /etc/oxarium-node /var/lib/oxarium /var/lib/oxarium-node /usr/local/sbin/oxarium-install \
-  /var/tmp/oxarium-install.* /run/oxarium-setup.* /run/oxarium-install.* /tmp/oxarium-setup.*; do
-  [ ! -e "$d" ] || echo "path: $d"
-done
-true
-LEFT
 }
 refuse() { # what, what install.sh must say, install.sh's URL, its options
   local what=$1 says=$2 out
@@ -188,13 +148,8 @@ PG
   echo "the control-plane Postgres runs with shared_buffers ${PG_SHARED_BUFFERS_MB:-as installed} (MB) and malloc thresholds ${PG_MALLOC_KIB:-as installed} (KiB)"
 fi
 
-# The one setting that differs from an install by hand: mail is written to files on the machine
-# (MAIL_DIR, the backend's own option for tests) instead of sent, so the sign-in phase can read
-# its codes without a mail server. The backend's sandbox lets it write only its runtime
-# directory, so the files go there; it makes the directory itself (mode 0700).
-vm "sudo sh -c 'grep -q ^MAIL_DIR= /etc/oxarium/backend.env ||
-  printf \"MAIL_DIR=%s\nMAIL_FROM=no-reply@%s\n\" \"$MAIL_DIR\" \"$DOMAIN\" >> /etc/oxarium/backend.env' &&
-  if [ -n '${STATEMENT_CACHE:-}' ]; then
+mail_to_files
+vm "if [ -n '${STATEMENT_CACHE:-}' ]; then
     sudo sed -i -E '/^DATABASE_URL=/s/\$/\&statement-cache-capacity=${STATEMENT_CACHE:-}/' /etc/oxarium/backend.env &&
       sudo grep -c '^DATABASE_URL=.*[?].*&statement-cache-capacity=' /etc/oxarium/backend.env >/dev/null
   fi &&

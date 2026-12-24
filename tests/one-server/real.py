@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""The install as a person types it (real.sh), and what real.sh asks the console afterwards.
+
+  real.py install TRANSCRIPT ACME_EMAIL -- COMMAND...
+        runs COMMAND (ssh -tt to the machine, `curl … | sudo sh`) in a terminal and answers
+        install.sh's questions as a person does: the domain, Let's Encrypt (the default, Enter), its
+        e-mail, the admin, backups on this server, everything optional skipped with Enter. Writes what
+        the terminal showed to TRANSCRIPT (the password is never typed where it shows; checked) and
+        exits with the installer's exit code.
+  real.py signin-host STATE.json
+        prints the first workspace's sign-in host (<slug>.auth.<domain>)
+
+env: DOMAIN, ADMIN_EMAIL, ADMIN_PASSWORD_FILE (and for signin-host as drive.py: CA)
+"""
+
+import importlib.util
+import os
+import select
+import sys
+import time
+
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
+import drive  # noqa: E402 - the gate's own client, beside this file
+
+# The terminal driver of the installer's container test (tests/drive.py).
+_spec = importlib.util.spec_from_file_location("terminal", os.path.join(here, "..", "drive.py"))
+terminal = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(terminal)
+
+
+def drain(t, seconds):
+    """Everything the terminal shows until the command ends (EOF), then its exit code."""
+    end = time.time() + seconds
+    while time.time() < end:
+        r, _, _ = select.select([t.fd], [], [], 1)
+        if not r:
+            continue
+        try:
+            data = os.read(t.fd, 65536)
+        except OSError:
+            break
+        if not data:
+            break
+        t.buf += data
+    _, status = os.waitpid(t.pid, 0)
+    return t.buf.decode(errors="replace"), os.waitstatus_to_exitcode(status)
+
+
+def install(transcript_path, acme_email, command):
+    password = open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip()
+    t = terminal.Term(command, dict(os.environ))
+    seen = []
+
+    def step(prompt, answer, timeout=60):
+        seen.append(t.expect(prompt, timeout))
+        t.send(answer)
+
+    code = 1
+    try:
+        step(r"Domain \(e\.g\. example\.com\): ", os.environ["DOMAIN"], timeout=300)
+        step(r"How should the console and apps get certificates\?.*?Choose \[1\]: ", "")
+        step(r"Email for Let's Encrypt notices: ", acme_email)
+        step(r"Admin account.*?Email: ", os.environ["ADMIN_EMAIL"])
+        step(r"Your name: ", "Site Owner")
+        step(r"not shown\): ", password)
+        step(r"Again: ", password)
+        step(r"Name of the first workspace \[[^\]]*\]: ", "Site")
+        step(r"Set up an SMTP server now\? \[y/N\]: ", "")
+        step(r"Where should backups go\?.*?Choose \[1\]: ", "2")
+        step(r"GitHub or Google\? \[y/N\]: ", "")
+        step(r"Telegram.*?\[y/N\]: ", "")
+        step(r"Web analytics for your apps:.*?Choose \[1\]: ", "")
+        step(r"Install now\? \[Y/n\]: ", "")
+        rest, code = drain(t, 1800)
+    except SystemExit as stuck:   # a question that did not come: what the terminal showed so far
+        rest = str(stuck)
+    shown = "".join(seen) + rest
+    leaked = password in shown
+    with open(transcript_path, "w") as f:
+        f.write(shown.replace(password, "<password>").replace("\r\n", "\n"))
+    if leaked:
+        print("the admin password showed on the terminal", file=sys.stderr)
+        sys.exit(1)
+    sys.exit(code)
+
+
+def signin_host(state_path):
+    import json
+
+    state = json.load(open(state_path))
+    password = open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip()
+    owner = drive.sign_in(os.environ["ADMIN_EMAIL"], password, state["totp_secret"])
+    slug = next(w["slug"] for w in owner.call("GET", "/v1/me")["workspaces"] if w["id"] == state["workspace"])
+    print(f"{slug}.auth.{drive.DOMAIN}")
+
+
+def main():
+    if len(sys.argv) >= 6 and sys.argv[1] == "install" and sys.argv[4] == "--":
+        install(sys.argv[2], sys.argv[3], sys.argv[5:])
+    elif len(sys.argv) == 3 and sys.argv[1] == "signin-host":
+        signin_host(sys.argv[2])
+    else:
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

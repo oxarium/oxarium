@@ -76,6 +76,10 @@ on:
       projects:
         description: "Instead of the memory phases, this many projects on the machine, each with an app and a database (empty = no)"
         required: false
+      real:
+        description: "Instead of the gate and the memory phases, the install as a person does it: Let's Encrypt (Pebble), ufw, busy apt, a broken locale, typed answers"
+        type: boolean
+        default: false
       profile_functions:
         description: "The backend run was built with profile_generate: keep which of its functions ran (for oxarium/backend's hot-functions; no measurement)"
         type: boolean
@@ -163,6 +167,7 @@ jobs:
 
       - name: Install (the gate)
         id: install
+        if: ${{ !inputs.real }}
         run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
 
       - name: Compare by speed (the variants in turns)
@@ -173,35 +178,44 @@ jobs:
         if: ${{ inputs.compare && !cancelled() }}
         run: cat "$WORK/speed/speed.md" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: The install as a person does it (Let's Encrypt through Pebble, ufw, busy apt, a broken locale, typed answers)
+        id: real
+        if: ${{ inputs.real }}
+        run: tests/one-server/real.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: Report the install as a person does it
+        if: ${{ inputs.real && !cancelled() }}
+        run: cat "$WORK/real/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Many projects on the machine, visited in turn
-        if: ${{ !inputs.compare && inputs.projects }}
+        if: ${{ !inputs.compare && !inputs.real && inputs.projects }}
         run: tests/one-server/many.sh "$WORK" "$GITHUB_WORKSPACE" "$PROJECTS"
 
       - name: Report the many projects
-        if: ${{ !inputs.compare && inputs.projects && !cancelled() }}
+        if: ${{ !inputs.compare && !inputs.real && inputs.projects && !cancelled() }}
         run: cat "$WORK/many/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Measure (site, then quiet, normal, load, quiet again and first visits)
-        if: ${{ !inputs.compare && !inputs.projects }}
+        if: ${{ !inputs.compare && !inputs.real && !inputs.projects }}
         run: tests/one-server/measure.sh "$WORK" "$GITHUB_WORKSPACE"
 
       - name: Report
         id: report
-        if: ${{ !inputs.compare && !inputs.projects }}
+        if: ${{ !inputs.compare && !inputs.real && !inputs.projects }}
         run: python3 -I -B tests/one-server/report.py "$WORK" >> "$GITHUB_STEP_SUMMARY"
 
       # After the measurement, so that it measures nothing of them: the registry on the server, then what
       # listens where with an app, its database and the registry in use.
       - name: The registry on the server (oxa deploy from the runner)
-        if: ${{ !inputs.compare && !inputs.projects && !inputs.profile_functions }}
+        if: ${{ !inputs.compare && !inputs.real && !inputs.projects && !inputs.profile_functions }}
         run: tests/one-server/registry.sh "$WORK" "$GITHUB_WORKSPACE"
 
       - name: What listens where (a scan from outside, probes from inside an app)
-        if: ${{ !inputs.compare && !inputs.projects && !inputs.profile_functions && !cancelled() }}
+        if: ${{ !inputs.compare && !inputs.real && !inputs.projects && !inputs.profile_functions && !cancelled() }}
         run: tests/one-server/ports.sh "$WORK" "$GITHUB_WORKSPACE"
 
       - name: Report the registry and the ports
-        if: ${{ !inputs.compare && !inputs.projects && !inputs.profile_functions && !cancelled() }}
+        if: ${{ !inputs.compare && !inputs.real && !inputs.projects && !inputs.profile_functions && !cancelled() }}
         run: |
           {
             echo "### The registry on the server"
@@ -260,6 +274,7 @@ jobs:
             ${{ runner.temp }}/one-server/registry/
             ${{ runner.temp }}/one-server/ports/
             ${{ runner.temp }}/one-server/many/
+            ${{ runner.temp }}/one-server/real/
 
       # After the report and the upload, so that the numbers are kept: a phase whose traffic
       # failed (under 95 % ok in normal) or one in which the kernel killed something for memory is
@@ -277,5 +292,5 @@ jobs:
       # Last, because it takes the machine apart.
       # Whenever the install went through, whatever the steps after it said.
       - name: Uninstall leaves nothing behind
-        if: ${{ !inputs.compare && !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !inputs.compare && !cancelled() && (steps.install.outcome == 'success' || steps.real.outcome == 'success') }}
         run: tests/one-server/uninstall.sh "$WORK"
