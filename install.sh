@@ -505,6 +505,13 @@ precheck() {
   done
 }
 
+# The release's own checks of this server (ports, firewall, networks): before anybody types an
+# answer. A release before 0.1.0-rc.3 has them only inside its install.
+check_server() { # release [restore]
+  grep -q '^  preflight)' "$1/selfhost/oxarium-install" || return 0
+  bash "$1/selfhost/oxarium-install" preflight ${2:+"$2"}
+}
+
 cmd_install() {
   version="" from=""
   while [ $# -gt 0 ]; do
@@ -524,9 +531,7 @@ cmd_install() {
   step "Getting the release"
   [ -n "$from" ] || bigdir
   rel=$(get_release "$version" "$from")
-  # The release's own checks of this server (ports, firewall, networks): before anybody types an
-  # answer. A release before 0.1.0-rc.3 has them only inside its install.
-  if grep -q '^  preflight)' "$rel/selfhost/oxarium-install"; then bash "$rel/selfhost/oxarium-install" preflight; fi
+  check_server "$rel"
   [ "$INTERACTIVE" = false ] || questions
   arg --domain "$domain" --from "$rel"
   # Unattended: the recovery key is not printed into a log, the installer names the command.
@@ -562,6 +567,11 @@ cmd_restore() {
   workdir
   ARGS_FILE="$WORK/args"; : > "$ARGS_FILE"
   tty_open
+  step "Getting the release"
+  [ -n "$from" ] || bigdir
+  rel=$(get_release "$version" "$from")
+  knows_backup "$rel" || die "this release has no restore: give --version 0.1.0-rc.3 or newer"
+  check_server "$rel" restore
   if [ "$INTERACTIVE" = true ]; then
     outln ""; outln "-- Restore Oxarium from its backup --"
     ask_secret "$WORK/recovery.key" "Recovery key (OXR1-..., not shown)"
@@ -595,9 +605,6 @@ cmd_restore() {
   arg --recovery-key-file "$WORK/recovery.key"
   [ -z "$at" ] || arg --at "$at"
   [ -z "$file" ] || arg --file "$file"
-  step "Getting the release"
-  [ -n "$from" ] || bigdir
-  rel=$(get_release "$version" "$from")
   arg --from "$rel"
   for x in "$@"; do arg "$x"; done
   step "Restoring (the backup is opened first; nothing changes before it is whole)"

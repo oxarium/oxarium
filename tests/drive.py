@@ -254,6 +254,49 @@ def refused():
     check("Domain" not in out and not os.path.exists("/out/record.json"), "before any question, and nothing is installed")
 
 
+def restore():
+    key = "OXR1-ABCDE-FGHIJ-KLMNO"
+
+    def start():
+        return Term(["sh", "/src/install.sh", "restore", "--from", "/rel"], dict(os.environ))
+
+    open("/out/refuse", "w").close()
+    out, code = start().rest()
+    os.remove("/out/refuse")
+    check(code != 0 and "port 80 is taken" in out and "Recovery key" not in out,
+          "a server that the release's checks refuse: said before the key is asked for")
+    t = start()
+    seen = []
+
+    def step(prompt, answer):
+        seen.append(t.expect(prompt))
+        t.send(answer)
+    step(r"Recovery key \(OXR1-\.\.\., not shown\): ", key)
+    step(r"Bucket endpoint URL: ", "https://acct.r2.cloudflarestorage.com")
+    step(r"Region \[auto\]: ", "")
+    step(r"Bucket: ", "backups")
+    step(r"Access key id: ", "AKID1")
+    step(r"Secret access key \(not shown\): ", SECRETS["s3"])
+    step(r"Prefix inside the bucket .*?: ", "oxa")
+    step(r"Path-style addressing .*?\[y/N\]: ", "")
+    out, code = t.rest()
+    transcript = "".join(seen) + out
+    check(code == 0, f"interactive restore exits 0 (got {code})")
+    check(open("/out/preflight").read() == "restore\n", "the checks are those of a restore")
+    check(key not in transcript and SECRETS["s3"] not in transcript, "neither the key nor the secret shows on the terminal")
+    rec = json.load(open("/out/record.json"))
+    a, files = rec["args"], rec["files"]
+    check(a[0] == "restore" and a[a.index("--from") + 1] == "/rel", "oxarium-install restore is called with the release")
+    check(a[a.index("--s3-bucket") + 1] == "backups" and a[a.index("--s3-prefix") + 1] == "oxa" and "--s3-path-style" not in a,
+          "the bucket as answered")
+    check(not any(key in x or SECRETS["s3"] in x for x in a), "no secret on the command line")
+    for flag, content in (("--recovery-key-file", key), ("--s3-secret-access-key-file", SECRETS["s3"])):
+        f = files.get(flag)
+        check(f is not None and f["content"] == content + "\n" and f["mode"] == "0600" and f["dir_mode"] == "0700",
+              f"{flag}: as typed, a 0600 file in a 0700 directory")
+    check(not any(n.startswith("oxarium-setup.") for n in os.listdir("/run")), "the setup directory is removed afterwards")
+
+
 def uninstall():
     t = Term(["sh", "/src/install.sh", "uninstall", "--purge"], dict(os.environ))
     t.expect(r"Type 'delete everything' to go on: ")
@@ -270,5 +313,5 @@ def uninstall():
 
 if __name__ == "__main__":
     {"container": container, "refused": refused, "names": names, "interactive": interactive, "unattended": unattended,
-     "uninstall": uninstall}[sys.argv[1]]()
+     "restore": restore, "uninstall": uninstall}[sys.argv[1]]()
     sys.exit(1 if FAILS else 0)
