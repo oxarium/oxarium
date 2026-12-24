@@ -12,10 +12,18 @@
 # image registry of this run listens. The runner reaches the guest's SSH on 127.0.0.1:2222 and its
 # HTTPS edge (443, and 80) on the same ports of 127.0.0.1. The Postgres router is not forwarded:
 # a server never publishes it, and the load reaches it through the app.
+#
+# MACHINE=2 boots a second machine beside the first on the same runner (tests/compare/speed.sh): its SSH is on
+# 127.0.0.1:2223, its second network card on 10.9.1.0/24, and nothing else of it is forwarded.
 set -euo pipefail
 work=${1:?usage: vm.sh WORKDIR}
 mkdir -p "$work"
 cd "$work"
+n=${MACHINE:-1}
+[[ "$n" =~ ^[12]$ ]] || { echo "MACHINE is not 1 or 2" >&2; exit 1; }
+ssh_port=$((2221 + n))
+forwards=hostfwd=tcp:127.0.0.1:$ssh_port-:22
+[ "$n" = 2 ] || forwards+=,hostfwd=tcp:127.0.0.1:443-:443,hostfwd=tcp:127.0.0.1:80-:80
 
 case "${OS:-debian13}" in
   debian13)
@@ -88,11 +96,13 @@ if [ -n "${SPEED_NET:-}${SCAN_NET:-}" ]; then
   sudo udevadm trigger --name-match=vhost-net 2>/dev/null || true
   sudo udevadm settle --timeout=10 || true
   vhost=$([ -w /dev/vhost-net ] && echo on || echo off)
-  sudo ip tuntap add dev oxa-speed mode tap user "$(id -un)"
-  sudo ip addr add 10.9.0.1/24 dev oxa-speed
-  sudo ip link set oxa-speed up
-  second=(-netdev "tap,id=n1,ifname=oxa-speed,script=no,downscript=no,vhost=$vhost"
-    -device "virtio-net-pci,netdev=n1,mac=52:54:00:09:00:02")
+  tap=oxa-speed
+  [ "$n" = 1 ] || tap+=$n
+  sudo ip tuntap add dev "$tap" mode tap user "$(id -un)"
+  sudo ip addr add "10.9.$((n - 1)).1/24" dev "$tap"
+  sudo ip link set "$tap" up
+  second=(-netdev "tap,id=n1,ifname=$tap,script=no,downscript=no,vhost=$vhost"
+    -device "virtio-net-pci,netdev=n1,mac=52:54:00:09:00:0$((n + 1))")
   echo "a second network card, vhost $vhost"
 fi
 # A comparison with a database larger than its memory reads the disk: then the runner must not keep it in its own.
@@ -100,11 +110,11 @@ cache=unsafe
 if jq -e '(.database_scale // 0) > 10' <<<"${COMPARE:-null}" >/dev/null 2>&1; then cache=none; fi
 qemu-system-x86_64 -name one-server -machine q35,accel=kvm -cpu host -smp "${CPUS:-2}" -m "${MEMORY_MB:-1024}" \
   -drive "file=disk.qcow2,if=virtio,cache=$cache" -drive file=seed.iso,if=virtio,media=cdrom \
-  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:443-:443,hostfwd=tcp:127.0.0.1:80-:80 \
+  -netdev "user,id=n0,$forwards" \
   -device "virtio-net-pci,netdev=n0${NET_MTU:+,host_mtu=$NET_MTU}" "${second[@]}" -display none -serial file:console.log -monitor none \
-  -daemonize -pidfile qemu.pid
+  -qmp unix:qmp.sock,server=on,wait=off -daemonize -pidfile qemu.pid
 
-ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5)
+ssh_opts=(-i key -p "$ssh_port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5)
 for _ in $(seq 1 60); do
   if ssh "${ssh_opts[@]}" debian@127.0.0.1 'cloud-init status --wait >/dev/null 2>&1; true'; then break; fi
   sleep 5
