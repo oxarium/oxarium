@@ -112,6 +112,21 @@ Everything the installer asked as optional can be set later:
   requests wait during the restart instead of failing. A group set there is read-only for
   `oxa settings` until you remove its lines.
 
+## Connection pools
+
+An upgrade can replace the Postgres router. Connections that rest in your app's pool are closed then, and
+your driver opens new ones. Two drivers want a line for that:
+
+```js
+// node-postgres: without a listener the error of a resting connection ends the process
+pool.on('error', (err) => console.error('idle connection ended:', err.code, err.message));
+```
+
+```python
+# psycopg_pool: looks at a connection before your code gets it
+pool = ConnectionPool(conninfo, check=ConnectionPool.check_connection)
+```
+
 ## Backups and restore
 
 With object storage configured, every database is backed up daily (kept 7 days) and its WAL is
@@ -154,7 +169,7 @@ journalctl -u oxarium-backend        # control plane
 journalctl -u oxarium-node           # node agent
 ```
 
-With object storage, app logs are in the console.
+With object storage, app logs are in the console, a minute or two after your app wrote them.
 
 ## Uninstall
 

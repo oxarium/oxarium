@@ -238,7 +238,8 @@ regularly, or move to a bucket at a provider later.
 
 Backups belong off the server. A bucket at a provider is the simplest way to get that. If you run
 your own S3-compatible server elsewhere, any of them works through the first storage choice (with
-path style).
+path style). Over the internet it needs an `https://` endpoint; `http://` is taken for one in your own
+network.
 
 Choosing a self-hosted S3 server in 2026:
 
