@@ -27,10 +27,10 @@ cache that no process maps is not counted, because the kernel gives it back when
   billing and analytics are apps you add yourself. Supabase is a backend without a place to run your app. Each line
   is what that project ships as its default.
 - **It is the state after the install,** the lowest that each of them has. Every one of them grows with what you
-  run on it; Oxarium's own services take about 100 MiB with an app, a database and sign-in in use
+  run on it; Oxarium's own services take about 95 MiB with an app, a database and sign-in in use
   ([docs/benchmarks.md](../../docs/benchmarks.md)).
-- **Install times are not compared yet.** Oxarium has no release: its parts come from this repository's release dry
-  runs and lie next to the machine, while the others download theirs from the internet.
+- **Install times are not compared yet.** Here Oxarium's parts come from this repository's release dry runs and lie
+  next to the machine, while the others download theirs from the internet.
 - The versions are the newest on the day of the run; the run's report names every image.
 
 ## The charts

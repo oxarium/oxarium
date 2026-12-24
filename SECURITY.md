@@ -10,7 +10,8 @@ report from a scanner. Test only on servers that are yours.
 
 ## Which versions get fixes
 
-There is no release yet: reports about the `main` branches are welcome now. From the first release on, the newest one gets the fixes.
+The newest release gets the fixes. Until 0.1.0 that is the trial release
+[v0.1.0-rc.2](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.2). Reports about the `main` branches are welcome too.
 
 ## How Oxarium protects a server
 
