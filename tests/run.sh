@@ -37,7 +37,7 @@ printf '#!/bin/sh\n[ "$1" = status ] && { echo "release: test"; exit 0; }\necho 
 chmod 755 /rel/selfhost/oxarium-install /usr/local/sbin/oxarium-install
 EOF
 rc=0
-for t in container refused interactive unattended; do
+for t in container refused names interactive unattended; do
   echo "--- $t"
   docker exec "$name" python3 /src/tests/drive.py "$t" || rc=1
 done

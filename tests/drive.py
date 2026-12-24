@@ -209,6 +209,34 @@ def container():
     check("domain" not in out.lower() and not os.path.exists("/out/record.json"), "before any question")
 
 
+def names():
+    # What the names lead to, said after the domain: this server's address, and another machine's beside it.
+    fake = "/usr/local/bin/getent"
+    with open(fake, "w") as f:
+        f.write('''#!/bin/sh
+own=$(ip -o -4 addr show scope global | awk '{sub("/.*", "", $4); print $4; exit}')
+echo "$own STREAM $2"
+case "$2" in
+  console.*) echo "192.0.2.9 STREAM"; echo "2001:db8::9 STREAM" ;;
+esac
+''')
+    os.chmod(fake, 0o755)
+    t = Term(["sh", "/src/install.sh", "--from", "/rel"], dict(os.environ))
+    t.expect(r"Domain \(e\.g\. example\.com\): ")
+    t.send("example.org")
+    said = t.expect(r"Choose \[1\]: ").replace("\r", "")
+    os.remove(fake)
+    os.write(t.fd, b"\x03")
+    t.rest()
+    line = re.search(r"console\.example\.org ->(.*)\n", said)
+    line = line[1] if line else ""
+    check("192.0.2.9" in line and "2001:db8::9" in line and re.findall(r"(\S+) \(this server\)", line) not in ([], ["192.0.2.9"], ["2001:db8::9"]),
+          "each address of a name is shown, the server's own marked")
+    check(re.search(r"\*\.apps\.example\.org -> [0-9.]+ \(this server\)\n", said), "a name that leads here alone")
+    check("lead to another machine too" in said, "a second record that leads elsewhere is pointed out")
+    check("leave AAAA records out" in said, "so are AAAA records")
+
+
 def refused():
     open("/out/refuse", "w").close()
     out, code = Term(["sh", "/src/install.sh", "--from", "/rel"], dict(os.environ)).rest()
@@ -232,6 +260,6 @@ def uninstall():
 
 
 if __name__ == "__main__":
-    {"container": container, "refused": refused, "interactive": interactive, "unattended": unattended,
+    {"container": container, "refused": refused, "names": names, "interactive": interactive, "unattended": unattended,
      "uninstall": uninstall}[sys.argv[1]]()
     sys.exit(1 if FAILS else 0)

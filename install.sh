@@ -206,17 +206,23 @@ urlencode() {
 dns_check() { # domain
   own=$(ip -o addr show scope global 2>/dev/null | awk '{sub("/.*", "", $4); print $4}' | tr '\n' ' ')
   probe=check-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
-  bad=0 proxied=0
+  bad=0 proxied=0 mixed=0 v6=0
   for h in "console.$1" "$probe.apps.$1" "$probe.auth.$1"; do
     got=$(getent ahosts "$h" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ')
     shown=$(printf '%s' "$h" | sed "s/^$probe\./*./")
     if [ -z "$got" ]; then
       outln "  $shown: no DNS record"; bad=1
     else
-      match=no
-      for a in $got; do case " $own " in *" $a "*) match=yes ;; esac; done
-      outln "  $shown -> $got$([ $match = yes ] && echo '(this server)')"
-      [ $match = yes ] || bad=2
+      match=no stranger=no line=""
+      for a in $got; do
+        case "$a" in *:*) v6=1 ;; esac
+        case " $own " in
+          *" $a "*) match=yes line="$line $a (this server)" ;;
+          *) stranger=yes line="$line $a" ;;
+        esac
+      done
+      outln "  $shown ->$line"
+      if [ $match = no ]; then bad=2; elif [ $stranger = yes ]; then mixed=1; fi
       case " $got" in
         *" 104."1[6-9].* | *" 104.2"[0-7].* | *" 172.6"[4-9].* | *" 172.7"[01].* | *" 188.114."* | *" 2606:4700:"*) proxied=1 ;;
       esac
@@ -229,9 +235,12 @@ dns_check() { # domain
     outln "  Add DNS records for console.$1, *.apps.$1 and *.auth.$1 pointing at this server."
     outln "  You can install now; certificates are issued once the names resolve."
   elif [ $bad = 2 ]; then
-    outln "  These addresses are not this server's own ($own). Fine behind NAT or a load balancer"
+    outln "  These addresses are not this server's own (${own% }). Fine behind NAT or a load balancer"
     outln "  that forwards 80 and 443 here; otherwise fix the records."
+  elif [ $mixed = 1 ]; then
+    outln "  Some lead to another machine too: remove those records, or visitors and Let's Encrypt go there."
   fi
+  [ $v6 = 0 ] || [ $proxied = 1 ] || outln "  Oxarium answers on IPv4 only for now: leave AAAA records out."
 }
 
 # --- install ------------------------------------------------------------------------
