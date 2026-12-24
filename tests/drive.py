@@ -7,6 +7,7 @@ import os
 import pty
 import re
 import select
+import subprocess
 import sys
 import time
 
@@ -74,26 +75,115 @@ SECRETS = {
 }
 
 
+def server(own, seen=""):
+    """This machine as the installer sees it: its own address, the one others see (behind address
+    translation), and the DNS: nip.io's names, and a domain whose console leads elsewhere too."""
+    fakes = {
+        "ip": f'''case "$*" in
+  "-4 route get 1.1.1.1") echo "1.1.1.1 via 203.0.113.1 dev eth0 src {own} uid 0" ;;
+  *) echo "2: eth0    inet {own}/24 brd 203.0.113.255 scope global eth0" ;;
+esac''',
+        "getent": f'''case "$2" in
+  *.nip.io) echo "$2" | sed -E 's/.*[^0-9]([0-9]+)-([0-9]+)-([0-9]+)-([0-9]+)[.]nip[.]io$/\\1.\\2.\\3.\\4 STREAM/' ;;
+  *) echo "{seen or own} STREAM $2" ;;
+esac
+case "$2" in console.example.org) echo "192.0.2.9 STREAM"; echo "2001:db8::9 STREAM" ;; esac''',
+        # The echo service is all that the installer asks for here.
+        "curl": f'case "$*" in *https://1.1.1.1/cdn-cgi/trace) printf "h=1.1.1.1\\nip={seen}\\n" ;; *) exit 7 ;; esac',
+    }
+    for name, script in fakes.items():
+        with open(f"/usr/local/bin/{name}", "w") as f:
+            f.write("#!/bin/sh\n" + script + "\n")
+        os.chmod(f"/usr/local/bin/{name}", 0o755)
+
+
+def record():
+    """What oxarium-install was called with: the arguments, one option's value, the secret files."""
+    rec = json.load(open("/out/record.json"))
+    os.remove("/out/record.json")
+    a = rec["args"]
+    return a, lambda flag: a[a.index(flag) + 1] if flag in a else None, rec["files"]
+
+
+class Install:
+    """install.sh in a terminal, answered step by step."""
+
+    def __init__(self, rel="/rel", **env):
+        self.t = Term(["sh", "/src/install.sh", "--from", rel], dict(os.environ, **env))
+        self.seen = []
+
+    def step(self, prompt, answer):
+        said = self.t.expect(prompt)
+        self.seen.append(said)
+        self.t.send(answer)
+        return said.replace("\r", "")
+
+    def account(self, email="ada@example.org"):
+        self.step(r"Email: ", email)
+        self.step(r"Name \[[^\]]*\]: ", "")
+        self.step(r"not shown\): ", SECRETS["admin"])
+        self.step(r"Again: ", SECRETS["admin"])
+        self.step(r"First workspace .*?\[[^\]]*\]: ", "")
+
+    def end(self):
+        out, code = self.t.rest()
+        return "".join(self.seen) + out, code
+
+    def leave(self):
+        os.write(self.t.fd, b"\x03")
+        self.t.rest()
+
+
+def shortest():
+    # Enter for everything but the account.
+    server("203.0.113.5")
+    i = Install()
+    menu = i.step(r"How should people reach this server\?.*?Choose \[1\]: ", "")
+    check("1) At its address: https://203.0.113.5 " in menu, "the server's address is filled in")
+    check("2) At a free nip.io name: https://console.203-0-113-5.nip.io " in menu, "so is the name made of it")
+    said = i.step(r"Email: ", "ada@example.org")
+    check("https://web.apps.203-0-113-5.nip.io" in said and "does not answer" not in said, "it says where apps will be")
+    i.step(r"Name \[ada\]: ", "")
+    i.step(r"not shown\): ", SECRETS["admin"])
+    i.step(r"Again: ", SECRETS["admin"])
+    i.step(r"First workspace .*?\[ada\]: ", "")
+    i.step(r"Set any of it up now\?.*?\[y/N\]: ", "")
+    summary = i.step(r"Install now\? \[Y/n\]: ", "")
+    shown, code = i.end()
+    check(code == 0, f"address, Enter, account, Enter: exits 0 (got {code})")
+    check("https://203.0.113.5\n" in summary and "https://<name>.apps.203-0-113-5.nip.io" in summary, "the summary names both hosts")
+    check("letsencrypt.org/repository" in summary and "ada@example.org" in summary, "and Let's Encrypt's terms with the contact")
+    check("databases have none" in summary, "and that there are no backups yet")
+    check(SECRETS["admin"] not in shown, "the password never shows")
+    a, val, _ = record()
+    check(val("--console-host") == "203.0.113.5" and val("--domain") == "203-0-113-5.nip.io", "console at the address, apps below nip.io")
+    check(val("--tls") == "self-signed" and val("--acme-email") == "ada@example.org", "Let's Encrypt with the admin's address as contact")
+    check(val("--admin-name") == "ada" and val("--workspace-name") == "ada", "name and workspace from the e-mail address")
+    check(val("--analytics") == "embedded" and not any(x.startswith(("--s3-", "--smtp-", "--public-")) or "oauth" in x for x in a),
+          "nothing optional, and no public address beside the server's own")
+
+
 def interactive():
-    env = dict(os.environ, OXARIUM_ACME_EMAIL="ops@example.org")
-    t = Term(["sh", "/src/install.sh", "--from", "/rel"], env)
-    seen = []
-    def step(prompt, answer):
-        seen.append(t.expect(prompt))
-        t.send(answer)
-    step(r"Domain \(e\.g\. example\.com\): ", "Example.ORG")
-    step(r"Choose \[1\]: ", "1")
-    step(r"Email for Let's Encrypt notices \[ops@example\.org\]: ", "")
+    # A domain of one's own and everything optional.
+    server("203.0.113.5")
+    i = Install()
+    step, seen = i.step, i.seen
+    step(r"Choose \[1\]: ", "3")
+    step(r"Domain \(e\.g\. example\.com\): ", "not a domain")
+    step(r"not a DNS name\.\s+Domain .*?: ", "203.0.113.5")
+    step(r"not a DNS name\.\s+Domain .*?: ", "https://Console.Example.NET/")
     step(r"Email: ", "not-an-email")
     step(r"Not an email address\.\s+Email: ", "admin@example.org")
-    step(r"Your name: ", "Ada Admin")
+    step(r"Name \[admin\]: ", "Ada Admin")
     step(r"not shown\): ", "short")
     step(r"Again: ", "short")
     step(r"At least 10 characters.*?not shown\): ", SECRETS["admin"])
     step(r"Again: ", "different one!!")
     step(r"They differ; once more\.\s+Password.*?not shown\): ", SECRETS["admin"])
     step(r"Again: ", SECRETS["admin"])
-    step(r"Name of the first workspace \[Ada Admin's workspace\]: ", "")
+    step(r"First workspace .*?\[Ada Admin\]: ", "")
+    step(r"How should the console and apps get certificates\?.*?Choose \[1\]: ", "")
+    step(r"Set any of it up now\?.*?\[y/N\]: ", "y")
     step(r"Set up an SMTP server now\? \[y/N\]: ", "y")
     step(r"SMTP host: ", "smtp.example.org")
     step(r"Port .*?\[587\]: ", "")
@@ -109,7 +199,7 @@ def interactive():
     step(r"Prefix inside the bucket .*?: ", "oxa/")
     step(r"Path-style addressing .*?\[y/N\]: ", "")
     step(r"GitHub or Google\? \[y/N\]: ", "y")
-    step(r"GitHub \(create an OAuth app; callback https://console\.example\.org/v1/auth/oauth/github/callback\)\? \[y/N\]: ", "y")
+    step(r"GitHub \(create an OAuth app; callback https://console\.example\.net/v1/auth/oauth/github/callback\)\? \[y/N\]: ", "y")
     step(r"GitHub client id: ", "Iv1.abc")
     step(r"GitHub client secret \(not shown\): ", SECRETS["gh"])
     step(r"Google .*?\[y/N\]: ", "n")
@@ -118,32 +208,27 @@ def interactive():
     step(r"does not look like a bot token.*?Bot token \(not shown\): ", SECRETS["tg"])
     step(r"Bot username \(without @\): ", "@oxa_alerts_bot")
     step(r"Choose \[1\]: ", "2")
-    summary = t.expect(r"Install now\? \[Y/n\]: ")
-    t.send("")
-    out, code = t.rest()
-    transcript = "".join(seen) + summary + out
+    summary = step(r"Install now\? \[Y/n\]: ", "")
+    transcript, code = i.end()
     check(code == 0, f"interactive install exits 0 (got {code})")
     for name, value in SECRETS.items():
         check(value not in transcript, f"the {name} secret never shows on the terminal")
-    check("example.org" in summary and "admin@example.org (password set)" in summary, "summary names domain and admin")
+    check("https://console.example.net\n" in summary and "admin@example.org (password set)" in summary, "summary names console and account")
     check("Analytics:  full" in summary and "GitHub" in summary and "@oxa_alerts_bot" in summary, "summary lists the options")
-    rec = json.load(open("/out/record.json"))
-    a = rec["args"]
-    def val(flag):
-        return a[a.index(flag) + 1] if flag in a else None
+    a, val, files = record()
     check(a[0] == "install", "oxarium-install install is called")
-    check(val("--domain") == "example.org", "domain lowercased")
-    check(val("--tls") == "self-signed" and val("--acme-email") == "ops@example.org", "Let's Encrypt = self-signed fallback + ACME")
+    check(val("--domain") == "example.net" and val("--console-host") == "console.example.net",
+          "the console's address typed as the domain: the domain is what it stands in, lowercased")
+    check(val("--tls") == "self-signed" and val("--acme-email") == "admin@example.org", "Let's Encrypt = self-signed fallback + ACME")
     check(val("--admin-email") == "admin@example.org" and val("--admin-name") == "Ada Admin", "admin flags")
-    check(val("--workspace-name") == "Ada Admin's workspace", "workspace default")
-    check(val("--mail-from") == "Oxarium <no-reply@example.org>", "mail-from default, one argument with spaces")
+    check(val("--workspace-name") == "Ada Admin", "workspace default")
+    check(val("--mail-from") == "Oxarium <no-reply@example.net>", "mail-from default, one argument with spaces")
     check(val("--s3-prefix") == "oxa/" and "--s3-path-style" not in a, "s3 prefix, no path style")
     check(val("--telegram-bot-username") == "oxa_alerts_bot", "@ stripped from the bot username")
     check(val("--analytics") == "full", "analytics full")
     check(val("--from") == "/rel", "release dir passed")
     for name, value in SECRETS.items():
         check(all(value not in x for x in a), f"the {name} secret is not on the command line")
-    files = rec["files"]
     for flag in ("--admin-password-file", "--smtp-url-file", "--s3-secret-access-key-file",
                  "--github-oauth-client-secret-file", "--telegram-bot-token-file"):
         f = files.get(flag)
@@ -162,40 +247,67 @@ def unattended():
         f.write(SECRETS["admin"] + "\n")
     with open("/secrets/s3", "w") as f:
         f.write(SECRETS["s3"])
-    env = dict(os.environ, OXARIUM_DOMAIN="box.example.net", OXARIUM_TLS="self-signed",
-               OXARIUM_ADMIN_EMAIL="root@example.net", OXARIUM_ADMIN_NAME="Root Person",
-               OXARIUM_ADMIN_PASSWORD_FILE="/secrets/pw", OXARIUM_S3_ENDPOINT="https://s3.example.net",
-               OXARIUM_S3_BUCKET="b", OXARIUM_S3_ACCESS_KEY_ID="k", OXARIUM_S3_SECRET_ACCESS_KEY_FILE="/secrets/s3",
-               OXARIUM_S3_PATH_STYLE="true")
-    import subprocess
-    p = subprocess.run(["sh", "/src/install.sh", "--yes", "--from", "/rel", "--", "--advertise-address", "10.1.2.3"],
-                       env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True)
+    server("203.0.113.5")
+
+    def run(*more, rel="/rel", yes=("--yes",), **env):
+        return subprocess.run(["sh", "/src/install.sh", *yes, "--from", rel, *more], env=dict(os.environ, **env),
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True)
+
+    account = {"OXARIUM_ADMIN_EMAIL": "root@example.net", "OXARIUM_ADMIN_PASSWORD_FILE": "/secrets/pw"}
+    p = run(OXARIUM_DOMAIN="203.0.113.5", **account)
     check(p.returncode == 0, f"--yes install exits 0 without a terminal ({p.returncode}: {p.stderr[-300:]})")
-    a = json.load(open("/out/record.json"))["args"]
-    check("--advertise-address" in a and "10.1.2.3" in a, "options after -- reach oxarium-install")
+    a, val, _ = record()
+    check(val("--console-host") == "203.0.113.5" and val("--domain") == "203-0-113-5.nip.io", "OXARIUM_DOMAIN=<address>: the console is there")
+    check(val("--acme-email") == "root@example.net" and val("--admin-name") == "root", "contact and name from the account")
+
+    run(OXARIUM_DOMAIN="203-0-113-5.nip.io", OXARIUM_ACME_EMAIL="ops@example.net", OXARIUM_ADMIN_NAME="Root Person", **account)
+    a, val, _ = record()
+    check(val("--console-host") == "console.203-0-113-5.nip.io" and val("--domain") == "203-0-113-5.nip.io", "OXARIUM_DOMAIN=<name>.nip.io")
+    check(val("--acme-email") == "ops@example.net" and val("--admin-name") == "Root Person", "contact and name as given")
+
+    for lan in ("192.168.1.10", "192-168-1-10.nip.io"):
+        run(OXARIUM_DOMAIN=lan, **account)
+        a, val, _ = record()
+        check(val("--tls") == "self-signed" and "--acme-email" not in a, f"{lan}: Let's Encrypt cannot look into a private network")
+
+    p = run(**account)
+    check(p.returncode != 0 and "set OXARIUM_DOMAIN: 203.0.113.5 " in p.stderr and " 203-0-113-5.nip.io " in p.stderr,
+          "without OXARIUM_DOMAIN it names what to set, with this server's address")
+    p = run(OXARIUM_DOMAIN="nonsense", **account)
+    check(p.returncode != 0 and "neither an IPv4 address nor a DNS name" in p.stderr, "OXARIUM_DOMAIN=nonsense is refused")
+    p = run(OXARIUM_DOMAIN="x.example")
+    check(p.returncode != 0 and "OXARIUM_ACME_EMAIL" in p.stderr, "Let's Encrypt needs a contact")
+    google = {"OXARIUM_GOOGLE_OAUTH_CLIENT_ID": "g", "OXARIUM_GOOGLE_OAUTH_CLIENT_SECRET_FILE": "/secrets/s3"}
+    p = run(OXARIUM_DOMAIN="203.0.113.5", **google, **account)
+    check(p.returncode != 0 and "OXARIUM_DOMAIN=203-0-113-5.nip.io" in p.stderr, "Google sign-in with a console at an address is refused, with what to set")
+
+    p = run(rel="/old", OXARIUM_DOMAIN="203.0.113.5", **account)
+    a, val, _ = record()
+    check("--console-host" not in a and "goes to https://console.203-0-113-5.nip.io" in p.stderr,
+          "a release that knows no console at an address gets the name, and that is said")
+
+    server("10.0.0.4", seen="198.51.100.7")
+    run(OXARIUM_DOMAIN="198.51.100.7", **account)
+    a, val, _ = record()
+    check(val("--public-address") == "198.51.100.7" and val("--console-host") == "198.51.100.7", "behind address translation it is told the address that others see")
+    server("203.0.113.5")
+
+    s3 = {"OXARIUM_S3_ENDPOINT": "https://s3.example.net", "OXARIUM_S3_BUCKET": "b", "OXARIUM_S3_ACCESS_KEY_ID": "k",
+          "OXARIUM_S3_SECRET_ACCESS_KEY_FILE": "/secrets/s3", "OXARIUM_S3_PATH_STYLE": "true"}
+    own = {"OXARIUM_DOMAIN": "box.example.net", "OXARIUM_TLS": "self-signed", **account}
+    p = run("--", "--advertise-address", "10.1.2.3", **s3, **own)
+    a, val, _ = record()
+    check(val("--advertise-address") == "10.1.2.3", "options after -- reach oxarium-install")
     check("--s3-path-style" in a and "--acme-email" not in a, "path style on, no ACME with self-signed")
     check(SECRETS["admin"] not in p.stdout + p.stderr, "no secret in the output")
-
-    env = dict(os.environ, OXARIUM_DOMAIN="box.example.net", OXARIUM_TLS="self-signed",
-               OXARIUM_ADMIN_EMAIL="root@example.net", OXARIUM_ADMIN_NAME="Root Person",
-               OXARIUM_ADMIN_PASSWORD_FILE="/secrets/pw", OXARIUM_S3="local")
-    p = subprocess.run(["sh", "/src/install.sh", "--yes", "--from", "/rel"],
-                       env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True)
-    a = json.load(open("/out/record.json"))["args"]
+    p = run(OXARIUM_S3="local", **own)
+    a, val, _ = record()
     check(p.returncode == 0 and "--local-s3" in a and not any(x.startswith("--s3-") for x in a),
           "OXARIUM_S3=local asks for Garage and no bucket")
-    p = subprocess.run(["sh", "/src/install.sh", "--yes", "--from", "/rel"],
-                       env=dict(env, OXARIUM_S3_ENDPOINT="https://s3.example.net"),
-                       stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True)
+    p = run(OXARIUM_S3="local", OXARIUM_S3_ENDPOINT="https://s3.example.net", **own)
     check(p.returncode != 0 and "not both" in p.stderr, "OXARIUM_S3=local with an endpoint is refused")
-
-    p = subprocess.run(["sh", "/src/install.sh", "--from", "/rel"], env=dict(os.environ),
-                       stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True)
+    p = run(yes=())
     check(p.returncode != 0 and "no terminal to ask on" in p.stderr, "without a terminal and without --yes it refuses")
-
-    p = subprocess.run(["sh", "/src/install.sh", "--yes", "--from", "/rel"], env=dict(os.environ, OXARIUM_DOMAIN="x.example"),
-                       stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True)
-    check(p.returncode != 0 and "OXARIUM_ACME_EMAIL" in p.stderr, "--yes with Let's Encrypt needs the ACME email")
 
 
 def container():
@@ -206,47 +318,68 @@ def container():
     out, code = Term(["sh", "/src/install.sh"], dict(os.environ)).rest()
     os.remove(fake)
     check(code != 0 and "is a container (lxc)" in out and "KVM" in out, "a container is refused, and why is said")
-    check("domain" not in out.lower() and not os.path.exists("/out/record.json"), "before any question")
+    check("reach this server" not in out and not os.path.exists("/out/record.json"), "before any question")
 
 
 def names():
-    # What is said about the domain on a server whose own address is public, and what its names lead to.
-    fakes = {
-        "ip": '''case "$*" in
-  "-4 route get 1.1.1.1") echo "1.1.1.1 via 203.0.113.1 dev eth0 src 203.0.113.5 uid 0" ;;
-  *) echo "2: eth0    inet 203.0.113.5/24 brd 203.0.113.255 scope global eth0" ;;
-esac''',
-        "getent": '''echo "203.0.113.5 STREAM $2"
-case "$2" in console.example.org) echo "192.0.2.9 STREAM"; echo "2001:db8::9 STREAM" ;; esac''',
-    }
-    for name, script in fakes.items():
-        with open(f"/usr/local/bin/{name}", "w") as f:
-            f.write("#!/bin/sh\n" + script + "\n")
-        os.chmod(f"/usr/local/bin/{name}", 0o755)
+    # A free name.
+    server("203.0.113.5")
+    i = Install()
+    i.step(r"Choose \[1\]: ", "2")
+    i.account()
+    i.step(r"Set any of it up now\?.*?\[y/N\]: ", "")
+    summary = i.step(r"Install now\? \[Y/n\]: ", "")
+    i.end()
+    a, val, _ = record()
+    check("https://console.203-0-113-5.nip.io\n" in summary and val("--console-host") == "console.203-0-113-5.nip.io"
+          and val("--domain") == "203-0-113-5.nip.io", "nip.io: console, apps and sign-in pages below the name")
 
-    def said_about(domain):
-        t = Term(["sh", "/src/install.sh", "--from", "/rel"], dict(os.environ))
-        before = t.expect(r"Domain \(e\.g\. example\.com\) \[203-0-113-5\.sslip\.io\]: ")
-        t.send(domain)
-        after = t.expect(r"Choose \[1\]: ")
-        os.write(t.fd, b"\x03")
-        t.rest()
-        return before.replace("\r", ""), after.replace("\r", "")
+    # Behind address translation the server asks what others see, and lets the person correct it.
+    server("10.0.0.4", seen="198.51.100.7")
+    i = Install()
+    menu = i.step(r"Choose \[1\]: ", "")
+    check("https://198.51.100.7 " in menu, "behind address translation: the address that others see is offered")
+    said = i.step(r"Address people reach it at \[198\.51\.100\.7\]: ", "198.51.100")
+    check("knows only 10.0.0.4" in said, "and why it asks is said")
+    i.step(r"not an IPv4 address\.\s+Address .*?: ", "")
+    i.account()
+    i.step(r"Set any of it up now\?.*?\[y/N\]: ", "")
+    i.step(r"Install now\? \[Y/n\]: ", "")
+    i.end()
+    a, val, _ = record()
+    check(val("--console-host") == "198.51.100.7" and val("--public-address") == "198.51.100.7", "Enter takes it")
 
-    before, said = said_about("")
-    check("press Enter: 203-0-113-5.sslip.io leads here" in before, "no domain yet: a name made from the server's public address")
-    check("console.203-0-113-5.sslip.io -> 203.0.113.5 (this server)\n" in said, "Enter takes it")
-    _, said = said_about("203.0.113.5")
-    check("this server is 203-0-113-5.sslip.io, which leads to 203.0.113.5." in said
-          and "*.apps.203-0-113-5.sslip.io -> 203.0.113.5 (this server)\n" in said, "so does the address itself")
-    _, said = said_about("example.org")
+    i = Install()
+    i.step(r"Choose \[1\]: ", "")
+    i.step(r"Address people reach it at .*?: ", "10.0.0.4")
+    i.account()
+    i.step(r"Set any of it up now\?.*?\[y/N\]: ", "")
+    summary = i.step(r"Install now\? \[Y/n\]: ", "")
+    i.end()
+    a, val, _ = record()
+    check("self-signed" in summary and "--acme-email" not in a and val("--console-host") == "10.0.0.4",
+          "a private network's address: self-signed, Let's Encrypt cannot look there")
+
+    # A domain of one's own: what its records lead to.
+    server("203.0.113.5")
+    i = Install(OXARIUM_DOMAIN="example.org")
+    i.step(r"Choose \[3\]: ", "")
+    i.step(r"Domain .*?\[example\.org\]: ", "")
+    said = i.step(r"Email: ", "")
+    i.leave()
     check("console.example.org -> 192.0.2.9 2001:db8::9 203.0.113.5 (this server)\n" in said,
           "each address of a name is shown, the server's own marked")
     check("*.apps.example.org -> 203.0.113.5 (this server)\n" in said, "a name that leads here alone")
     check("lead to another machine too" in said, "a second record that leads elsewhere is pointed out")
     check("leave AAAA records out" in said, "so are AAAA records")
-    for name in fakes:
-        os.remove(f"/usr/local/bin/{name}")
+    server("10.0.0.4", seen="198.51.100.7")
+    i = Install()
+    i.step(r"Choose \[1\]: ", "3")
+    i.step(r"Domain .*?: ", "example.net")
+    said = i.step(r"Email: ", "")
+    i.leave()
+    check("console.example.net -> 198.51.100.7 (this server)\n" in said and "not this server's" not in said,
+          "behind address translation the public address is this server's")
 
 
 def refused():
@@ -254,11 +387,13 @@ def refused():
     out, code = Term(["sh", "/src/install.sh", "--from", "/rel"], dict(os.environ)).rest()
     os.remove("/out/refuse")
     check(code != 0 and "port 80 is taken" in out, "a server that the release's checks refuse: the reason is shown")
-    check("Domain" not in out and not os.path.exists("/out/record.json"), "before any question, and nothing is installed")
+    check("reach this server" not in out and not os.path.exists("/out/record.json"), "before any question, and nothing is installed")
 
 
 def restore():
     key = "OXR1-ABCDE-FGHIJ-KLMNO"
+
+    server("10.0.0.4", seen="198.51.100.7")
 
     def start():
         return Term(["sh", "/src/install.sh", "restore", "--from", "/rel"], dict(os.environ))
@@ -287,11 +422,10 @@ def restore():
     check(code == 0, f"interactive restore exits 0 (got {code})")
     check(open("/out/preflight").read() == "restore\n", "the checks are those of a restore")
     check(key not in transcript and SECRETS["s3"] not in transcript, "neither the key nor the secret shows on the terminal")
-    rec = json.load(open("/out/record.json"))
-    a, files = rec["args"], rec["files"]
-    check(a[0] == "restore" and a[a.index("--from") + 1] == "/rel", "oxarium-install restore is called with the release")
-    check(a[a.index("--s3-bucket") + 1] == "backups" and a[a.index("--s3-prefix") + 1] == "oxa" and "--s3-path-style" not in a,
-          "the bucket as answered")
+    a, val, files = record()
+    check(a[0] == "restore" and val("--from") == "/rel", "oxarium-install restore is called with the release")
+    check(val("--s3-bucket") == "backups" and val("--s3-prefix") == "oxa" and "--s3-path-style" not in a, "the bucket as answered")
+    check(val("--public-address") == "198.51.100.7", "and the address that others see, for names made of the old one")
     check(not any(key in x or SECRETS["s3"] in x for x in a), "no secret on the command line")
     for flag, content in (("--recovery-key-file", key), ("--s3-secret-access-key-file", SECRETS["s3"])):
         f = files.get(flag)
@@ -315,6 +449,6 @@ def uninstall():
 
 
 if __name__ == "__main__":
-    {"container": container, "refused": refused, "names": names, "interactive": interactive, "unattended": unattended,
-     "restore": restore, "uninstall": uninstall}[sys.argv[1]]()
+    {"container": container, "refused": refused, "shortest": shortest, "names": names, "interactive": interactive,
+     "unattended": unattended, "restore": restore, "uninstall": uninstall}[sys.argv[1]]()
     sys.exit(1 if FAILS else 0)

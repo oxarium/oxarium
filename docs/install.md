@@ -22,21 +22,41 @@ sudo sh install.sh
 - **A server of its own:** Debian 13 or 12, or Ubuntu 24.04 or 22.04, on x86_64, with at least 1 GB of
   memory and no Docker on it. A virtual machine (KVM) or hardware: a container-based one (LXC, OpenVZ)
   has no kernel of its own.
-- **Three DNS A records** that point at its IPv4 address: `console.<domain>`, `*.apps.<domain>` and
-  `*.auth.<domain>`. Oxarium does not listen on IPv6 yet.
-  At Cloudflare set them to **DNS only** (the grey cloud): its free certificate
-  [covers one level of names](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/),
-  so `web.apps.<domain>` would have none behind its proxy.
-  **No domain yet?** For a try, type the server's address. The installer makes a name of it, `203-0-113-5.sslip.io` from
-  203.0.113.5, and every name in front of that leads to the server without a DNS record.
-  [sslip.io](https://github.com/cunnie/sslip.io) is somebody else's free
-  service: whoever runs it decides where these names lead, and all its users share one
-  [certificate limit](https://letsencrypt.org/docs/rate-limits/). Another domain later means installing again.
+- **A domain is optional**: see [how people reach the server](#how-people-reach-the-server).
 - **Ports 80 and 443 open** from the internet, in your provider's firewall too. Let's Encrypt asks on
   port 80. When the server has a firewall of its own (`ufw`, or iptables or nftables that refuse the
   rest, as in Oracle Cloud's images), the installer stops before its questions and prints the commands
   that let Oxarium through.
 - **`curl`**, which a minimal Debian lacks: `apt-get install curl`. Signed in as root, leave out `sudo`.
+
+## How people reach the server
+
+The installer's first question. It fills in the server's address, so Enter is an answer.
+
+| | Console | Apps and sign-in pages | To set up |
+| --- | --- | --- | --- |
+| **Its address** (default) | `https://203.0.113.5` | `web.apps.203-0-113-5.nip.io` | nothing |
+| **A free nip.io name** | `https://console.203-0-113-5.nip.io` | `web.apps.203-0-113-5.nip.io` | nothing |
+| **Your own domain** | `https://console.example.com` | `web.apps.example.com` | three DNS records |
+
+- **Its address:** Let's Encrypt gives the console a certificate for the address itself. It lasts six days and
+  is renewed halfway. Google has no sign-in for a console at an address; GitHub does.
+- **nip.io** answers every name in front of `203-0-113-5.nip.io` with 203.0.113.5. An address has no names below
+  it, so the first way uses it for apps too. It is somebody else's free service: whoever runs it decides where these
+  names lead, some networks do not answer them, and all its users share one
+  [certificate limit](https://letsencrypt.org/docs/rate-limits/). When that is used up, browsers warn about an app until
+  its certificate comes; a console at the address is not affected. For something that lasts, use a domain.
+- **Your own domain:** A records for `console.<domain>`, `*.apps.<domain>` and `*.auth.<domain>` that lead to the
+  server's IPv4 address. No AAAA records: Oxarium does not listen on IPv6 yet. At Cloudflare set them to
+  **DNS only** (the grey cloud): its free certificate
+  [covers one level of names](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/),
+  so `web.apps.<domain>` would have none behind its proxy.
+- **A server that knows only a private address** (AWS, Oracle Cloud, Google Cloud, a home network): the installer
+  asks Cloudflare's 1.1.1.1 which address others see and offers that. For use inside one network alone, type the
+  server's own; it then has a self-signed certificate, because Let's Encrypt cannot look in.
+
+From an address to a domain later: a backup of the server [restored](#the-platforms-own-backup-and-a-lost-server)
+under the new names, with `sh install.sh restore -- --domain example.com`.
 
 ## What it does
 
@@ -84,18 +104,18 @@ sudo oxarium-install certificates --retry
 
 ## The questions
 
-Required: the domain and the admin account. Everything else can be skipped and set later in
-`/etc/oxarium/backend.env` ([usage](usage.md#settings-you-skipped-at-install)). A workspace can also
+How the server is reached, and your account. One more question covers everything optional below: Enter leaves
+it for later (`oxa settings`, [usage](usage.md#settings-you-skipped-at-install)). A workspace can also
 use its own SMTP server for its sign-in mail, set in the console.
 
 | Question | Notes | `--yes` variable |
 | --- | --- | --- |
-| Domain | `console.<domain>`, `*.apps.<domain>` and `*.auth.<domain>` must point at the server. The installer looks the names up and tells you if they don't point here yet. | `OXARIUM_DOMAIN` |
-| Certificates | 1. Let's Encrypt for the console, app and sign-in hosts (ports 80 and 443 reachable); a self-signed certificate serves until they are issued. 2. Your own wildcard certificate. 3. Self-signed only. | `OXARIUM_TLS` = `letsencrypt` (default), `files` or `self-signed`; `OXARIUM_ACME_EMAIL`; `OXARIUM_TLS_CERT`, `OXARIUM_TLS_KEY` |
-| Admin account | Email, name, password (at least 10 characters, typed twice, never shown) and the first workspace's name. This account owns the first workspace and runs the server. It sets up a second factor (TOTP) at first sign-in. | `OXARIUM_ADMIN_EMAIL`, `OXARIUM_ADMIN_NAME`, `OXARIUM_ADMIN_PASSWORD_FILE`, `OXARIUM_WORKSPACE_NAME` |
+| Address | [The three ways](#how-people-reach-the-server). For a domain the installer looks its names up and tells you where they lead. | `OXARIUM_DOMAIN` = `203.0.113.5`, `203-0-113-5.nip.io` or `example.com` |
+| Your account | Email, name, password (at least 10 characters, typed twice, never shown) and the first workspace's name. This account owns the first workspace and runs the server. It sets up a second factor (TOTP) at first sign-in. | `OXARIUM_ADMIN_EMAIL`, `OXARIUM_ADMIN_NAME`, `OXARIUM_ADMIN_PASSWORD_FILE`, `OXARIUM_WORKSPACE_NAME` |
+| Certificates (with a domain) | 1. Let's Encrypt for the console, app and sign-in hosts (ports 80 and 443 reachable), with your email address as the contact; a self-signed certificate serves until they are issued. 2. Your own wildcard certificate. 3. Self-signed only. Without a domain it is 1, in a private network 3. | `OXARIUM_TLS` = `letsencrypt`, `files` or `self-signed`; `OXARIUM_ACME_EMAIL` for another contact; `OXARIUM_TLS_CERT`, `OXARIUM_TLS_KEY` |
 | Mail (optional) | SMTP host, port (465 TLS or 587 STARTTLS), user, password, from address. Without it, sign-in codes and invitations are not sent, and the admin signs in by password. | `OXARIUM_SMTP_URL_FILE` (a file holding `smtp://user:pass@host:587` or `smtps://…:465`), `OXARIUM_MAIL_FROM` |
 | Object storage (optional) | 1. Any S3-compatible bucket: Cloudflare R2, AWS S3, Backblaze B2, Wasabi, or your own S3 server. 2. Garage on this server ([below](#object-storage-on-this-server)). 3. Skip. Holds database backups, the WAL archive, and logs. Skipped, databases have **no backups**. | `OXARIUM_S3=local` for Garage, or `OXARIUM_S3_ENDPOINT`, `OXARIUM_S3_REGION` (default `auto`), `OXARIUM_S3_BUCKET`, `OXARIUM_S3_ACCESS_KEY_ID`, `OXARIUM_S3_SECRET_ACCESS_KEY_FILE`, `OXARIUM_S3_PREFIX`, `OXARIUM_S3_PATH_STYLE` |
-| Console sign-in with GitHub or Google (optional) | Create an OAuth app with the callback URL the installer shows (`https://console.<domain>/v1/auth/oauth/github/callback` or `…/google/callback`). | `OXARIUM_GITHUB_OAUTH_CLIENT_ID`, `OXARIUM_GITHUB_OAUTH_CLIENT_SECRET_FILE`, `OXARIUM_GOOGLE_OAUTH_CLIENT_ID`, `OXARIUM_GOOGLE_OAUTH_CLIENT_SECRET_FILE` |
+| Console sign-in with GitHub or Google (optional) | Create an OAuth app with the callback URL the installer shows (`https://<console>/v1/auth/oauth/github/callback` or `…/google/callback`). | `OXARIUM_GITHUB_OAUTH_CLIENT_ID`, `OXARIUM_GITHUB_OAUTH_CLIENT_SECRET_FILE`, `OXARIUM_GOOGLE_OAUTH_CLIENT_ID`, `OXARIUM_GOOGLE_OAUTH_CLIENT_SECRET_FILE` |
 | Telegram alerts (optional) | A bot made with @BotFather: its token and username. | `OXARIUM_TELEGRAM_BOT_TOKEN_FILE`, `OXARIUM_TELEGRAM_BOT_USERNAME` |
 | Web analytics | **Embedded** (default): visitors, pages and referrers from hourly rollups inside the control plane, no raw events kept, a few MiB. **Full**: also the event explorer, funnels, retention, countries and devices, as one more service (about 50 MiB). **Off**. | `OXARIUM_ANALYTICS` = `embedded`, `full` or `off` |
 
@@ -106,14 +126,15 @@ use its own SMTP server for its sign-in mail, set in the console.
 
 ```sh
 install -m 0600 /dev/null /root/admin-password && printf '%s' 'a long password' > /root/admin-password
-OXARIUM_DOMAIN=example.com OXARIUM_ACME_EMAIL=ops@example.com \
-OXARIUM_ADMIN_EMAIL=me@example.com OXARIUM_ADMIN_NAME='Me' \
+OXARIUM_DOMAIN=203.0.113.5 OXARIUM_ADMIN_EMAIL=me@example.com \
 OXARIUM_ADMIN_PASSWORD_FILE=/root/admin-password \
   sh install.sh --yes
 ```
 
 Without `OXARIUM_ADMIN_EMAIL`, the installer prints a one-time link to create the admin account
 in the browser instead. That link works once and is refused after the first account exists.
+
+Without `OXARIUM_DOMAIN` it stops and names this server's address.
 
 Options after `--` go to the release's `oxarium-install` unchanged. For example,
 `--advertise-address <ip>` sets the address the node is reached on when the server has several,
@@ -160,7 +181,8 @@ sudo oxarium-install backup --to <file>     # the same backup to a file (without
 
 On a fresh server, `sh install.sh restore` checks the server, asks for the bucket and the key, opens the
 newest backup before it changes anything, shows what is in it and installs from it. `--at <time>` takes
-an older backup, `--file <path>` one from a disk. Unattended: `--yes` with
+an older backup, `--file <path>` one from a disk. Names made of the old server's address are made of the new
+one's; a domain's records have to be pointed at it. Unattended: `--yes` with
 `OXARIUM_RECOVERY_KEY_FILE` and the `OXARIUM_S3_*` variables of the bucket. Stop the old server
 if it still runs: its apps keep using its old databases.
 
@@ -168,7 +190,7 @@ if it still runs: its apps keep using its old databases.
 
 `oxa deploy` builds your app with Docker on your own computer, or in GitHub Actions
 ([usage](usage.md#deploy-from-github-actions)), and pushes the images to a registry on this server,
-at the console's address (`console.<domain>/v2/`). The server itself builds nothing.
+at the console's address (`console.<domain>/v2/`, or `203.0.113.5/v2/`). The server itself builds nothing.
 
 - [CNCF Distribution](https://distribution.github.io/distribution/) 3.1.5, its static build, checked
   against a pinned SHA-256 before it is installed. It runs as its own user `oxarium-registry` in a
@@ -186,7 +208,7 @@ at the console's address (`console.<domain>/v2/`). The server itself builds noth
   each app once more.
 - With a self-signed certificate (`--tls self-signed`), `oxa` trusts the server's CA with
   `OXA_CA_FILE=ca.pem`, and Docker with the same file as
-  `/etc/docker/certs.d/console.<domain>/ca.crt`. The CA is `/etc/oxarium/tls/ca.pem` on the server.
+  `/etc/docker/certs.d/<console>/ca.crt`. The CA is `/etc/oxarium/tls/ca.pem` on the server.
 - `--registry off` (`OXARIUM_REGISTRY=off`) leaves the registry out. Deploy images from a registry of
   your own then, by digest: `oxa deploy --image web=registry.example.com/you/web@sha256:…`.
 

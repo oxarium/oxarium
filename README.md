@@ -64,17 +64,17 @@ Already on Supabase or Vercel? `oxa import` copies the project into a preview, a
 
 ## Quick start
 
-Point `console.`, `*.apps.` and `*.auth.` of your domain at a fresh Debian or Ubuntu server (x86_64, 1 GB of RAM or more), then run the installer. It offers a name for a try if you have no domain yet.
+On a fresh Debian or Ubuntu server (x86_64, 1 GB of RAM or more), no domain needed:
 
 ```sh
 curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.sh | sudo sh
 ```
 
-It asks for the domain and an admin account. Deploy from your own machine:
+It asks for your account and how people reach the server: its address (Enter), a free nip.io name or your domain. Deploy from your own machine:
 
 ```sh
 curl -fsSL https://github.com/oxarium/cli/releases/latest/download/install.sh | sh
-export OXA_API_URL=https://console.example.com
+export OXA_API_URL=https://203.0.113.5
 oxa login && oxa link
 oxa deploy --image web=ghcr.io/you/web@sha256:…
 ```

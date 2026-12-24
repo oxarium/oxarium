@@ -5,9 +5,9 @@
 #
 #   curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.sh | sudo sh
 #
-# Asks a few questions (domain and admin account required; mail, object storage, sign-in with
-# GitHub/Google, Telegram and analytics can be skipped and set later), then installs. The same
-# script upgrades, shows the status and uninstalls:
+# Asks how this server is reached (at its address, at a free nip.io name or at a domain of yours)
+# and for your account, then installs. Mail, backups to a bucket, sign-in with GitHub or Google,
+# Telegram and analytics can wait. The same script upgrades, shows the status and uninstalls:
 #
 #   sh install.sh [install] [--version V | --from DIR] [--yes] [-- <oxarium-install options>]
 #   sh install.sh upgrade   [--version V | --from DIR] [--no-backup] [--yes]
@@ -142,6 +142,20 @@ ask_required() { # var prompt default
     outln "  This one is required."
   done
 }
+ask_email() { # var prompt default
+  while :; do
+    ask_required "$1" "$2" "$3"
+    eval "valid_email \"\$$1\"" && return 0
+    outln "  Not an email address."
+  done
+}
+ask_file() { # var prompt default
+  while :; do
+    ask_required "$1" "$2" "$3"
+    eval "[ -r \"\$$1\" ]" && return 0
+    outln "  Cannot read that file."
+  done
+}
 yes_no() { # prompt default(y|n)
   while :; do
     if [ "$2" = y ]; then out "$1 [Y/n]: "; else out "$1 [y/N]: "; fi
@@ -186,15 +200,33 @@ ask_secret() { # file prompt [confirm]
   done
 }
 
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 # The last label of a name begins with a letter; an address is none.
 valid_domain() { printf '%s' "$1" | grep -Eq '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$'; }
-# An IPv4 address has no names below it. sslip.io answers every name in front of 203-0-113-5.sslip.io
-# with 203.0.113.5. Anything else comes back as it is, in small letters.
-as_domain() {
-  if printf '%s' "$1" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
-    printf '%s.sslip.io' "$1" | sed 's/\./-/; s/\./-/; s/\./-/'
+OCTET='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+is_address() { printf '%s' "$1" | grep -Eq "^($OCTET\.){3}$OCTET\$"; }
+# An address that the internet does not lead to.
+is_private() {
+  case "$1" in
+    0.* | 10.* | 127.* | 169.254.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].*) return 0 ;;
+    100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*) return 0 ;;
+  esac
+  return 1
+}
+# nip.io answers every name in front of 203-0-113-5.nip.io with 203.0.113.5.
+nip_name() { printf '%s.nip.io' "$1" | sed 's/\./-/; s/\./-/; s/\./-/'; }
+nip_address() { # name (nothing for one that is not nip.io's)
+  printf '%s\n' "$1" | sed -nE 's/^(.*[^0-9])?([0-9]{1,3})[.-]([0-9]{1,3})[.-]([0-9]{1,3})[.-]([0-9]{1,3})\.nip\.io$/\2.\3.\4.\5/p'
+}
+# The answer to how the server is reached: its address (the console is there; an address has no names
+# below it, so apps and sign-in pages get nip.io's) or a domain, also typed as the console's address.
+reached_at() { # answer
+  if is_address "$1"; then
+    console_host=$1 domain=$(nip_name "$1")
   else
-    printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+    domain=$(lower "$1")
+    domain=${domain#http*://} domain=${domain%%/*} domain=${domain#console.}
+    console_host=console.$domain
   fi
 }
 valid_email() { printf '%s' "$1" | grep -Eq '^[^@[:space:],]+@[^@[:space:],]+\.[^@[:space:],]+$'; }
@@ -213,19 +245,27 @@ urlencode() {
   printf '%s' "$r"
 }
 
-# The address this server goes out with, if it is a public one; empty behind address translation.
-public_ipv4() {
-  a=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
-  case "$a" in
-    10.* | 127.* | 169.254.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].*) ;;
-    100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*) ;;
-    *) printf '%s' "$a" ;;
-  esac
+own_address() { ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1; }
+# The address that others see: this server's own, or behind address translation what Cloudflare's
+# 1.1.1.1 answers. Empty: nobody could tell.
+public_address() {
+  a=$(own_address)
+  if [ -z "$a" ] || is_private "$a"; then
+    a=$(curl -4 -fsS --proto '=https' -m 5 https://1.1.1.1/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p') || a=""
+  fi
+  ! is_address "$a" || printf '%s' "$a"
+}
+
+# Behind address translation the server has to be told the address that others see.
+arg_public_address() {
+  is_private "$(own_address)" || return 0
+  [ -n "${address:-}" ] || address=$(public_address)
+  [ -z "$address" ] || arg --public-address "$address"
 }
 
 # Which addresses the server's names point at, against this server's own addresses.
 dns_check() { # domain
-  own=$(ip -o addr show scope global 2>/dev/null | awk '{sub("/.*", "", $4); print $4}' | tr '\n' ' ')
+  here="$(ip -o addr show scope global 2>/dev/null | awk '{sub("/.*", "", $4); print $4}' | tr '\n' ' ')$address "
   probe=check-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
   bad=0 proxied=0 mixed=0 v6=0
   for h in "console.$1" "$probe.apps.$1" "$probe.auth.$1"; do
@@ -237,7 +277,7 @@ dns_check() { # domain
       match=no stranger=no line=""
       for a in $got; do
         case "$a" in *:*) v6=1 ;; esac
-        case " $own " in
+        case " $here" in
           *" $a "*) match=yes line="$line $a (this server)" ;;
           *) stranger=yes line="$line $a" ;;
         esac
@@ -253,10 +293,10 @@ dns_check() { # domain
     outln "  That is Cloudflare's proxy. Set these records to 'DNS only' (the grey cloud): its free"
     outln "  certificate covers one level of names, not *.apps.$1 and *.auth.$1."
   elif [ $bad = 1 ]; then
-    outln "  Add DNS records for console.$1, *.apps.$1 and *.auth.$1 pointing at this server."
+    outln "  Add three A records that lead to ${address:-this server}: console.$1, *.apps.$1 and *.auth.$1."
     outln "  You can install now; certificates are issued once the names resolve."
   elif [ $bad = 2 ]; then
-    outln "  These addresses are not this server's own (${own% }). Fine behind NAT or a load balancer"
+    outln "  These addresses are not this server's (${here% }). Fine behind NAT or a load balancer"
     outln "  that forwards 80 and 443 here; otherwise fix the records."
   elif [ $mixed = 1 ]; then
     outln "  Some lead to another machine too: remove those records, or visitors and Let's Encrypt go there."
@@ -279,68 +319,123 @@ secret_env() { # name-of-file-var target prompt-for-error
 
 questions() {
   say ""
-  say "Oxarium setup. Required: a domain and the admin account. Everything else can be skipped"
-  say "and set later with 'oxa settings' or in /etc/oxarium/backend.env."
+  say "Oxarium setup. Enter takes the answer in [brackets]."
+  ask_reach
+  ask_account
+  ask_certificates
 
-  # Domain.
-  outln ""; outln "-- Domain --"
-  outln "The console is served at console.<domain>, apps at <name>.apps.<domain>,"
-  outln "sign-in pages at <workspace>.auth.<domain>. Another domain later means installing again."
-  offer=${OXARIUM_DOMAIN:-}
-  if [ -z "$offer" ]; then
-    offer=$(as_domain "$(public_ipv4)")
-    if [ -n "$offer" ]; then
-      outln "None yet? For a try press Enter: $offer leads here without a DNS record."
-    else
-      outln "None yet? For a try type the server's public address, e.g. 203.0.113.5."
-    fi
+  SUMMARY_MAIL=later SUMMARY_S3="later (until then databases have none)" SUMMARY_OAUTH="" SUMMARY_TG=""
+  analytics=embedded
+  outln ""; outln "-- Optional --"
+  outln "Mail, backups to a bucket, sign-in with GitHub or Google, Telegram alerts, more web analytics."
+  if yes_no "Set any of it up now? 'oxa settings' does it later" n; then ask_extras; fi
+  arg --analytics "$analytics"
+
+  outln ""; outln "-- Summary --"
+  outln "  Console:    https://$console_host"
+  outln "  Apps:       https://<name>.apps.$domain"
+  outln "  HTTPS:      $SUMMARY_TLS"
+  outln "  Account:    $admin_email (password set)"
+  outln "  Mail:       $SUMMARY_MAIL"
+  outln "  Backups:    $SUMMARY_S3"
+  [ -z "$SUMMARY_OAUTH" ] || outln "  Sign-in:    $SUMMARY_OAUTH"
+  [ -z "$SUMMARY_TG" ] || outln "  Telegram:   $SUMMARY_TG"
+  outln "  Analytics:  $analytics"
+  yes_no "Install now?" y || die "nothing installed"
+}
+
+# Sets $domain, $console_host, $own_domain and $address (empty when nobody could tell it).
+ask_reach() {
+  outln ""; outln "-- Address --"
+  own=$(own_address) address=$(public_address) offer=${OXARIUM_DOMAIN:-} def=1 own_domain=false
+  if is_address "$offer"; then
+    address=$offer
+  elif [ -n "$(nip_address "$offer")" ]; then
+    address=$(nip_address "$offer") def=2
+  elif [ -n "$offer" ]; then
+    def=3
   fi
-  while :; do
-    ask_required typed "Domain (e.g. example.com)" "$offer"
-    domain=$(as_domain "$typed")
-    valid_domain "$domain" && break
-    outln "  That is not a DNS name."
-  done
-  case "$typed" in *[!0-9.]*) ;; *) outln "  An address has no names below it, so this server is $domain, which leads to $typed." ;; esac
-  dns_check "$domain"
+  example=${address:-203.0.113.5}
+  choose how "How should people reach this server?" "$def" \
+    "At its address: https://$example (nothing to set up)" \
+    "At a free nip.io name: https://console.$(nip_name "$example") (nothing to set up)" \
+    "At your own domain: https://console.example.com (needs three DNS records)"
+  if [ "$how" = 3 ]; then
+    [ "$def" = 3 ] || offer=""
+    while :; do
+      ask_required typed "Domain (e.g. example.com)" "$offer"
+      reached_at "$typed"
+      if ! is_address "$typed" && valid_domain "$domain"; then break; fi
+      outln "  That is not a DNS name."
+    done
+    own_domain=true
+    outln "  Console: $console_host. Apps: <name>.apps.$domain. Sign-in pages: <workspace>.auth.$domain."
+    dns_check "$domain"
+    return 0
+  fi
+  if [ -z "$address" ] || [ "$address" != "$own" ]; then
+    outln "  This server itself knows only ${own:-no address}. Others see the one below; for use inside a home"
+    outln "  or office network alone, type the server's own."
+    offer=$address
+    while :; do
+      ask_required address "Address people reach it at" "$offer"
+      is_address "$address" && break
+      outln "  That is not an IPv4 address."
+    done
+  fi
+  if [ "$how" = 2 ]; then reached_at "$(nip_name "$address")"; else reached_at "$address"; fi
+  outln "  Apps get names like https://web.apps.$domain. nip.io is a free service that leads them here."
+  [ "$(getent ahostsv4 "web.apps.$domain" 2>/dev/null | awk 'NR == 1 {print $1}')" = "$address" ] ||
+    outln "  The DNS here does not answer for them (some networks filter nip.io): they open only where it does."
+  is_private "$address" || outln "  Ports 80 and 443 have to be open, in your provider's firewall too."
+}
 
-  # Certificates.
-  outln ""; outln "-- HTTPS certificates --"
-  choose tls_choice "How should the console and apps get certificates?" 1 \
-    "Let's Encrypt (ports 80 and 443 reachable from the internet; you accept its terms)" \
-    "My own certificate (a wildcard for console, *.apps and *.auth)" \
-    "Self-signed only (testing, private networks)"
-  case "$tls_choice" in
-    1) arg --tls self-signed
-       while :; do ask_required acme "Email for Let's Encrypt notices" "${OXARIUM_ACME_EMAIL:-}"; valid_email "$acme" && break; outln "  Not an email address."; done
-       arg --acme-email "$acme" ;;
-    2) while :; do ask_required cert "Certificate chain file (PEM)" "${OXARIUM_TLS_CERT:-}"; [ -r "$cert" ] && break; outln "  Cannot read $cert."; done
-       while :; do ask_required key "Private key file (PEM)" "${OXARIUM_TLS_KEY:-}"; [ -r "$key" ] && break; outln "  Cannot read $key."; done
-       arg --tls-cert "$cert" --tls-key "$key"
-       if yes_no "Get Let's Encrypt certificates for your apps' custom domains?" y; then
-         while :; do ask_required acme "Email for Let's Encrypt notices" "${OXARIUM_ACME_EMAIL:-}"; valid_email "$acme" && break; outln "  Not an email address."; done
-         arg --acme-email "$acme"
-       fi ;;
-    3) arg --tls self-signed ;;
-  esac
-
-  # Admin.
-  outln ""; outln "-- Admin account (owner of the first workspace and of this server) --"
-  while :; do ask_required admin_email "Email" "${OXARIUM_ADMIN_EMAIL:-}"; valid_email "$admin_email" && break; outln "  Not an email address."; done
-  ask_required admin_name "Your name" "${OXARIUM_ADMIN_NAME:-}"
+ask_account() {
+  outln ""; outln "-- Your account (it owns the first workspace and runs this server) --"
+  ask_email admin_email "Email" "${OXARIUM_ADMIN_EMAIL:-}"
+  ask_required admin_name "Name" "${OXARIUM_ADMIN_NAME:-${admin_email%%@*}}"
   while :; do
     ask_secret "$WORK/admin-password" "Password (at least 10 characters; not shown)" confirm
     [ "$(head -n 1 "$WORK/admin-password" | tr -d '\n' | wc -m)" -ge 10 ] && break
     outln "  At least 10 characters, please."
   done
-  def_ws="$admin_name's workspace"
-  ask_required workspace "Name of the first workspace" "${OXARIUM_WORKSPACE_NAME:-$def_ws}"
+  ask_required workspace "First workspace (its name goes into the address of its sign-in pages)" "${OXARIUM_WORKSPACE_NAME:-$admin_name}"
   arg --admin-email "$admin_email" --admin-name "$admin_name" --admin-password-file "$WORK/admin-password" --workspace-name "$workspace"
-  SUMMARY_ADMIN=$admin_email
+}
 
+# Without a domain of one's own there is nothing to choose: Let's Encrypt, or in a private network,
+# where it cannot look, the server's own certificate.
+ask_certificates() {
+  acme=${OXARIUM_ACME_EMAIL:-$admin_email} tls_choice=1
+  terms="its terms: https://letsencrypt.org/repository, contact $acme"
+  if ! $own_domain; then
+    ! is_private "$address" || tls_choice=3
+  else
+    outln ""; outln "-- HTTPS certificates --"
+    choose tls_choice "How should the console and apps get certificates?" 1 \
+      "Let's Encrypt (ports 80 and 443 reachable from the internet)" \
+      "My own certificate (a wildcard for console, *.apps and *.auth)" \
+      "Self-signed only (testing, private networks)"
+  fi
+  case "$tls_choice" in
+    1) arg --tls self-signed --acme-email "$acme"
+       SUMMARY_TLS="Let's Encrypt ($terms)" ;;
+    2) ask_file cert "Certificate chain file (PEM)" "${OXARIUM_TLS_CERT:-}"
+       ask_file key "Private key file (PEM)" "${OXARIUM_TLS_KEY:-}"
+       arg --tls-cert "$cert" --tls-key "$key"
+       SUMMARY_TLS="your certificate"
+       if yes_no "Let's Encrypt certificates for your apps' custom domains?" y; then
+         arg --acme-email "$acme"
+         SUMMARY_TLS="$SUMMARY_TLS; Let's Encrypt for custom domains ($terms)"
+       fi ;;
+    3) arg --tls self-signed
+       SUMMARY_TLS="self-signed (browsers warn)" ;;
+  esac
+}
+
+ask_extras() {
   # Mail.
   outln ""; outln "-- Mail (sign-in codes, invitations, alerts) --"
-  SUMMARY_MAIL=skipped
   if yes_no "Set up an SMTP server now?" n; then
     ask_required smtp_host "SMTP host" "${OXARIUM_SMTP_HOST:-}"
     while :; do ask_required smtp_port "Port (465 = TLS, 587 = STARTTLS)" "${OXARIUM_SMTP_PORT:-587}"; case "$smtp_port" in *[!0-9]*) ;; *) break ;; esac; done
@@ -365,7 +460,6 @@ questions() {
     "An S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, Wasabi, ...)" \
     "On this server (Garage): backups work, but they are lost with this server's disk" \
     "Skip: no backups (add a bucket later)"
-  SUMMARY_S3=skipped
   if [ "$s3_choice" = 1 ]; then
     ask_required s3_endpoint "Endpoint URL (e.g. https://<account>.r2.cloudflarestorage.com)" "${OXARIUM_S3_ENDPOINT:-}"
     ask_required s3_region "Region" "${OXARIUM_S3_REGION:-auto}"
@@ -386,25 +480,23 @@ questions() {
   fi
 
   # Optional extras.
-  outln ""; outln "-- Optional --"
-  SUMMARY_OAUTH=skipped
+  outln ""; outln "-- Console sign-in, alerts, analytics --"
   if yes_no "Let people sign in to the console with GitHub or Google?" n; then
-    SUMMARY_OAUTH=""
-    if yes_no "  GitHub (create an OAuth app; callback https://console.$domain/v1/auth/oauth/github/callback)?" n; then
+    if yes_no "  GitHub (create an OAuth app; callback https://$console_host/v1/auth/oauth/github/callback)?" n; then
       ask_required gh_id "  GitHub client id" "${OXARIUM_GITHUB_OAUTH_CLIENT_ID:-}"
       ask_secret "$WORK/github-secret" "  GitHub client secret (not shown)"
       arg --github-oauth-client-id "$gh_id" --github-oauth-client-secret-file "$WORK/github-secret"
       SUMMARY_OAUTH="GitHub"
     fi
-    if yes_no "  Google (OAuth client; redirect https://console.$domain/v1/auth/oauth/google/callback)?" n; then
+    if is_address "$console_host"; then
+      outln "  Google takes no address as a redirect: for its sign-in choose nip.io or a domain."
+    elif yes_no "  Google (OAuth client; redirect https://$console_host/v1/auth/oauth/google/callback)?" n; then
       ask_required google_id "  Google client id" "${OXARIUM_GOOGLE_OAUTH_CLIENT_ID:-}"
       ask_secret "$WORK/google-secret" "  Google client secret (not shown)"
       arg --google-oauth-client-id "$google_id" --google-oauth-client-secret-file "$WORK/google-secret"
       SUMMARY_OAUTH="${SUMMARY_OAUTH:+$SUMMARY_OAUTH, }Google"
     fi
-    [ -n "$SUMMARY_OAUTH" ] || SUMMARY_OAUTH=skipped
   fi
-  SUMMARY_TG=skipped
   if yes_no "Send alerts by Telegram (a bot you made with @BotFather)?" n; then
     while :; do
       ask_secret "$WORK/telegram-token" "  Bot token (not shown)"
@@ -420,30 +512,23 @@ questions() {
     "Full: also explorer, funnels, retention, countries and devices (one more service, ~50 MiB)" \
     "Off"
   case "$an_choice" in 1) analytics=embedded ;; 2) analytics=full ;; 3) analytics=off ;; esac
-  arg --analytics "$analytics"
-
-  # Summary.
-  outln ""; outln "-- Summary --"
-  outln "  Console:    https://console.$domain"
-  outln "  Apps:       https://<name>.apps.$domain"
-  case "$tls_choice" in 1) tls_text="Let's Encrypt" ;; 2) tls_text="your certificate" ;; *) tls_text=self-signed ;; esac
-  outln "  TLS:        $tls_text"
-  outln "  Admin:      $SUMMARY_ADMIN (password set)"
-  outln "  Mail:       $SUMMARY_MAIL"
-  outln "  Backups:    $SUMMARY_S3"
-  outln "  Sign-in:    $SUMMARY_OAUTH"
-  outln "  Telegram:   $SUMMARY_TG"
-  outln "  Analytics:  $analytics"
-  yes_no "Install now?" y || die "nothing installed"
 }
 
 # --yes: the same answers from the environment.
 answers_from_env() {
-  domain=$(as_domain "${OXARIUM_DOMAIN:-}")
-  valid_domain "$domain" || die "set OXARIUM_DOMAIN to your domain (e.g. example.com), or for a try to the server's address"
-  case "${OXARIUM_TLS:-letsencrypt}" in
-    letsencrypt) valid_email "${OXARIUM_ACME_EMAIL:-}" || die "Let's Encrypt needs OXARIUM_ACME_EMAIL (or OXARIUM_TLS=self-signed|files)"
-                 arg --tls self-signed --acme-email "$OXARIUM_ACME_EMAIL" ;;
+  if [ -z "${OXARIUM_DOMAIN:-}" ]; then
+    address=$(public_address)
+    address=${address:-203.0.113.5}
+    die "set OXARIUM_DOMAIN: $address (this server's address), $(nip_name "$address") (a free name for it), or your own domain"
+  fi
+  reached_at "$OXARIUM_DOMAIN"
+  valid_domain "$domain" || die "OXARIUM_DOMAIN is neither an IPv4 address nor a DNS name: $OXARIUM_DOMAIN"
+  # Let's Encrypt cannot look into a private network.
+  tls=letsencrypt acme=${OXARIUM_ACME_EMAIL:-${OXARIUM_ADMIN_EMAIL:-}}
+  ! is_private "$(nip_address "$domain")" || tls=self-signed
+  case "${OXARIUM_TLS:-$tls}" in
+    letsencrypt) valid_email "$acme" || die "Let's Encrypt needs OXARIUM_ACME_EMAIL or OXARIUM_ADMIN_EMAIL (or OXARIUM_TLS=self-signed|files)"
+                 arg --tls self-signed --acme-email "$acme" ;;
     files) arg --tls-cert "${OXARIUM_TLS_CERT:?set OXARIUM_TLS_CERT}" --tls-key "${OXARIUM_TLS_KEY:?set OXARIUM_TLS_KEY}"
            [ -z "${OXARIUM_ACME_EMAIL:-}" ] || arg --acme-email "$OXARIUM_ACME_EMAIL" ;;
     self-signed) arg --tls self-signed ;;
@@ -452,7 +537,7 @@ answers_from_env() {
   if [ -n "${OXARIUM_ADMIN_EMAIL:-}" ]; then
     valid_email "$OXARIUM_ADMIN_EMAIL" || die "OXARIUM_ADMIN_EMAIL is not an email address"
     secret_env OXARIUM_ADMIN_PASSWORD_FILE "$WORK/admin-password" "the admin password"
-    arg --admin-email "$OXARIUM_ADMIN_EMAIL" --admin-name "${OXARIUM_ADMIN_NAME:?set OXARIUM_ADMIN_NAME}" \
+    arg --admin-email "$OXARIUM_ADMIN_EMAIL" --admin-name "${OXARIUM_ADMIN_NAME:-${OXARIUM_ADMIN_EMAIL%%@*}}" \
       --admin-password-file "$WORK/admin-password"
     [ -z "${OXARIUM_WORKSPACE_NAME:-}" ] || arg --workspace-name "$OXARIUM_WORKSPACE_NAME"
   else
@@ -481,6 +566,7 @@ answers_from_env() {
     arg --github-oauth-client-id "$OXARIUM_GITHUB_OAUTH_CLIENT_ID" --github-oauth-client-secret-file "$WORK/github-secret"
   fi
   if [ -n "${OXARIUM_GOOGLE_OAUTH_CLIENT_ID:-}" ]; then
+    ! is_address "$console_host" || die "Google takes no address as a redirect: with its sign-in set OXARIUM_DOMAIN=$domain"
     secret_env OXARIUM_GOOGLE_OAUTH_CLIENT_SECRET_FILE "$WORK/google-secret" "the Google client secret"
     arg --google-oauth-client-id "$OXARIUM_GOOGLE_OAUTH_CLIENT_ID" --google-oauth-client-secret-file "$WORK/google-secret"
   fi
@@ -543,6 +629,12 @@ cmd_install() {
   check_server "$rel"
   [ "$INTERACTIVE" = false ] || questions
   arg --domain "$domain" --from "$rel"
+  if grep -q -- '--console-host' "$rel/selfhost/oxarium-install"; then
+    arg --console-host "$console_host"
+    arg_public_address
+  elif is_address "$console_host"; then
+    say "This release cannot put the console at an address yet: it goes to https://console.$domain"
+  fi
   # Unattended: the recovery key is not printed into a log, the installer names the command.
   if [ "$INTERACTIVE" = false ] && knows_backup "$rel"; then arg --yes; fi
   for x in "$@"; do arg "$x"; done
@@ -611,6 +703,7 @@ cmd_restore() {
     fi
     arg --yes
   fi
+  arg_public_address
   arg --recovery-key-file "$WORK/recovery.key"
   [ -z "$at" ] || arg --at "$at"
   [ -z "$file" ] || arg --file "$file"

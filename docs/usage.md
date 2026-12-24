@@ -2,8 +2,8 @@
 
 ## First steps
 
-1. Sign in at `https://console.<domain>` with the admin account. Set up the second factor (any
-   TOTP app) when asked.
+1. Sign in at the console's address, `https://203.0.113.5` or `https://console.<domain>`, with the
+   account you gave the installer. Set up the second factor (any TOTP app) when asked.
 2. Create a project. Each project has environments (for example `production` and `preview`), each
    with its own variables, services and database.
 3. Add a database: a Postgres of its own for the environment. Apps reach it through the variables
@@ -11,6 +11,7 @@
    reach it with `oxa db tunnel`.
 4. Deploy your app with `oxa deploy` (below). Each service gets
    `https://<service>-<project>.apps.<domain>`, or your own domain with a Let's Encrypt certificate.
+   On a server without a domain, `<domain>` is a name made of its address: `203-0-113-5.nip.io`.
 
 ## The `oxa` command line
 
@@ -26,7 +27,7 @@ It goes into `~/.local/bin` and needs no root. (The trial release has its own li
 console, then:
 
 ```sh
-export OXA_API_URL=https://console.<domain>
+export OXA_API_URL=https://203.0.113.5   # the console's address
 oxa login                           # stores the token (read without echo)
 oxa link                            # links the current directory to a project and environment
 oxa deploy                          # builds here with Docker, pushes to the server, deploys
@@ -79,7 +80,7 @@ with the output `status: held`. Previews and other environments deploy without w
 `environment: staging` (an environment of the project) to have pushes go there instead.
 
 A console with a self-signed certificate needs the server's CA on the runner first, for Docker
-(`/etc/docker/certs.d/console.<domain>/ca.crt`) and for `oxa` (`OXA_CA_FILE`). Let's Encrypt needs
+(`/etc/docker/certs.d/<console>/ca.crt`) and for `oxa` (`OXA_CA_FILE`). Let's Encrypt needs
 nothing.
 
 ## Settings you skipped at install
