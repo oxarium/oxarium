@@ -1,94 +1,115 @@
 # Benchmarks
 
-Real measurements, with how to repeat them. Numbers are from December 2026 builds.
+Measurements, not estimates, each with the way to repeat it. Everything here was measured in December 2026 on builds of the `main`
+branches, on virtual machines that a [GitHub workflow](../tests/one-server/README.md) starts, fills and throws away. A
+GitHub runner is not a fast machine, and two of them can differ by half: compare numbers only within one table.
 
-## Memory: the platform's own services on a 1 GB server
+Sizes are MiB (1 MiB = 1.049 MB).
 
-A fresh install with `install.sh --yes` and the default answers (embedded analytics, self-signed
-certificates, backups to S3) on Debian 13 with systemd, in a machine limited to 1 GiB of memory
-with no swap. Then a small workload: the admin account, one app, one database, an end-user sign-up
-and sign-in. Measured as **PSS**: shared pages are split between the processes that share them,
-so the numbers add up. All processes of each service are counted. Two runs; ranges are over both.
+## Memory: a 1 GB server in use
 
-| Service | Idle, 5 and 10 min after the workload (MiB) | Under load, peak (MiB) |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/server-1gb-dark.svg">
+  <img src="images/server-1gb-light.svg" alt="A 1 GB server in use: Oxarium 100 MiB, the website and its databases 206 MiB, Linux, sandboxes and the backup store 157 MiB, free 505 MiB">
+</picture>
+
+Debian 13 with 1 GB of memory, 2 vCPUs and no swap, installed with the default answers. On it runs one website that reads Postgres
+on every page and sends an analytics event, with sign-in for its visitors. *Normal* is 35 requests a minute at random moments for 15 minutes.
+*Load* is four clients that ask as fast as they get answers, for three minutes. *After* is the five minutes that follow.
+
+| Oxarium's own services | Normal | Load | After |
+| --- | ---: | ---: | ---: |
+| Control plane: API, console, sign-in, payments, analytics | 27.4 | 20.8 | 17.1 |
+| Its Postgres 18, all processes | 56.7 | 60.8 | 49.6 |
+| Node agent | 6.3 | 6.3 | 6.3 |
+| HTTP router | 4.9 | 5.4 | 5.6 |
+| Postgres router | 4.4 | 4.4 | 4.4 |
+| containerd: stops when nobody deploys | 0 | 0 | 0 |
+| **Together** | **99.7** | **97.7** | **83.1** |
+
+At its highest the platform took 103 MiB under load, and 136 MiB for the moments in which containerd ran right after the deployment.
+Beside it on the same machine: the website in its sandbox 144, the databases (the site's and the one that holds the sign-in accounts) 62,
+the runtime's helper processes 38, Debian itself 47, and Garage, which held the backups in this test, 34. The kernel never had less than
+475 MiB to give away, and it killed nothing.
+
+During the load the server answered 74,520 requests, all of them:
+
+| Request | Answered | p50 | p95 |
+| --- | ---: | ---: | ---: |
+| API call with a token | 30,467 | 5 ms | 7 ms |
+| Public settings of the console | 27,953 | 5 ms | 8 ms |
+| Page of the website, reads Postgres | 9,247 | 15 ms | 22 ms |
+| Page that opens a new database connection | 6,853 | 24 ms | 34 ms |
+
+Memory is **PSS**, read from `/proc/<pid>/smaps_rollup` every five seconds: a page that several processes share is divided between them, so the
+numbers add up. All processes of a service are counted.
+
+The optional full analytics service adds about 45 MiB, Garage as the backup store on the same server about 34 MiB.
+
+## Waking up
+
+An app and its database that nobody uses are stopped. The first visitor after that waits until they run again, here measured over HTTPS from the
+click to the whole page:
+
+| What sleeps | Median | Slowest |
 | --- | ---: | ---: |
-| Control plane (`oxarium-backend`: API, console, sign-in runtime, embedded analytics) | 30.0–30.7 | 30.6 |
-| Control-plane Postgres 18 (all its processes, Unix socket only) | 53.9–58.2 | 67.1–68.7 |
-| containerd (container runtime) | 37.6–38.0 | 38.5 |
-| Node agent (`oxarium-node`) | 7.0–7.1 | 7.2 |
-| HTTP router (TLS, wakes sleeping apps) | 4.5–4.6 | 4.7 |
-| Postgres router | 3.9 | 3.9 |
-| **Total** | **138–141** | **151.5** |
+| The app | 0.75 s | 0.83 s |
+| The app and its database | 0.88 s | 0.91 s |
 
-The load: for three minutes, four clients in a loop, each waiting for its answer: the console's
-public settings (`/v1/meta`), a signed-in API call, the app through the server's HTTPS edge, and a
-new database connection with a query through the Postgres router. 3,200–3,700 requests per run,
+## Speed
+
+A server with 2 GB of memory and 2 vCPUs. The clients are outside it, and each asks again as soon as it has its answer. Every cell is the median of five
+rounds of 12 seconds: answers per second, then the median and the 99th percentile of the latency in milliseconds. No request was refused and
 none failed.
 
-The largest share is the control-plane database: the control plane keeps up to five connections
-open, and each is a Postgres process of 8–10 MiB.
+| | 10 clients | 60 clients | 600 clients |
+| --- | ---: | ---: | ---: |
+| Query for one row through the Postgres router | 28,717 · 0.3 / 1.0 | 25,937 · 2.2 / 4.4 | 21,000 · 28 / 36 |
+| API call with a token | 9,929 · 1.0 / 2.2 | 10,000 · 6.1 / 9.8 | 7,744 · 77 / 98 |
+| Who is this user? (`getUser` of `supabase-js`) | 3,977 · 2.4 / 4.7 | 3,873 · 15 / 19 | 3,423 · 173 / 184 |
+| A new HTTPS connection for every request | 2,612 · 2.0 / 4.8 | 3,494 · 11 / 21 | 2,938 · 118 / 227 |
+| Renew a session | 1,135 · 8.2 / 17 | 1,101 · 51 / 78 | 1,098 · 535 / 585 |
 
-With **full analytics** (`--analytics full`), its service adds 43.6–45.5 MiB.
-With **Garage on this server** as the backup storage (`--local-s3`), it adds about 37 MiB
-(31 MiB at its peak during backups and restores, measured from its cgroup).
+Signing in with a password is slow on purpose: checking one costs about 15 ms of a core (Argon2id, 7 MiB, five passes). One client at a time gets
+59 sign-ins per second, ten get 114. With more than that at once, the server answers `503` with a time to come back rather than let them pile up.
 
-Not counted above: the operating system itself (systemd, journald, logind: about 22 MiB on
-this machine), and your apps and databases.
-
-Why it is small:
-- The routers run directly on runc, without a containerd shim each (about 10 MiB saved per
-  router).
-- containerd is built without the plugins Oxarium doesn't use (about 6 MiB less).
-- Postgres is tuned for a small machine, and analytics keeps hourly rollups inside the control
-  plane by default instead of running a separate event store.
-
-To measure on your own server: `sh install.sh status` shows the resident memory per service. For
-PSS, sum the `Pss:` line of `/proc/<pid>/smaps_rollup` over each service's processes (as root);
-for Postgres, over the processes in its cgroup
-(`/sys/fs/cgroup$(systemctl show -p ControlGroup --value postgresql@18-main)/cgroup.procs`).
+The 600 clients of the database share 20 connections to Postgres (`pgbench`, its built-in select, as the app's own login). `pgbench` runs on the
+same two vCPUs as the database, so it takes part of them for itself. Everything else goes through the HTTPS router, over connections that stay open except
+where the table says otherwise.
 
 ## Installing
 
-| | Time |
-| --- | --- |
-| Fresh server, default answers, from the start of the download to a healthy console through HTTPS | 164–248 s |
-| The same with Garage on this server as the backup storage | 137 s |
+The console answered through the server's own HTTPS address 65 to 96 seconds after the start of the installer, in the test runs of this month.
+Debian's and Postgres' packages, containerd, runc and gVisor came from the internet; Oxarium's own archive and images lay next to the
+machine, because there is no release to download yet.
 
-Most of the time goes to package downloads (Postgres, the container runtime), so it depends on
-the network.
+## Changes without interruption
 
-## Changes without downtime
-
-A client requested the console's health endpoint through the server's own HTTPS edge every
-100 ms while the platform changed:
+A client asked for the console's health page through the server's HTTPS address every 100 ms while the platform changed:
 
 | Change | Requests | Failed |
-| --- | --- | --- |
+| --- | ---: | ---: |
 | `sh install.sh upgrade` (control plane, node agent and analytics replaced) | 93 | 0 |
 | `oxarium-install rollback` | 77 | 0 |
+| Postgres router replaced, a new database connection every 100 ms | 573 | 0 |
 
-The control plane's listening sockets belong to systemd: during a restart, new connections wait
-in the kernel's queue instead of being refused. The node agent restarts without touching the
-running routers, apps or databases.
+The control plane's listening sockets belong to systemd: during a restart, new connections wait in the kernel's queue. The node agent restarts
+without touching running apps, databases or routers. A new version of a router starts beside the old one, on the same port.
 
-## Apps and databases
+## Backups and restore
 
-On a test cluster (one edge server, two compute servers, a database server):
-
-| | Result |
-| --- | --- |
-| Postgres router replaced (new version beside the old one), a new connection every 100 ms | 0 of 573 connections failed; the new router took over after 1.2 s |
-| Sleeping app woken by its first HTTPS request (6 wakes) | p50 653 ms, p95 2.4 s (the machine was under heavy load from other work) |
-| Requests that arrive while an app is waking (48) | all answered 200, none 503 |
-
-## Backups through Garage on the same server
-
-A free database with 1,000 rows, then more rows written after its backup:
+A database with 1,000 rows, then more rows after its backup:
 
 | | Result |
 | --- | --- |
-| Full backup on request | listed after 10 s, 4.5 MB in the bucket |
-| WAL archive | segments pushed as they fill or on a switch, none failed |
-| Restore of that backup into a new database | ready after 94 s, exactly the 1,000 rows of the backup |
-| Restore to a point in time (7-day window, every database) | ready after 43–61 s, exactly the rows written before that time |
-| Same, with external S3 and no manual WAL switch | the restore window reached the chosen time 301 s later (the archive interval is 300 s) |
+| Backup on request | listed after 10 s, 4.5 MB in the bucket |
+| Restore of that backup into a new database | ready after 94 s, with exactly the 1,000 rows of the backup |
+| Restore to a point in time | ready after 43 to 61 s, with exactly the rows written before that moment |
+| How far behind the write-ahead log may be | five minutes: it is sent when a segment is full, and at the latest every 300 s |
+
+## Repeat it
+
+- **On your own server:** `sh install.sh status` shows the memory of each service. For PSS, add up the `Pss:` lines of `/proc/<pid>/smaps_rollup`
+  over the processes of a service, as root.
+- **Everything else:** fork this repository and run the [one-server](../.github/workflows/one-server.yml) or the [compare](../.github/workflows/compare.yml)
+  workflow. [tests/one-server](../tests/one-server/README.md) and [tests/compare](../tests/compare/README.md) explain them.
