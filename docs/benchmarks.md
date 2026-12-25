@@ -114,14 +114,14 @@ None was refused.
 
 | | Clients | Oxarium | Supabase | Supabase without its gateway |
 | --- | ---: | ---: | ---: | ---: |
-| Who is this user? (`getUser`) | 10 | 2,391 · 4.1 / 7.1 | 925 · 10 / 29 | 1,372 · 7.0 / 17 |
-| | 60 | 2,351 · 25 / 31 | 928 · 61 / 149 | 1,366 · 42 / 92 |
-| | 600 | 2,173 · 269 / 301 | 882 · 618 / 1,483 | 1,312 · 419 / 1,017 |
-| Renew a session | 10 | 618 · 15 / 31 | 233 · 39 / 109 | 287 · 32 / 80 |
-| | 60 | 619 · 92 / 179 | 233 · 242 / 498 | 286 · 199 / 404 |
-| | 600 | 588 · 957 / 1,211 | 225 · 2,177 / 4,963 | 282 · 1,815 / 3,968 |
-| Sign in with a password | 1 | 51 · 19 / 25 | 13 · 77 / 104 | 13 · 75 / 85 |
-| | 10 | 101 · 97 / 132 | 23 · 399 / 828 | 25 · 378 / 702 |
+| Who is this user? (`getUser`) | 10 | 2,585 · 3.8 / 6.9 | 775 · 12 / 33 | 1,156 · 8.4 / 19 |
+| | 60 | 2,623 · 23 / 29 | 791 · 71 / 175 | 1,135 · 50 / 111 |
+| | 600 | 2,280 · 251 / 315 | 753 · 714 / 1,795 | 1,100 · 498 / 1,213 |
+| Renew a session | 10 | 813 · 12 / 21 | 200 · 46 / 119 | 243 · 39 / 93 |
+| | 60 | 792 · 73 / 104 | 195 · 291 / 617 | 233 · 244 / 484 |
+| | 600 | 760 · 762 / 834 | 189 · 2,517 / 5,653 | 232 · 2,161 / 4,810 |
+| Sign in with a password | 1 | 54 · 18 / 22 | 13 · 72 / 116 | 14 · 71 / 82 |
+| | 10 | 102 · 96 / 123 | 24 · 393 / 709 | 26 · 359 / 648 |
 
 Oxarium answers over HTTPS here. Supabase's setup has no TLS of its own, so its numbers leave that cost out. The last column goes straight to its
 sign-in service, with everything but the database paused. A password sign-in is mostly the check of one hash, Argon2id (7 MiB, five passes) here and bcrypt
@@ -134,40 +134,43 @@ machines (100,000 orders, 1,000 of them that person's). Before anything is measu
 
 | | Clients | Oxarium | Supabase | Supabase without its gateway |
 | --- | ---: | ---: | ---: | ---: |
-| One order by its id | 10 | 3,450 · 2.8 / 5.2 | 1,463 · 6.4 / 16 | 2,382 · 4.0 / 8.9 |
-| | 60 | 3,365 · 17 / 24 | 1,355 · 41 / 113 | 2,062 · 28 / 49 |
-| | 600 | 2,877 · 204 / 229 | 1,322 · 436 / 839 | 1,961 · 299 / 490 |
-| The 100 newest orders | 10 | 2,347 · 4.0 / 7.9 | 1,066 · 8.9 / 21 | 1,522 · 6.4 / 13 |
-| | 60 | 2,280 · 26 / 33 | 981 · 57 / 253 | 1,353 · 43 / 139 |
-| | 600 | 2,104 · 277 / 297 | 937 · 611 / 1,203 | 1,313 · 443 / 1,003 |
-| The 20 newest, each with its customer | 10 | 2,636 · 3.6 / 6.9 | 993 · 9.6 / 22 | 1,422 · 6.8 / 14 |
-| | 60 | 2,532 · 23 / 29 | 926 · 60 / 307 | 1,277 · 46 / 190 |
-| | 600 | 2,372 · 246 / 267 | 843 · 637 / 1,750 | 1,219 · 479 / 846 |
-| Insert a row | 10 | 1,780 · 5.4 / 11 | 1,282 · 7.4 / 17 | 1,969 · 4.9 / 11 |
-| | 60 | 1,746 · 34 / 51 | 1,166 · 47 / 198 | 1,830 · 31 / 137 |
-| | 600 | 1,663 · 348 / 392 | 1,099 · 519 / 1,041 | 1,660 · 348 / 587 |
-| Insert 100 rows at once | 10 | 544 · 18 / 108 | 700 · 13 / 100 | 970 · 9.9 / 93 |
-| | 60 | 531 · 106 / 274 | 654 · 80 / 420 | 875 · 60 / 334 |
-| | 600 | 509 · 1,112 / 1,296 | 596 · 760 / 4,871 | 757 · 618 / 3,927 |
-| Change a row by its id | 10 | 1,739 · 5.6 / 9.6 | 1,176 · 8.1 / 20 | 1,876 · 5.1 / 11 |
-| | 60 | 1,679 · 35 / 91 | 1,070 · 51 / 278 | 1,648 · 34 / 367 |
-| | 600 | 1,559 · 364 / 474 | 1,044 · 532 / 1,294 | 1,573 · 366 / 749 |
-| Call a function | 10 | 3,358 · 2.9 / 5.3 | 1,368 · 6.9 / 17 | 2,117 · 4.5 / 9.6 |
-| | 60 | 3,359 · 17 / 24 | 1,278 · 43 / 190 | 1,953 · 29 / 88 |
-| | 600 | 3,119 · 185 / 214 | 1,193 · 461 / 1,109 | 1,824 · 322 / 439 |
+| One order by its id | 10 | 2,815 · 3.5 / 5.7 | 1,341 · 7.0 / 18 | 1,954 · 4.9 / 11 |
+| | 60 | 2,733 · 21 / 27 | 1,167 · 48 / 101 | 1,736 · 33 / 57 |
+| | 600 | 2,393 · 242 / 290 | 1,159 · 501 / 729 | 1,651 · 354 / 605 |
+| The 100 newest orders | 10 | 1,900 · 5.1 / 8.9 | 980 · 9.7 / 22 | 1,343 · 7.2 / 15 |
+| | 60 | 1,859 · 32 / 37 | 893 · 62 / 247 | 1,176 · 50 / 131 |
+| | 600 | 1,724 · 335 / 366 | 838 · 670 / 1,225 | 1,152 · 505 / 973 |
+| The 20 newest, each with its customer | 10 | 2,209 · 4.4 / 7.7 | 943 · 10 / 23 | 1,287 · 7.5 / 15 |
+| | 60 | 2,171 · 27 / 32 | 854 · 65 / 266 | 1,134 · 51 / 181 |
+| | 600 | 2,051 · 282 / 299 | 804 · 693 / 1,712 | 1,098 · 526 / 946 |
+| Insert a row | 10 | 1,775 · 5.5 / 9.3 | 1,201 · 7.9 / 19 | 1,738 · 5.6 / 12 |
+| | 60 | 1,730 · 34 / 44 | 1,062 · 51 / 226 | 1,562 · 36 / 151 |
+| | 600 | 1,651 · 351 / 383 | 990 · 567 / 1,270 | 1,399 · 416 / 864 |
+| Insert 100 rows at once | 10 | 1,018 · 9.3 / 18 | 656 · 14 / 37 | 838 · 12 / 24 |
+| | 60 | 1,000 · 59 / 82 | 608 · 86 / 464 | 763 · 69 / 370 |
+| | 600 | 952 · 604 / 664 | 543 · 811 / 4,893 | 671 · 702 / 4,302 |
+| Change a row by its id | 10 | 1,706 · 5.7 / 9.2 | 1,141 · 8.2 / 20 | 1,650 · 5.8 / 12 |
+| | 60 | 1,660 · 35 / 53 | 1,037 · 53 / 238 | 1,463 · 39 / 171 |
+| | 600 | 1,620 · 354 / 398 | 945 · 600 / 1,308 | 1,341 · 429 / 752 |
+| Call a function | 10 | 2,690 · 3.6 / 6.1 | 1,300 · 7.2 / 18 | 1,936 · 5.0 / 10 |
+| | 60 | 2,658 · 22 / 27 | 1,193 · 46 / 181 | 1,761 · 33 / 79 |
+| | 600 | 2,493 · 232 / 254 | 1,117 · 503 / 795 | 1,607 · 363 / 514 |
 
 Oxarium's numbers are those of the whole way: HTTPS at its edge, its Data API, its Postgres router, the project's database. The last column goes straight to
-PostgREST, with everything but the database paused. With 60 clients, one order by its id takes 0.55 ms of the whole server's processor time here and 1.40 ms
-there, 0.86 ms without the gateway.
+PostgREST, with everything but the database paused. With 60 clients, one order by its id takes 0.70 ms of the whole server's processor time here and 1.62 ms
+there, 1.04 ms without the gateway.
 
-Supabase is ahead where 100 rows are inserted at once, and the cause is the backup. Oxarium archives every change of a project's database, compressed and
-encrypted, in this test to a store on the same server; Supabase's setup keeps no archive. Packing and storing it takes between half as much and as much
-of the processor as the insert itself. With the archive off, in [another run](https://github.com/oxarium/oxarium/actions/runs/51718673245), the same call was
-answered 1,698, 1,423 and 1,505 times per second with 10, 60 and 600 clients, and by Supabase 1,090, 1,013 and 838 times.
+Oxarium's numbers include its backup: every change of a project's database is archived, compressed and encrypted, in this test to a store on the same
+server, in pieces of 4 MB of its log. Supabase's setup keeps no archive. Before each run of inserts the table was emptied and a checkpoint was taken on both.
+
+Oxarium is not ahead everywhere. One inserted or changed row with 10 clients is a draw: PostgREST alone was 2 to 3% slower here, and 8 to 11% faster in
+[an earlier run](https://github.com/oxarium/oxarium/actions/runs/51714802795) of an earlier build. On a slow disk Oxarium falls behind with 100 rows at
+once: in [another run](https://github.com/oxarium/oxarium/actions/runs/51773985146), whose machine answered with long pauses, 10 clients made 452 such
+inserts per second on Oxarium, 681 on Supabase and 913 on PostgREST alone. The archive goes to the same disk as the database, which is probably why.
 
 Both tables were measured on 25 December 2026 with Supabase Auth 2.200.0, PostgREST 14.18 and Postgres 17.6 there, and Oxarium as built that day on the way to
-v0.1.0-rc.4, with Postgres 18.7. [How it is measured](../tests/compare/README.md#by-speed-against-self-hosted-supabase), [the
-run](https://github.com/oxarium/oxarium/actions/runs/51714802795).
+v0.1.0-rc.4 (backend [`49a4fc4`](https://github.com/oxarium/backend/commit/49a4fc4d1f69e2937f0c862bbd68b59e2884e2e0)), with Postgres 18.7. [How it is
+measured](../tests/compare/README.md#by-speed-against-self-hosted-supabase), [the run](https://github.com/oxarium/oxarium/actions/runs/51774113650).
 
 ## Installing
 
