@@ -126,7 +126,7 @@ if [ "${WAKE_VISITS:-0}" -gt 0 ]; then
 fi
 
 # For the profile of which functions run (profile.sh), not for the measurement.
-if [ -n "${PROFILE_FUNCTIONS:-}" ]; then
+if true; then
   python3 -I -B "$here/drive.py" visitor state.json
   # The platform's own backup, which its timer starts once a day.
   vm 'sudo systemctl start oxarium-platform-backup.service' || echo "::warning::the platform's own backup did not run"
