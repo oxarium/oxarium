@@ -170,13 +170,12 @@ done''' + "'")
 
 class Oxarium:
     ways = ["edge"]
-    # The console has no superuser, and a checkpoint needs one: it is asked for from inside the database's container.
-    CHECKPOINT = r'''for d in /sys/fs/cgroup/oxarium/*; do
-  p=$(find "$d" -name cgroup.procs -exec cat {} + | sort -n | sed -n 1p)
-  [ -n "$p" ] && [ "$(basename "$(readlink "/proc/$p/exe")")" = postgres ] || continue
-  nsenter --target "$p" --all --setuid 999 --setgid 999 /usr/lib/postgresql/18/bin/psql -h /var/lib/postgresql/run -U postgres \
-    -XqAt -v ON_ERROR_STOP=1 -c CHECKPOINT && echo written
-done'''
+    # The console has no superuser, and a checkpoint needs one: it is asked for as the node does it, over the socket of
+    # the database. The one that is measured has the table.
+    CHECKPOINT = r'''for s in /var/lib/oxarium-node/volumes/*/pg/run; do
+  ask() { psql -XqAt -v ON_ERROR_STOP=1 -h "$s" -U postgres -d main -c "$1"; }
+  [ "$(ask "SELECT 1 FROM pg_class WHERE relname = 'comments' AND relkind = 'r'")" != 1 ] || { ask CHECKPOINT && echo written; }
+done 2>&1'''
 
     def __init__(self, state):
         self.state, self.machine = state, Machine(os.getcwd(), 2222)
@@ -196,8 +195,9 @@ done'''
         return self.console.call("POST", f"/v1/databases/{self.state['database']}/query", query)["rows"]
 
     def checkpoint(self):
-        if "written" not in self.machine.run("sudo sh -s", self.CHECKPOINT):
-            raise RuntimeError("Oxarium's database did not write a checkpoint")
+        said = self.machine.run("sudo sh -s", self.CHECKPOINT)
+        if "written" not in said:
+            raise RuntimeError(f"Oxarium's database did not write a checkpoint: {said}")
 
     def enter(self, way):
         pass
