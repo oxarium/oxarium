@@ -65,6 +65,7 @@ trap keep_log EXIT
 new_password
 version="" site="" url=""   # set by serve_release or published
 if [ -n "${PUBLISHED:-}" ]; then published "$PUBLISHED"; else serve_release "$repo"; fi
+export EDGE=${PUBLIC_ADDRESS:-127.0.0.1}   # the one address at which the runner reaches the machine's names (site.sh)
 export ADMIN_PASSWORD_FILE="$work/admin-password" SSH_KEY="$work/key"
 
 echo "== the CA on the runner (Pebble)"
@@ -293,7 +294,7 @@ asked() { # host, openssl's options: what the edge shows for it; nobody names an
   local host=$1 ask=(-servername "$1" -verify_hostname "$1")
   shift
   if [[ "$host" =~ ^[0-9.]+$ ]]; then ask=(-noservername -verify_ip "$host"); fi
-  openssl s_client -connect 127.0.0.1:443 "${ask[@]}" "$@" </dev/null 2>/dev/null
+  openssl s_client -connect "$EDGE:443" "${ask[@]}" "$@" </dev/null 2>/dev/null
 }
 certified() { # host: its certificate, with the intermediate that the edge sends, verifies against Pebble's root and names exactly it
   local shown san
@@ -330,7 +331,7 @@ fi
 mail_to_files
 vm 'sudo systemctl restart oxarium-backend'
 for _ in $(seq 1 60); do
-  curl -fsS --cacert ca.pem --resolve "$CONSOLE:443:127.0.0.1" "https://$CONSOLE/healthz" >/dev/null 2>&1 && break
+  curl -fsS --cacert ca.pem --resolve "$CONSOLE:443:$EDGE" "https://$CONSOLE/healthz" >/dev/null 2>&1 && break
   sleep 2
 done
 vm "sed -n 's/^containerd_idle_stop_seconds *= *\([0-9]*\)\$/\1/p' /etc/oxarium-node/config.toml" > idle-stop.txt
@@ -344,7 +345,7 @@ browser() { # part, test: the console in Chrome (console.sh); the run goes on wh
 }
 echo "== the first hour, in a browser and on a laptop's shell (first-hour.mjs)"
 # The laptop finds the console by DNS. A domain made up for the test is in none.
-at_address || echo "127.0.0.1 $CONSOLE" | sudo tee -a /etc/hosts >/dev/null
+at_address || echo "$EDGE $CONSOLE" | sudo tee -a /etc/hosts >/dev/null
 # The laptop trusts the run's CA as it would Let's Encrypt; Docker too, for the registry at the console.
 sudo install -d "/etc/docker/certs.d/$CONSOLE"
 sudo install -m 0644 ca.pem "/etc/docker/certs.d/$CONSOLE/ca.crt"
@@ -473,7 +474,7 @@ for _ in $(seq 1 60); do
   [ -n "$now" ] && [ "$now" != "$boot" ] && break
 done
 for _ in $(seq 1 60); do
-  curl -fsS --cacert ca.pem --resolve "$CONSOLE:443:127.0.0.1" "https://$CONSOLE/healthz" >/dev/null 2>&1 && break
+  curl -fsS --cacert ca.pem --resolve "$CONSOLE:443:$EDGE" "https://$CONSOLE/healthz" >/dev/null 2>&1 && break
   sleep 2
 done
 restarted=$(date +%s)

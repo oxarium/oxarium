@@ -26,7 +26,8 @@ mkdirSync(dir, { recursive: true });
 
 const browser = await chromium.launch({
 	channel: 'chrome',
-	args: [`--host-resolver-rules=MAP *.${process.env.DOMAIN} 127.0.0.1`]
+	// One address for every name (site.sh).
+	args: [`--host-resolver-rules=MAP *.${process.env.DOMAIN} ${process.env.EDGE || process.env.PUBLIC_ADDRESS || '127.0.0.1'}`]
 });
 // The certificates are checked elsewhere (real.sh): Chrome does not know their CA.
 const page = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();

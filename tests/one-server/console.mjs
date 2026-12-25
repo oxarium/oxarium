@@ -46,7 +46,8 @@ const nextCode = () => new Promise((done) => setTimeout(done, 30_000 - (Date.now
 
 const browser = await chromium.launch({
 	channel: 'chrome',
-	args: [`--host-resolver-rules=MAP *.${process.env.DOMAIN} 127.0.0.1`]
+	// One address for every name (site.sh).
+	args: [`--host-resolver-rules=MAP *.${process.env.DOMAIN} ${process.env.EDGE || process.env.PUBLIC_ADDRESS || '127.0.0.1'}`]
 });
 const context = await browser.newContext({
 	// The certificates are checked elsewhere (drive.py, real.sh): Chrome does not know their CA.

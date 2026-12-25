@@ -2,7 +2,7 @@
 # After the install: the small site (site.sh), then the three phases with the sampler running on the
 # machine. The site's traffic goes through the machine's second network card (card.sh), from kernel to
 # kernel: the forwarded ports go through QEMU's own TCP, which repeats a lost SYN only after 6 s, and a
-# request that hangs or is cut there says nothing about the server.
+# request that hangs or is cut there says nothing about the server. All names lead to one address (site.sh).
 #
 #   tests/one-server/measure.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, QUIET_SECONDS, NORMAL_SECONDS, LOAD_SECONDS, AFTER_SECONDS,
@@ -20,6 +20,7 @@ CONSOLE=${CONSOLE:-console.$DOMAIN}
 
 EDGE=$("$here/card.sh" "$work")
 export EDGE
+[ -z "${GITHUB_ENV:-}" ] || echo "EDGE=$EDGE" >> "$GITHUB_ENV"   # the steps after this one go there too
 "$here/site.sh" "$work" "$repo"
 export CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-password"
 CONTAINERD_IDLE_STOP=$(cat idle-stop.txt)   # what the machine is set to (gate.sh)

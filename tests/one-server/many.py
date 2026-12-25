@@ -75,7 +75,7 @@ def up(state_path, count, out):
             print(f"{name}: {error}", file=sys.stderr)
             break
         host = f"web-{made['ref']}.apps.{drive.DOMAIN}"
-        subprocess.run(["sudo", "tee", "-a", "/etc/hosts"], input=f"{os.environ.get('EDGE', '127.0.0.1')} {host}\n",
+        subprocess.run(["sudo", "tee", "-a", "/etc/hosts"], input=f"{drive.EDGE} {host}\n",
                        text=True, check=True, stdout=subprocess.DEVNULL)
         project = {"name": name, "environment": env["id"], "app": f"https://{host}"}
         projects.append(project)

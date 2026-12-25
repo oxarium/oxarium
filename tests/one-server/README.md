@@ -21,6 +21,9 @@ uses while a small site runs on it. It is also the fresh-install gate of a relea
 - The site's traffic takes another way: a second network card, a tap device of the runner (`card.sh`), that
   leads to the machine's own address. The forwarded ports go through QEMU's own TCP, which repeats a lost SYN
   only after 6 s; from kernel to kernel, a request that is slow, cut or lost says something about the server.
+- Every part of a run reaches the machine's names at one address (`site.sh`). QEMU makes connections to
+  `127.0.0.1` and to a public address come from one sender in the machine: two at a time with the same source
+  port are one connection there, and one of them is cut or gets no answer.
 - How people reach it: a domain of its own (`one-server.test`), or with words in the input `trouble`
   `address` (no domain, the console at the machine's address) or `nip` (a nip.io name of that address).
   Then the machine has a public address on its network card, as on most providers; with `nat` it has only

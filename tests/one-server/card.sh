@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The runner reaches the machine through its second network card (vm.sh, SPEED_NET or SCAN_NET), under the
-# machine's own address: the node's firewall opens the edge there and nowhere else. Prints that address. After a
-# restart of the machine once more: the card's address went with it.
+# machine's own address: the node's firewall opens the edge there and nowhere else. Prints the address that people
+# reach it at from then on: that one, or PUBLIC_ADDRESS. After a restart of the machine once more: the card's
+# address went with it.
 #
 #   tests/one-server/card.sh WORKDIR
 #   env: MACHINE (1 or 2, as for vm.sh). Both machines have the same own address: the route goes to one of
@@ -40,4 +41,4 @@ if [ -n "${PUBLIC_ADDRESS:-}" ] && [ "$PUBLIC_ADDRESS" != "$edge" ]; then
 fi
 # A client that opens a connection for each request would run out of ports: closed ones wait for a minute.
 sudo sysctl -q -w net.ipv4.tcp_tw_reuse=1
-echo "$edge"
+echo "${PUBLIC_ADDRESS:-$edge}"

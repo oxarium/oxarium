@@ -49,8 +49,9 @@ edge only (with the installer's own CA; nothing is fetched without checking the 
 
 env: DOMAIN, CONSOLE (the console's host; console.DOMAIN unless set), ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA (the installer's ca.pem), APP_IMAGE
 (the web app as 10.0.2.2:5000/...@sha256:...), SSH_KEY (the machine's throwaway key), MAIL_DIR
-(on the machine), CONTAINERD_IDLE_STOP (seconds, 0 = off), EDGE (the machine's address as the runner reaches it; 127.0.0.1,
-the forwarded ports, unless set). STATE.json holds the run's secrets (the token, the TOTP secret); it stays on
+(on the machine), CONTAINERD_IDLE_STOP (seconds, 0 = off), EDGE (the one address at which the runner
+reaches the machine's names; unless set, PUBLIC_ADDRESS or else 127.0.0.1, the forwarded ports).
+STATE.json holds the run's secrets (the token, the TOTP secret); it stays on
 the runner and is not part of the artifact. Neither secrets, codes nor tokens are printed (but for
 `code`, whose caller keeps it to itself).
 """
@@ -306,7 +307,7 @@ def clock(t):
 
 STUCK_S = 5  # a request that waits longer for its answer is looked at, and once more after four times that
 SOCKETS = ["ss", "-tanpoi", "state", "connected", "exclude", "time-wait"]
-EDGE = os.environ.get("EDGE") or "127.0.0.1"
+EDGE = os.environ.get("EDGE") or os.environ.get("PUBLIC_ADDRESS") or "127.0.0.1"
 
 
 def look(folder, phase, kind, began):

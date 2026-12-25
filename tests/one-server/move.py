@@ -209,9 +209,9 @@ def make_pushed(state, owner):
 
 
 def point(names):
-    """The runner reaches these names at the machine's forwarded ports (an address needs no name)."""
+    """The runner reaches these names where it reaches the others (an address needs no name)."""
     hosts = [url.split("//")[1] for url in (names.console, names.app, names.api, names.signin, names.pushed) if url]
-    line = " ".join(["127.0.0.1", *(host for host in hosts if not host[-1].isdigit())])
+    line = " ".join([drive.EDGE, *(host for host in hosts if not host[-1].isdigit())])
     subprocess.run(["sudo", "tee", "-a", "/etc/hosts"], input=line + "\n", text=True, check=True,
                    stdout=subprocess.DEVNULL)
 
