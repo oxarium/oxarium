@@ -630,21 +630,27 @@ TASKS = (
 )
 
 
-def data_api(state_path, on):
-    state = json.load(open(state_path))
-    owner = owner_of(state)
+def data_api_on(owner, state):
+    """Switches the project's Data API on; the seconds until production's database has it."""
     setting = f"/v1/projects/{state['project']}/data-api"
     began = time.monotonic()
-    owner.call("PATCH", setting, {"enabled": True, "server_bypasses_rls": True} if on else {"enabled": False})
-    if not on:
-        return
+    owner.call("PATCH", setting, {"enabled": True, "server_bypasses_rls": True})
 
     def ready():
         environments = owner.call("GET", setting)["environments"]
         return next(e for e in environments if e["kind"] == "production")["state"] == "on"
 
     wait("the Data API in the database", ready, seconds=180, every=1)
-    print(json.dumps({"on_after_s": round(time.monotonic() - began, 1)}))
+    return round(time.monotonic() - began, 1)
+
+
+def data_api(state_path, on):
+    state = json.load(open(state_path))
+    owner = owner_of(state)
+    if not on:
+        owner.call("PATCH", f"/v1/projects/{state['project']}/data-api", {"enabled": False})
+        return
+    print(json.dumps({"on_after_s": data_api_on(owner, state)}))
     for sql in TASKS:
         owner.call("POST", f"/v1/databases/{state['database']}/query", {"sql": sql, "read_only": False})
 

@@ -244,16 +244,7 @@ def kept_row(state, body=None):
 def data_api(path):
     state = json.load(open(path))
     owner = drive.sign_in(os.environ["ADMIN_EMAIL"], admin_password(), state["totp_secret"])
-    setting = f"/v1/projects/{state['project']}/data-api"
-    start = time.time()
-    owner.call("PATCH", setting, {"enabled": True, "server_bypasses_rls": True})
-
-    def on():
-        environments = owner.call("GET", setting)["environments"]
-        return next(e for e in environments if e["kind"] == "production")["state"] == "on"
-
-    drive.wait("the Data API", on, seconds=180, every=1)
-    switched = round(time.time() - start, 1)
+    switched = drive.data_api_on(owner, state)
     for sql in KEPT:
         owner.call("POST", f"/v1/databases/{state['database']}/query", {"sql": sql, "read_only": False})
     word = secrets.token_urlsafe(24)
