@@ -96,7 +96,8 @@ jobs:
             gh release download "v$v" --repo "oxarium/$repo" --dir "$dir" "${args[@]}"
           }
           get backend "$V_BACKEND" "oxarium-backend-$V_BACKEND-linux-amd64" LICENSE THIRD-PARTY-NOTICES.md SHA256SUMS \
-            "oxa-analytics-$V_BACKEND-linux-amd64" THIRD-PARTY-NOTICES-oxa-analytics.md SHA256SUMS-oxa-analytics
+            "oxa-analytics-$V_BACKEND-linux-amd64" THIRD-PARTY-NOTICES-oxa-analytics.md SHA256SUMS-oxa-analytics \
+            IMAGE-oxa-data SHA256SUMS-oxa-data
           get node "$V_NODE" "oxarium-node-$V_NODE-linux-amd64" containerd containerd.LICENSE containerd.NOTICE \
             IMAGES LICENSE THIRD-PARTY-NOTICES.md SHA256SUMS
           get dashboard "$V_DASHBOARD" "oxarium-dashboard-$V_DASHBOARD.tar.gz" SHA256SUMS
@@ -114,6 +115,7 @@ jobs:
           }
           check parts/backend SHA256SUMS "oxarium-backend-$V_BACKEND-linux-amd64" LICENSE THIRD-PARTY-NOTICES.md
           check parts/backend SHA256SUMS-oxa-analytics "oxa-analytics-$V_BACKEND-linux-amd64" THIRD-PARTY-NOTICES-oxa-analytics.md
+          check parts/backend SHA256SUMS-oxa-data IMAGE-oxa-data
           check parts/node SHA256SUMS "oxarium-node-$V_NODE-linux-amd64" containerd containerd.LICENSE \
             containerd.NOTICE IMAGES LICENSE THIRD-PARTY-NOTICES.md
           check parts/dashboard SHA256SUMS "oxarium-dashboard-$V_DASHBOARD.tar.gz"
@@ -127,8 +129,10 @@ jobs:
           set -euo pipefail
           pin() { # name source-line
             [[ "$2" =~ ^ghcr\.io/oxarium/$1@sha256:[0-9a-f]{64}$ ]] || { echo "no pinned $1 image: '$2'" >&2; exit 1; }
-            echo "$1=$2" >> "$GITHUB_OUTPUT"
+            echo "${1##*/}=$2" >> "$GITHUB_OUTPUT"
           }
+          # The Data API's service, from the control plane's own repository.
+          pin backend/oxa-data "$(head -1 parts/backend/IMAGE-oxa-data)"
           pin postgres "$(grep -m1 '^ghcr.io/oxarium/postgres@' parts/node/IMAGES || true)"
           for r in router http-router; do
             v=$V_ROUTER; [ "$r" = router ] || v=$V_HTTP_ROUTER
@@ -137,8 +141,8 @@ jobs:
             pin "$r" "$line"
           done
           # The images must be pullable without credentials: self-hosted servers pull them so.
-          for r in postgres router http-router; do
-            ref=$(grep "^$r=" "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2-)
+          for r in postgres router http-router backend/oxa-data; do
+            ref=$(grep "^${r##*/}=" "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2-)
             tok=$(curl -fsS "https://ghcr.io/token?scope=repository:oxarium/$r:pull" | jq -r .token) || tok=""
             curl -fsS -o /dev/null -H "Authorization: Bearer $tok" \
               -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json' \
@@ -152,6 +156,7 @@ jobs:
           ROUTER_IMAGE: ${{ steps.images.outputs.router }}
           HTTP_ROUTER_IMAGE: ${{ steps.images.outputs.http-router }}
           POSTGRES_IMAGE: ${{ steps.images.outputs.postgres }}
+          DATA_IMAGE: ${{ steps.images.outputs.oxa-data }}
         run: |
           set -euo pipefail
           name="oxarium-$V-linux-amd64"
@@ -168,6 +173,7 @@ jobs:
             --node "parts/node/oxarium-node-$V_NODE-linux-amd64" \
             --dashboard parts/dashboard/out \
             --router-image "$ROUTER_IMAGE" --http-router-image "$HTTP_ROUTER_IMAGE" --postgres-image "$POSTGRES_IMAGE" \
+            --data-image "$DATA_IMAGE" \
             --containerd parts/node/containerd \
             --analytics "parts/backend/oxa-analytics-$V_BACKEND-linux-amd64"
           cat out/SHA256SUMS | tee -a "$GITHUB_STEP_SUMMARY"

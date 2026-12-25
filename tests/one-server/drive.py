@@ -34,6 +34,12 @@ edge only (with the installer's own CA; nothing is fetched without checking the 
                                  as a user sees it after a restart of the machine: the owner asks
                                  for a full backup of the site's database, which must be listed with
                                  an end after SINCE (epoch seconds) within 120 s; prints the result
+  drive.py data-api STATE.json on|off
+                                 for supabase.mjs: the owner switches the project's Data API; `on` ends
+                                 when the console says so of production, with a table of tasks for
+                                 signed-in people (row level security, own rows only) and a function
+  drive.py asleep STATE.json     for supabase.mjs: the app and its database sleep after a minute from
+                                 here on; ends when they do
   drive.py code ADDRESS SINCE    for supabase.mjs: the code of the newest mail to ADDRESS written after
                                  SINCE (epoch milliseconds), or nothing
 
@@ -604,6 +610,60 @@ def backup(state_path, since):
         sys.exit(1)
 
 
+def owner_of(state):
+    return sign_in(os.environ["ADMIN_EMAIL"], open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip(), state["totp_secret"])
+
+
+# As a migration writes them. `notes` of the site stays as it is: without row level security.
+TASKS = (
+    """CREATE TABLE tasks (
+         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+         owner uuid NOT NULL DEFAULT auth.uid(),
+         title text NOT NULL,
+         done boolean NOT NULL DEFAULT false,
+         UNIQUE (owner, title))""",
+    "ALTER TABLE tasks ENABLE ROW LEVEL SECURITY",
+    """CREATE POLICY own_rows ON tasks TO authenticated
+         USING (owner = (SELECT auth.uid())) WITH CHECK (owner = (SELECT auth.uid()))""",
+    "CREATE FUNCTION open_tasks() RETURNS bigint LANGUAGE sql STABLE AS 'SELECT count(*) FROM public.tasks WHERE NOT done'",
+    "GRANT EXECUTE ON FUNCTION open_tasks() TO authenticated",
+)
+
+
+def data_api(state_path, on):
+    state = json.load(open(state_path))
+    owner = owner_of(state)
+    setting = f"/v1/projects/{state['project']}/data-api"
+    began = time.monotonic()
+    owner.call("PATCH", setting, {"enabled": True, "server_bypasses_rls": True} if on else {"enabled": False})
+    if not on:
+        return
+
+    def ready():
+        environments = owner.call("GET", setting)["environments"]
+        return next(e for e in environments if e["kind"] == "production")["state"] == "on"
+
+    wait("the Data API in the database", ready, seconds=180, every=1)
+    print(json.dumps({"on_after_s": round(time.monotonic() - began, 1)}))
+    for sql in TASKS:
+        owner.call("POST", f"/v1/databases/{state['database']}/query", {"sql": sql, "read_only": False})
+
+
+def asleep(state_path):
+    state = json.load(open(state_path))
+    owner = owner_of(state)
+    environment = f"/v1/environments/{state['environment']}"
+    services = owner.call("GET", f"{environment}/services")["data"]
+    web = f"{environment}/services/" + next(s["service_id"] for s in services if s["service_name"] == "web")
+    owner.call("PATCH", web, {"sleep_after_s": 60})
+    owner.call("PATCH", f"/v1/admin/databases/{state['database']}", {"sleep_after_s": 60})
+    wait(
+        "sleep of the app and its database",
+        lambda: all(owner.call("GET", path)["status"] == "sleeping" for path in (web, f"{environment}/database")),
+        seconds=400,
+    )
+
+
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "setup":
         setup(sys.argv[2])
@@ -617,6 +677,10 @@ def main():
         visitor(sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == "backup":
         backup(sys.argv[2], int(sys.argv[3]))
+    elif len(sys.argv) == 4 and sys.argv[1] == "data-api" and sys.argv[3] in ("on", "off"):
+        data_api(sys.argv[2], sys.argv[3] == "on")
+    elif len(sys.argv) == 3 and sys.argv[1] == "asleep":
+        asleep(sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == "code":
         print(newest_code(sys.argv[2], int(sys.argv[3])) or "")
     else:

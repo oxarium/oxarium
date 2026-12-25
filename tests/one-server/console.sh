@@ -2,7 +2,7 @@
 # The console in the runner's Chrome, on the installed server: `first-hour` (first-hour.mjs), the first
 # hour of somebody who has just installed it, `pages` (console.mjs), every page the console links to, or
 # `logs-later` (console.mjs), the site's Logs page while a bucket comes later. And `supabase`
-# (supabase.mjs): a page of the site's app that uses the project's API with supabase-js.
+# (supabase.mjs): a page of the site's app that uses the project's API with supabase-js, sign-in and data.
 # Results in console/PART/.
 #
 #   tests/one-server/console.sh WORKDIR REPO_ROOT first-hour|pages|logs-later|supabase
@@ -27,7 +27,7 @@ if [ "$part" = first-hour ]; then
 elif [ "$part" = logs-later ]; then
   LOGS_PROJECT=$(jq -r .project state.json) node "$repo/tests/one-server/console.mjs" "$part" "console/$part"
 elif [ "$part" = supabase ]; then
-  node "$repo/tests/one-server/supabase.mjs" state.json "console/$part"
+  CA="$work/ca.pem" node "$repo/tests/one-server/supabase.mjs" state.json "console/$part"
 else
   node "$repo/tests/one-server/console.mjs" "$part" "console/$part"
 fi

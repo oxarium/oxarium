@@ -21,7 +21,7 @@ against `SHA256SUMS`.
 3. Tag this repository with `v<version>`. [`.github/workflows/release.yml`](../.github/workflows/release.yml):
    - downloads each component's release and checks every file against that release's
      `SHA256SUMS`;
-   - reads the image digests (node's `IMAGES`, the routers' release notes) and checks that
+   - reads the image digests (node's `IMAGES`, the routers' release notes, the backend's `IMAGE-oxa-data`) and checks that
      each image can be pulled anonymously;
    - builds the archive with `oxarium/node`'s `dist/selfhost/make-release.sh` at the same tag
      (entries owned by root, licences and third-party notices included);

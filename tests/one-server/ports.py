@@ -25,7 +25,7 @@ import sys
 OUTSIDE = {22, 80, 443}
 # Named by self-host.md "What listens where": the API, the internal listener, the control plane's
 # Postgres, the registry, Garage's admin, the agent's channel.
-NAMED = {8080, 8081, 5432, 5050, 3903, 8443}
+NAMED = {8080, 8081, 5432, 5050, 3903, 8443, 8444, 7433}
 # What the machine brings without Oxarium: ssh, the DHCP client, a time client, the stub resolver.
 MACHINE = {"sshd", "sshd-session", "dhclient", "dhcpcd", "systemd-network", "systemd-networkd",
            "chronyd", "systemd-timesyn", "systemd-timesyncd", "ntpd", "systemd-resolve"}
