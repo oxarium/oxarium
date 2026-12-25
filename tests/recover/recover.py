@@ -5,6 +5,8 @@
   recover.py names STATE.json           the app's names below DOMAIN (a restored server may have another one)
   recover.py site-rest STATE.json       once those names reach the machine: an end user with a password, an
                                         unused refresh token and a console session kept, the app's answer
+  recover.py data-api STATE.json        the Data API switched on, a table that anybody may use, a row written and
+                                        read over it with the project's public key
   recover.py backup STATE.json SINCE    backups of the project's and the workspace's database in the bucket,
                                         finished after SINCE
   recover.py bucket STATE.json DAYS     on a server that keeps its backups itself: the console says so, and that
@@ -20,8 +22,8 @@
                                         with all its rows and its secret, an end user's first sign-in
   recover.py restored STATE.json OUT.json
                                         on the second machine: rows, the end user and the old refresh token,
-                                        the admin, the old console session refused, the app's secret; keeps
-                                        the new token and session for the next restore
+                                        the admin, the old console session refused, the app's secret, the row
+                                        over the Data API; keeps the new token and session for the next restore
 
 env: DOMAIN, CONSOLE (drive.py), ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA, APP_IMAGE (site), SSH_KEY, MAIL_DIR,
 SSH_PORT (2222)
@@ -227,6 +229,42 @@ def site_rest(path):
     state["rows"] = body["rows"]
     save(path, state)
     print(json.dumps({"site": "ready", "rows": body["rows"], "checksum": body["checksum"]}))
+
+
+# Made while the API is on, so the table has row level security from its first moment; the policy opens it.
+KEPT = (
+    "CREATE TABLE kept (id int PRIMARY KEY, body text NOT NULL)",
+    "CREATE POLICY anybody ON kept TO anon USING (true) WITH CHECK (true)",
+)
+
+
+def kept_row(state, body=None):
+    """The answer of the Data API: the row written (with `body`) or read, with the public key alone."""
+    path = "/rest/v1/kept" + ("" if body else "?select=body&id=eq.1")
+    return request(api(state) + path, body, {"apikey": state["ref"]})
+
+
+def data_api(path):
+    state = json.load(open(path))
+    owner = drive.sign_in(os.environ["ADMIN_EMAIL"], admin_password(), state["totp_secret"])
+    switched = drive.data_api_on(owner, state)
+    for sql in KEPT:
+        owner.call("POST", f"/v1/databases/{state['database']}/query", {"sql": sql, "read_only": False})
+    word = secrets.token_urlsafe(24)
+    answers = []
+
+    def written():
+        # Not asked again blindly: a row that is there already is this one, whose answer was lost.
+        answers.append(kept_row(state, {"id": 1, "body": word})[0])
+        return answers[-1] in (201, 409)
+
+    drive.wait("a row written over the Data API", written, seconds=60, every=1)
+    read = kept_row(state)
+    if read != (200, [{"body": word}]):
+        raise RuntimeError(f"the row over the Data API: {read[0]}")
+    state["kept_row"] = word
+    save(path, state)
+    print(json.dumps({"data_api": "on", "switched_s": switched, "answers": answers}))
 
 
 def backup(path, since, ask=True):
@@ -452,6 +490,14 @@ def restored(path, out):
     except RuntimeError as error:
         check("the console admin signs in", False, str(error)[:200])
 
+    if "kept_row" in state:
+        start, last = time.time(), None
+        while (last := kept_row(state)) != (200, [{"body": state["kept_row"]}]) and time.time() < start + 180:
+            time.sleep(2)
+        right = last == (200, [{"body": state["kept_row"]}])
+        said = "" if right else f" {json.dumps(last[1])[:300]}"
+        check("the Data API answers with its row", right, f"{last[0]} after {round(time.time() - start, 1)} s{said}")
+
     if refreshed:
         state["kept_refresh_token"] = fresh["refresh_token"]
     save(path, state)
@@ -469,6 +515,8 @@ def main():
         names(a[1])
     elif a[:1] == ["site-rest"] and len(a) == 2:
         site_rest(a[1])
+    elif a[:1] == ["data-api"] and len(a) == 2:
+        data_api(a[1])
     elif a[:1] == ["backup"] and len(a) == 3:
         backup(a[1], float(a[2]))
     elif a[:1] == ["bucket"] and len(a) == 3:

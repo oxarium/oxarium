@@ -17,10 +17,12 @@ notes, typed at a terminal.
 On the first machine there is always the same: the admin with a second factor, a project with a secret variable, a
 database with 5000 rows, the app (`app/`: it answers the sha256 of its secret, the row count and a checksum over all
 rows), an end user with a password, an unused refresh token and a console session kept, a backup of both databases in
-the bucket. Every restore is timed from its start until the app has answered, has answered with all its rows and its
-secret, and the end user has signed in. Checked after it: rows (count and checksum), the secret, the end user signs in
-and the old refresh token refreshes, the admin signs in, the old console session is refused, and the app has the
-address of the sign-in pages under the names that the server has now.
+the bucket. Once the machine has this build, the Data API is switched on, a table made that anybody may use, and a row
+written and read over it with the project's public key. Every restore is timed from its start until the app has
+answered, has answered with all its rows and its secret, and the end user has signed in. Checked after it: rows (count
+and checksum), the secret, the end user signs in and the old refresh token refreshes, the admin signs in, the old
+console session is refused, the app has the address of the sign-in pages under the names that the server has now, and
+the Data API answers with its row, without being switched on again.
 
 **A server at a domain**
 
@@ -34,8 +36,9 @@ address of the sign-in pages under the names that the server has now.
    the first platform backup is in the bucket, the dump made before the upgrade is gone, the timer runs, the app,
    the console and every sign-in answered all through (coming from 0.1.0-rc.2 one `502` of the signed-in end user is
    let through: that release's HTTP router can lose one GET while the control plane is replaced), and nothing else
-   changed (the console's view of the project, the names and hashes of
-   `backend.env` and `node.env`, the units, what listens).
+   changed (the console's view of the project, the names and a hash of the settings in
+   `backend.env` and `node.env`, the units, what listens). What the Data API needs is new to a release from before it
+   and checked by itself: its image, `DATA_ADDR`, and the two listeners on the overlay address.
 3. The key is read as somebody writes it down, a last backup is made, the machine is killed (no shutdown) and its
    disk is taken away.
 4. The second machine has a provider's private network in 10.90.0.0/16, where the first one's platform had its own:

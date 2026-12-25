@@ -34,18 +34,20 @@ is on `main` (the report then names the branch). Every file is checked against i
 
 | Part | From |
 | --- | --- |
-| Control plane, self-host build | `oxarium/backend` |
+| Control plane, self-host build, and the Data API's service (`oxa-data`) | `oxarium/backend` |
 | Node agent and containerd | `oxarium/node` |
 | Postgres router | `oxarium/router` |
 | HTTP router | `oxarium/http-router` |
 | Console | `oxarium/dashboard` |
 | `oxa`, the CLI (Linux, x86-64) | `oxarium/cli` |
 
-A real server pulls three images from GHCR. Here they are built in the run from the same bytes
+A real server pulls four images from GHCR. Here they are built in the run from the same bytes
 and pulled by the machine from a registry that listens only on the runner's loopback:
 
 - the routers: the last stage of each repository's own `Dockerfile` at the dry run's commit,
   with the dry run's binary in place of the build stage;
+- `oxa-data`: the same from the backend's `data/Dockerfile` (a dry run from before it has none, and
+  then the server has no Data API to switch on);
 - Postgres: `images/postgres` of `oxarium/node` at the node dry run's commit.
 
 The summary prints the digest of each image. The release is assembled with node's
