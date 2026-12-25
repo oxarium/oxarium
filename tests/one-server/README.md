@@ -299,7 +299,8 @@ password, key or token; the summary has how long each certificate took.
 After an install with only Enter the server keeps its backups itself, and a bucket comes later (`later.py`).
 Before it, with nothing done: the settings say that the backups are on this server and go back 3 days, both
 databases have a first backup and are healthy, a line that the app prints is in the console's logs, the database
-comes back in a preview as it was at a moment (what was written before it is there, what came after is not), and
+comes back in a preview as it was at a moment (what was written before it is there, what came after is not; once
+deleted it is gone within 20 s, the row it got last in its archive), and
 the platform backs itself up there too. Nobody outside reaches that storage, so the links to files lead through the
 console: a backup as a file and each file of the workspace's export are opened from the runner. Then
 `oxa settings storage`, typed in a terminal on the runner, stores a bucket (Garage on the runner, as in

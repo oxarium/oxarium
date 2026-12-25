@@ -38,6 +38,15 @@ cd /var/lib/oxarium-node
 fallocate -l $(($(df -B1 --output=avail . | tail -n 1) - 600 * 1024 * 1024)) one-server-fill
 df -h . | tail -n 1
 """
+# The containers of a database as the agent names them. Its list has secrets in it: only names leave the machine.
+CONTAINERS = """import json, sys
+with open("/var/lib/oxarium-node/desired.json") as f:
+    for i in json.load(f)["instances"]:
+        if i["spec"].get("database_id") == sys.argv[1]:
+            print(f"i-{i['id']}-g{i['generation']}")
+"""
+ARCHIVES = "/var/lib/oxarium/storage/objects"
+WORDS = "CREATE TABLE IF NOT EXISTS words (word text NOT NULL)"
 
 
 def moment(text):
@@ -170,8 +179,13 @@ def set_bucket(check, oxa, secret):
     return code == 0
 
 
-def come_back(check, owner, path, target, test, sql, want):
-    """Restores the database into a preview, looks at it there with `sql`, and deletes both again."""
+def run(owner, path, sql):
+    return owner.call("POST", f"{path}/query", {"sql": sql, "read_only": False})["rows"]
+
+
+def come_back(check, owner, path, target, test, sql, want, archived_here=False):
+    """Restores the database into a preview, looks at it there with `sql`, and deletes both again: it stops at once,
+    and the row it got last is in its archive (looked up where that is on this server, `archived_here`)."""
     start = time.time()
     made = owner.call("POST", f"{path}/restore", {"target": target})
 
@@ -185,25 +199,41 @@ def come_back(check, owner, path, target, test, sql, want):
     check.until(test, start, 420, answers)
     try:   # An environment with a database in it is not deleted: the database first, by its name.
         confirm(owner)
+        container = drive.on_machine("python3", "-c", CONTAINERS, made["id"])
+        restored = f"/v1/databases/{made['id']}"
+        run(owner, restored, WORDS)
+        segment = run(owner, restored, "INSERT INTO words VALUES ('the last') "
+                                       "RETURNING pg_walfile_name(pg_current_wal_insert_lsn())")[0][0]
         owner.call("DELETE", f"/v1/databases/{made['id']}", {"confirm_name": made["ref"]})
+        deleted = time.time()
         owner.call("DELETE", f"/v1/environments/{made['environment_id']}")
         check.note(f"the restored database and its preview are deleted again ({test})", True)
     except RuntimeError as error:
         check.note(f"the restored database and its preview are deleted again ({test})", False, error)
+        return
+
+    def gone():
+        there = drive.on_machine("ctr", "-n", "oxarium", "containers", "ls", "-q").split()
+        if not container or not there or container in there:
+            return False, f"{container or 'no container known'}, of {len(there)} there"
+        if not archived_here:
+            return True, "gone"
+        kept = drive.on_machine("find", ARCHIVES, "-path", f"*/{made['id']}~/*", "-name", f"{segment}*")
+        return bool(kept), kept or f"gone, but {segment} is not in its archive"
+
+    last = ", the row it got last in its archive" if archived_here else ""
+    check.until(f"its container is gone within 20 s{last} ({test})", deleted, 20, gone)
 
 
 def restore_to_a_time(check, owner, path, when):
     """Of two words written a few seconds apart, the database as it was between them has the first."""
-    def run(sql):
-        return owner.call("POST", f"{path}/query", {"sql": sql, "read_only": False})["rows"]
-
     first, second = (f"{word} {secrets.token_hex(6)}" for word in ("kept", "undone"))
-    run("CREATE TABLE IF NOT EXISTS words (word text NOT NULL)")
-    run(f"INSERT INTO words VALUES ('{first}')")
+    run(owner, path, WORDS)
+    run(owner, path, f"INSERT INTO words VALUES ('{first}')")
     time.sleep(3)
-    between = run("SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")[0][0]
+    between = run(owner, path, "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")[0][0]
     time.sleep(3)
-    run(f"INSERT INTO words VALUES ('{second}')")
+    run(owner, path, f"INSERT INTO words VALUES ('{second}')")
     asked = time.time()
 
     def reached():
@@ -216,13 +246,13 @@ def restore_to_a_time(check, owner, path, when):
     come_back(check, owner, path, {"time": between},
               f"restored to that moment into a preview: what came before it is there, what came after is not{when}",
               f"SELECT count(*) FILTER (WHERE word = '{first}'), count(*) FILTER (WHERE word = '{second}') FROM words",
-              ["1", "0"])
+              ["1", "0"], archived_here=True)
 
 
 def restore(check, owner, path):
     """A row written now is in a full backup made now, and in a database restored from it."""
     word = f"kept {secrets.token_hex(6)}"
-    owner.call("POST", f"{path}/query", {"sql": f"INSERT INTO notes (body) VALUES ('{word}')", "read_only": False})
+    run(owner, path, f"INSERT INTO notes (body) VALUES ('{word}')")
     asked, written = time.time(), machine_now()
 
     def taken():
