@@ -390,7 +390,12 @@ upgrade() {
   key=$(vm 'sudo stat -c "%a %U:%G" /etc/oxarium/recovery.key 2>/dev/null' || true)
   check "the server has its recovery key (root, 0600)" [ "$key" = "600 root:root" ]
   if here; then
-    check "the platform's backup is on the server" vm "sudo oxarium-install status | grep '  last good' | grep -qv none"
+    # The timer makes it, at the latest six minutes after the machine's start (oxarium-platform-backup.timer).
+    check "the platform's backup is on the server" vm 'for _ in $(seq 1 66); do
+      ! sudo oxarium-install status | grep "  last good" | grep -qv none || exit 0
+      sleep 5
+    done
+    exit 1'
   else
     objects=$(platform_objects)
     check "the first platform backup is in the bucket" [ -n "$objects" ]
