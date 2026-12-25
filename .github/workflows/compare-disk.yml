@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        disk: ${{ fromJSON(inputs.disks || '["200/20", "1000/100", "free"]') }}
+        disk: ${{ fromJSON(inputs.disks || '["1000/100"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
