@@ -30,7 +30,7 @@ BEGIN;
 DO \$do\$ BEGIN FOR n IN 1..$1 LOOP EXECUTE format(\$s\$$2\$s\$, n); END LOOP; END \$do\$;
 SELECT l.locktype || ' ' || coalesce(CASE c.relkind WHEN 'r' THEN CASE WHEN c.relnamespace = 'pg_catalog'::regnamespace THEN c.relname::text ELSE 'table' END
          WHEN 'i' THEN CASE WHEN c.relnamespace = 'pg_catalog'::regnamespace THEN c.relname::text WHEN c.relname LIKE 'pg_toast%' THEN 'toast index' ELSE 'index' END
-         WHEN 't' THEN 'toast table' WHEN 'v' THEN 'view' WHEN 'S' THEN 'sequence' END, l.classid::regclass::text, '?') || '|' || count(DISTINCT (l.relation, l.classid, l.objid, l.objsubid, l.transactionid, l.virtualxid))
+         WHEN 't' THEN 'toast table' WHEN 'v' THEN 'view' WHEN 'S' THEN 'sequence' END, l.classid::regclass::text, '?') || '|' || count(DISTINCT (l.relation, l.classid, l.objid, l.objsubid, l.transactionid::text, l.virtualxid))
   FROM pg_locks l LEFT JOIN pg_class c ON c.oid = l.relation WHERE l.pid = pg_backend_pid() GROUP BY 1 ORDER BY 1;
 ROLLBACK;
 SQL
@@ -38,8 +38,8 @@ SQL
 echo "| what one transaction makes | locks for each | on |"
 echo "| --- | --- | --- |"
 row() { # name, statement
-  held 1 "$2" > one.txt
-  held 11 "$2" > more.txt
+  held 1 "$2" > one.txt || true
+  held 11 "$2" > more.txt || true
   if grep -q ERROR one.txt more.txt; then echo "| $1 | failed | $(grep -h ERROR one.txt more.txt | head -1) |"; return; fi
   awk -F'|' -v name="$1" 'NR == FNR { one[$1] = $2; next } { d = ($2 - one[$1]) / 10; if (d != 0) { sum += d; on = on (on == "" ? "" : ", ") $1 " " d } }
     END { print "| " name " | " sum + 0 " | " on " |" }' one.txt more.txt
