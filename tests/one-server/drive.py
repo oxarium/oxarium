@@ -307,6 +307,17 @@ def clock(t):
 STUCK_S = 5  # a request that waits longer for its answer is looked at, and once more after four times that
 SOCKETS = ["ss", "-tanpoi", "state", "connected", "exclude", "time-wait"]
 EDGE = os.environ.get("EDGE") or "127.0.0.1"
+INSIDE = """
+grep -E 'dport=(8080|443) ' /proc/net/nf_conntrack | grep -v TIME_WAIT | head -n 40
+for id in $(ctr -n oxarium containers ls -q); do
+  ctr -n oxarium containers info "$id" | grep -q /app/app.py || continue
+  echo "== $id: stacks"; date +%T.%N
+  runsc --root /run/containerd/runsc/oxarium debug --stacks "$id" 2>&1 | head -c 600000
+  echo "== $id: sockets"; date +%T.%N
+  ctr -n oxarium tasks exec --exec-id "look$$" "$id" cat /proc/net/tcp /proc/net/snmp /proc/net/netstat 2>&1 | head -c 100000
+done
+date +%T.%N
+"""
 
 
 def look(folder, phase, kind, began):
@@ -317,6 +328,8 @@ def look(folder, phase, kind, began):
         f.write(f"{kind}, asked at {clock(began)}, without its answer at {clock(now)}\n\n== the machine\n")
         f.write(on_machine(*SOCKETS) + "\n\n== the runner\n")
         f.write(subprocess.run([*SOCKETS, "dst", EDGE], capture_output=True, text=True, timeout=30).stdout)
+        f.flush()
+        f.write("\n\n== the app's sandbox\n" + on_machine("sh", "-c", INSIDE, timeout=90))
 
 
 def watch(tally, phase, folder, over):
