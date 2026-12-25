@@ -12,7 +12,7 @@ set -euo pipefail
 work=${1:?usage: speed.sh WORKDIR REPO_ROOT}
 repo=${2:?usage: speed.sh WORKDIR REPO_ROOT}
 cd "$work"
-ssh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
+ssh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 # The commands are written here and run on the machine: expanding them on this side is meant.
 # shellcheck disable=SC2029
 vm() { ssh -i key -p 2222 "${ssh_opts[@]}" debian@127.0.0.1 "$@"; }

@@ -192,7 +192,15 @@ done 2>&1'''
 
     def sql(self, statement):
         query = {"sql": statement, "read_only": False, "timeout_ms": 60_000}
-        return self.console.call("POST", f"/v1/databases/{self.state['database']}/query", query)["rows"]
+        for again in range(10, -1, -1):
+            try:
+                return self.console.call("POST", f"/v1/databases/{self.state['database']}/query", query)["rows"]
+            except RuntimeError as error:
+                # Its answer when no connection could be had: nothing ran. The log of the run keeps it.
+                if not again or "retry shortly" not in str(error):
+                    raise
+                print(f"Oxarium's console is asked again in 2 s: {error}", flush=True)
+                time.sleep(2)
 
     def checkpoint(self):
         said = self.machine.run("sudo sh -s", self.CHECKPOINT)
@@ -399,28 +407,34 @@ def run(state_path, supabase, out_path):
         for system in systems:
             out.write(json.dumps({"system": type(system).__name__, "settings": dict(system.sql(SHOW))}) + "\n")
             system.machine.tell("stop")
-        for turn in range(ROUNDS):
-            # Each round starts with the other one.
-            for system in systems[turn % 2:] + systems[:turn % 2]:
-                name = type(system).__name__
+        try:
+            rounds(systems, out)
+        finally:
+            for system in systems:
                 system.machine.tell("cont")
-                time.sleep(10)
-                for way in system.ways:
-                    system.enter(way)
-                    system.machine.name_parts()
-                    for call in CALLS:
-                        system.renew()
-                        measured(system, call, 10, 3)  # connections open, caches filled
-                        for clients in CLIENTS.get(call, [10, 60, 600]):
-                            result = measured(system, call, clients, SECONDS)
-                            line = {"round": turn + 1, "system": name, "way": way, "call": call, "clients": clients, **result}
-                            out.write(json.dumps(line) + "\n")
-                            print(f"{turn + 1} {name} {way}: {call} {clients}: {result['ok'] / result['seconds']:.0f}/s, p50 {result['p50_ms']} "
-                                  f"p99 {result['p99_ms']} ms, {result['cpu_us']} us, refused {result['refused']}, broken {result['broken']}", flush=True)
-                    system.leave(way)
-                system.machine.tell("stop")
-    for system in systems:
-        system.machine.tell("cont")
+
+
+def rounds(systems, out):
+    for turn in range(ROUNDS):
+        # Each round starts with the other one.
+        for system in systems[turn % 2:] + systems[:turn % 2]:
+            name = type(system).__name__
+            system.machine.tell("cont")
+            time.sleep(10)
+            for way in system.ways:
+                system.enter(way)
+                system.machine.name_parts()
+                for call in CALLS:
+                    system.renew()
+                    measured(system, call, 10, 3)  # connections open, caches filled
+                    for clients in CLIENTS.get(call, [10, 60, 600]):
+                        result = measured(system, call, clients, SECONDS)
+                        line = {"round": turn + 1, "system": name, "way": way, "call": call, "clients": clients, **result}
+                        out.write(json.dumps(line) + "\n")
+                        print(f"{turn + 1} {name} {way}: {call} {clients}: {result['ok'] / result['seconds']:.0f}/s, p50 {result['p50_ms']} "
+                              f"p99 {result['p99_ms']} ms, {result['cpu_us']} us, refused {result['refused']}, broken {result['broken']}", flush=True)
+                system.leave(way)
+            system.machine.tell("stop")
 
 
 def report(path):
