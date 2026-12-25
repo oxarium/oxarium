@@ -1,19 +1,21 @@
 // The workspace's own sign-in pages in the runner's Chrome, on the installed server: somebody comes from
 // the site's app, signs in with a mailed code, looks after their account, adds an authenticator app and
-// comes back with it. The control plane's tests read these pages' text; here a browser shows them.
+// comes back with it, then with a passkey. The control plane's tests read these pages' text; here a browser
+// shows them.
 //
 //   hosted.mjs STATE.json DIR
-//   env: DOMAIN, BROWSER_DIR (where playwright-core is), SSH_KEY and MAIL_DIR (drive.py reads the mailed
-//        codes on the machine)
+//   env: DOMAIN, BROWSER_DIR (where playwright-core is), CA (the certificates of the run), SSH_KEY and MAIL_DIR
+//        (drive.py reads the mailed codes on the machine), ADMIN_EMAIL and ADMIN_PASSWORD_FILE (the owner)
 // DIR gets result.json and four pictures of each page: 1440 and 390 pixels wide, light and dark. Wrong is:
-// a step that does not work, an error in the browser's console (the pages allow no script and no style of
-// their own), a page without exactly one <h1>, a field without a label, or one that is wider than 1440,
-// 390 or 320 pixels.
+// a step that does not work, an error in the browser's console (the pages allow no style of their own, and no
+// script but the file for passkeys), a page without exactly one <h1>, a field without a label, or one that is
+// wider than 1440, 390 or 320 pixels.
 import { execFileSync } from 'node:child_process';
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, X509Certificate } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { connect } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 
 const { chromium } = createRequire(join(process.env.BROWSER_DIR, 'here.js'))('playwright-core');
@@ -22,13 +24,24 @@ const [stateFile, dir] = process.argv.slice(2);
 const state = JSON.parse(readFileSync(stateFile, 'utf8'));
 for (const kind of ['', 'dark', 'narrow', 'narrow-dark']) mkdirSync(join(dir, kind), { recursive: true });
 
+// One address for every name (site.sh).
+const edge = process.env.EDGE || process.env.PUBLIC_ADDRESS || '127.0.0.1';
+/** The key that signs the certificates of this run, as Chrome names one. It is checked here against the run's CA. */
+const signer = await new Promise((resolve, reject) => {
+	const host = new URL(state.api_host).hostname;
+	const socket = connect({ host: edge, port: 443, servername: host, ca: readFileSync(process.env.CA) }, () => {
+		const { publicKey } = new X509Certificate(socket.getPeerCertificate(true).issuerCertificate.raw);
+		resolve(createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('base64'));
+		socket.end();
+	}).on('error', reject);
+});
 const browser = await chromium.launch({
 	channel: 'chrome',
-	// One address for every name (site.sh).
-	args: [`--host-resolver-rules=MAP *.${process.env.DOMAIN} ${process.env.EDGE || process.env.PUBLIC_ADDRESS || '127.0.0.1'}`]
+	// Chrome does not know the run's CA. A page that it shows in spite of its certificate gets no passkeys, so it is
+	// told to trust the key.
+	args: [`--host-resolver-rules=MAP *.${process.env.DOMAIN} ${edge}`, `--ignore-certificate-errors-spki-list=${signer}`]
 });
-// The certificates are checked elsewhere (real.sh): Chrome does not know their CA.
-const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'en-US', reducedMotion: 'reduce' });
+const context = await browser.newContext({ locale: 'en-US', reducedMotion: 'reduce' });
 const page = await context.newPage();
 let errors = [];
 page.on('pageerror', (error) => errors.push(`uncaught: ${error.message}`));
@@ -92,6 +105,9 @@ async function look(name) {
 	if (wrong.length) throw new Error(`${name}: ${wrong.join(', ')}`);
 }
 
+/** What only the owner can switch, on the console's API (drive.py). */
+const owner = (what) => execFileSync('python3', ['-I', '-B', drive, what, stateFile], { encoding: 'utf8' }).trim();
+
 const steps = [];
 async function step(want, run) {
 	let said = null;
@@ -116,7 +132,8 @@ const password = randomBytes(18).toString('base64url');
 const callback = `${state.app}/auth/callback`;
 const button = (name) => page.getByRole('button', { name, exact: true });
 const field = (name) => page.getByLabel(name, { exact: true });
-const press = (name) => Promise.all([page.waitForNavigation(), button(name).click()]);
+const press = (name, within = page) =>
+	Promise.all([page.waitForNavigation(), within.getByRole('button', { name, exact: true }).click()]);
 
 /** What the app does when somebody presses its "Sign in" (its own address waits for the answer). */
 let asked;
@@ -139,7 +156,8 @@ async function start() {
 		code_challenge_method: 'S256'
 	}))
 		to.searchParams.set(name, value);
-	await page.goto(to.href);
+	asked.at = to.href;
+	await page.goto(asked.at);
 }
 /** The browser is back at the app, with a code for its own question. */
 async function backAtTheApp() {
@@ -153,6 +171,12 @@ async function backAtTheApp() {
 }
 let host;
 const account = () => page.goto(`${host}/account`);
+async function signOut(picture) {
+	await account();
+	await Promise.all([page.waitForNavigation(), page.getByRole('link', { name: 'Sign out', exact: true }).click()]);
+	if (picture) await look(picture);
+	if (await page.locator('main button').count()) await Promise.all([page.waitForNavigation(), page.locator('main button').first().click()]);
+}
 
 await step('the app sends its visitor to the sign-in page', async () => {
 	await start();
@@ -209,9 +233,7 @@ await step('they add an authenticator app: its picture and key, then ten recover
 	await look('account-with-app');
 });
 await step('they sign out', async () => {
-	await Promise.all([page.waitForNavigation(), page.getByRole('link', { name: 'Sign out', exact: true }).click()]);
-	await look('sign-out');
-	if (await page.locator('main button').count()) await Promise.all([page.waitForNavigation(), page.locator('main button').first().click()]);
+	await signOut('sign-out');
 	await start();
 	need(await button('Sign in').isVisible(), 'they are still signed in');
 });
@@ -226,6 +248,77 @@ await step('with the password alone they are asked for the second step, and its 
 	await Promise.all([page.waitForNavigation(), page.locator('main button').first().click()]);
 	await backAtTheApp();
 });
+
+// A passkey belongs to a name that stays: a server at its address, or at a nip.io name of that, has none.
+if (process.env.DOMAIN.endsWith('.nip.io')) {
+	await step('without a domain of its own the server has no passkeys to switch on', async () => {
+		const said = owner('passkeys');
+		need(said === 'needs_domain', `the owner hears: ${said}`);
+	});
+} else {
+	const mine = page.locator('li', { has: page.locator('details') });
+	await step('the owner switches passkeys on, and the account page has a button to add one', async () => {
+		const said = owner('passkeys');
+		need(said === 'on', `the owner hears: ${said}`);
+		await account();
+		need(await button('Add a passkey').isVisible(), 'no button to add one');
+		await look('account-passkeys');
+	});
+	await step('they add one of this computer, and call it after it', async () => {
+		// Chrome's own device in software: somebody is there, and it has looked who.
+		const devtools = await context.newCDPSession(page);
+		await devtools.send('WebAuthn.enable');
+		await devtools.send('WebAuthn.addVirtualAuthenticator', {
+			options: {
+				protocol: 'ctap2',
+				transport: 'internal',
+				hasResidentKey: true,
+				hasUserVerification: true,
+				isUserVerified: true,
+				automaticPresenceSimulation: true
+			}
+		});
+		await press('Add a passkey');
+		need(await page.getByRole('status').isVisible(), 'nothing says that it was added');
+		need((await mine.count()) === 1, `${await mine.count()} passkeys`);
+		await mine.getByText('Rename', { exact: true }).click();
+		await look('account-passkey-name');
+		await mine.getByLabel('Name of the passkey', { exact: true }).fill('Work computer');
+		await press('Save', mine);
+		need((await mine.innerText()).includes('Work computer'), 'it has another name');
+		await look('account-with-passkey');
+	});
+	await step('they come back with it: no password, and no code of the authenticator app', async () => {
+		await signOut();
+		await start();
+		need(await button('Sign in with a passkey').isVisible(), 'no button for passkeys');
+		await look('sign-in-with-passkeys');
+		await press('Sign in with a passkey');
+		await backAtTheApp();
+		await account();
+		need((await mine.innerText()).includes('last used'), 'the account page does not say that it was used');
+	});
+	await step('a browser without scripts gets the page without that button', async () => {
+		const plain = await browser.newContext({ javaScriptEnabled: false, locale: 'en-US' });
+		const other = await plain.newPage();
+		await other.goto(asked.at);
+		need(await other.getByRole('button', { name: 'Sign in', exact: true }).isVisible(), 'no button to sign in');
+		need(!(await other.getByText('Sign in with a passkey').isVisible()), 'a button that does nothing');
+		await plain.close();
+	});
+	await step('they remove it, and from then on it signs nobody in', async () => {
+		await account();
+		await press('Remove', mine);
+		need((await mine.count()) === 0, 'it is still there');
+		await look('account-passkey-removed');
+		await signOut();
+		await start();
+		await press('Sign in with a passkey');
+		need(await page.getByRole('alert').isVisible(), 'nothing says so');
+		need(await button('Sign in').isVisible(), 'no other way to sign in');
+		await look('passkey-refused');
+	});
+}
 await browser.close();
 writeFileSync(join(dir, 'result.json'), JSON.stringify({ steps }, null, 2));
 const wrong = steps.filter((one) => !one.ok);

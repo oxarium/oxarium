@@ -30,7 +30,7 @@ elif [ "$part" = first-line ]; then
 elif [ "$part" = supabase ]; then
   CA="$work/ca.pem" node "$repo/tests/one-server/supabase.mjs" state.json "console/$part"
 elif [ "$part" = hosted ]; then
-  node "$repo/tests/one-server/hosted.mjs" state.json "console/$part"
+  CA="$work/ca.pem" node "$repo/tests/one-server/hosted.mjs" state.json "console/$part"
 else
   node "$repo/tests/one-server/console.mjs" "$part" "console/$part"
 fi
