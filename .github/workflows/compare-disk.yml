@@ -84,11 +84,12 @@ jobs:
       - name: Gather Oxarium's parts from the release dry runs
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_BACKEND: ""
-          RUN_NODE: ""
-          RUN_ROUTER: ""
-          RUN_HTTP_ROUTER: ""
-          RUN_DASHBOARD: ""
+          # v0.1.0-rc.4, the backend with its next repair.
+          RUN_BACKEND: "51808857657"
+          RUN_NODE: "51771691577"
+          RUN_ROUTER: "51696056216"
+          RUN_HTTP_ROUTER: "51728782270"
+          RUN_DASHBOARD: "51779354352"
           RUN_CLI: none
         run: tests/one-server/parts.sh "$WORK"
 
