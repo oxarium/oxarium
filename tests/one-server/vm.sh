@@ -141,13 +141,17 @@ fi
 cache=${DISK_CACHE:-unsafe}
 [[ "$cache" =~ ^(unsafe|none)$ ]] || { echo "DISK_CACHE is not none or unsafe" >&2; exit 1; }
 if jq -e '(.database_scale // 0) > 10' <<<"${COMPARE:-null}" >/dev/null 2>&1; then cache=none; fi
-disks=()
+disks=(-drive "file=disk.qcow2,if=virtio,cache=$cache" -drive file=seed.iso,if=virtio,media=cdrom)
 if [ -n "${SECOND_DISK_GB:-}" ]; then
   [ -f second.qcow2 ] || qemu-img create -q -f qcow2 second.qcow2 "${SECOND_DISK_GB}G"
-  disks=(-drive "file=second.qcow2,if=none,id=second,cache=$cache" -device virtio-blk-pci,drive=second,serial=second)
+  # A disk with a serial number has to be a device of its own, and those come first on the bus: the machine would start
+  # from the empty one. So here all are, the first with the name that QEMU gives it otherwise.
+  disks=(-drive "file=disk.qcow2,if=none,id=virtio0,cache=$cache" -device virtio-blk-pci,drive=virtio0,bootindex=1
+    -drive file=seed.iso,if=none,id=seed,media=cdrom,readonly=on -device virtio-blk-pci,drive=seed
+    -drive "file=second.qcow2,if=none,id=second,cache=$cache" -device virtio-blk-pci,drive=second,serial=second)
 fi
 qemu-system-x86_64 -name one-server -machine q35,accel=kvm -cpu host -smp "${CPUS:-2}" -m "${MEMORY_MB:-1024}" \
-  -drive "file=disk.qcow2,if=virtio,cache=$cache" -drive file=seed.iso,if=virtio,media=cdrom "${disks[@]}" \
+  "${disks[@]}" \
   -netdev "user,id=n0,$net$forwards" \
   -device "virtio-net-pci,netdev=n0${NET_MTU:+,host_mtu=$NET_MTU}" "${second[@]}" -display none -serial file:console.log -monitor none \
   -qmp unix:qmp.sock,server=on,wait=off -daemonize -pidfile qemu.pid
