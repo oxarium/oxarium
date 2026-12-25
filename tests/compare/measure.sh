@@ -117,3 +117,5 @@ jq -n --arg platform "$platform" --argjson installed "$installed" --argjson rest
     installed: {first: $installed_first[0], last: $installed_last[0], again: $installed_again[0]},
     restarted: {first: $restarted_first[0], last: $restarted_last[0], again: $restarted_again[0]}}' > result.json
 vm 'free -m; sudo docker ps --format "table {{.Names}}\t{{.Image}}\t{{.Status}}" 2>/dev/null || true' | tee after.txt
+# What started and ended by itself since the restart, with the CPU time that systemd counted for it.
+vm 'sudo journalctl -b -o short-iso --no-pager -t systemd | grep -E "Start(ing|ed) |Finished |Consumed " || true' > units.txt
