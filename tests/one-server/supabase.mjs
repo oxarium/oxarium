@@ -247,15 +247,15 @@ await step(
 	},
 	(a) => a.status === 201 && titles(a) === 'awake'
 );
-await step('the browser refused nothing', async () => [...new Set(blocked)], (a) => a.length === 0);
 await step(
-	'switched off by the owner, it answers no more',
+	'switched off by the owner, it answers no more, and the page reads why',
 	async () => {
 		owner('data-api', 'off');
 		return until(() => data('off', (c) => c.from('tasks').select()), (a) => a.error, 15);
 	},
-	(a) => a.status === 404 && !a.data
+	(a) => a.status === 404 && !a.data && a.error?.code === 'PGRST125'
 );
+await step('the browser refused nothing', async () => [...new Set(blocked)], (a) => a.length === 0);
 
 await browser.close();
 writeFileSync(join(dir, 'result.json'), JSON.stringify({ ok: steps.every((s) => s.ok), steps }, null, '\t'));

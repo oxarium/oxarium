@@ -8,7 +8,8 @@
 #        for vm.sh), ADMIN_EMAIL, MAIL_DIR, NET_MTU (the machine's packet size, empty = 1500),
 #        TROUBLE (words. dns-late: the names lead nowhere until the install is over; private-net: the
 #        provider's private network is where the platform's own networks would be; iptables or
-#        nftables: the server's firewall is that instead of ufw),
+#        nftables: the server's firewall is that instead of ufw; move: at the end the installed server
+#        gets a domain, and goes back to its names),
 #        PUBLISHED (a version: that release from GitHub, by the line of its page, its images from GHCR
 #        without a login; empty: the parts of dry runs, served by the runner)
 #
@@ -27,13 +28,17 @@
 # - First try: refused because of the firewall before any question, nothing left behind; then the
 #   commands it printed, as printed.
 # - The install, typed (real.py), while a process holds apt's and dpkg's locks for 45 s from its start.
-# - With only Enter there is no bucket: it is set after the tour of the console with `oxa settings
-#   storage` (later.py), and the databases that exist, the app's logs and the platform's backup follow.
+# - With only Enter the server keeps the backups and the logs itself: both databases have a first backup
+#   without being asked, one comes back as it was at a moment, the app's lines are in the logs (later.py).
+#   Then a bucket is set with `oxa settings storage`, and all of that follows it.
 # - Then: the certificates of the console, an app (site.sh) and the workspace's sign-in host verify
 #   against Pebble's root and name exactly their host; the app reaches the internet and its database with
 #   the firewall on; a line that the app prints is found in the console's logs (check.py); the platform's
 #   database is UTF8 with C.UTF-8; all of it again after a restart of the machine. With nftables also after
 #   a reload of its rules, which deletes everybody's first.
+# - What the disk holds, in MiB, before the install, after it, and with the site and its backups (real/disk.txt).
+# - With `move`: `oxarium-install domain` as somebody uses it who installed without a domain and has one now
+#   (move.py): refused while the names do not lead here, and with people at the old names meanwhile.
 # - At the end, also of a red run: what the services wrote (real/server.log), without a password, key or token.
 # Results in real/ (real.json, summary.md, the installer's output; no secrets).
 set -euo pipefail
@@ -48,7 +53,7 @@ mkdir -p real
 results=real/results.jsonl
 : > "$results"
 note() { jq -cn "$@" >> "$results"; }   # one result per line, for real.json
-only_enter() { at_address && [ -z "${NAT:-}" ]; }   # the install without a bucket (real.py)
+only_enter() { at_address && [ -z "${NAT:-}" ]; }   # as short as it gets (real.py)
 kept=false
 keep_log() { # once: what the services wrote goes into the artifact, without a secret in it
   if $kept; then return 0; fi
@@ -195,6 +200,15 @@ wall_stands() { # the owner's firewall is on and still refuses what it does not 
   esac
 }
 if has private-net; then private_net; fi
+on_disk() { # when: how much of the disk is used and free, and in which folders, in MiB
+  {
+    echo "== $1"
+    vm 'df -BM --output=used,avail / | tail -n 1
+      sudo du -xm --max-depth=1 /usr /opt/oxarium /var/lib/containerd /var/lib/oxarium /var/lib/oxarium-node /var/lib/postgresql 2>/dev/null |
+        awk "\$1 >= 5"' || true
+  } | tee -a real/disk.txt
+}
+on_disk "before the install"
 
 # What a person runs, over ssh with a terminal. OXARIUM_RELEASES_URL points install.sh at this run's
 # release; a published one is installed by the line of its page. The options after the second `--` go
@@ -256,6 +270,7 @@ if [ "$status" -ne 0 ]; then
   vm 'sudo journalctl --no-pager -n 150 -u "oxarium-*" -u "postgresql@*"' || true
   exit 1
 fi
+on_disk "after the install"
 echo "installed in $seconds s; its last lines:"
 grep -v '^[[:space:]]*$' real/install.txt | tail -n 12
 grep -q "waiting for another apt to finish" real/install.txt && waited=true || waited=false
@@ -333,7 +348,7 @@ at_address || echo "127.0.0.1 $CONSOLE" | sudo tee -a /etc/hosts >/dev/null
 # The laptop trusts the run's CA as it would Let's Encrypt; Docker too, for the registry at the console.
 sudo install -d "/etc/docker/certs.d/$CONSOLE"
 sudo install -m 0644 ca.pem "/etc/docker/certs.d/$CONSOLE/ca.crt"
-browser first-hour "the first hour with what the console shows: second factor, a project, the app deployed and approved, its database, sign-in, a domain, the recovery key"
+browser first-hour "the first hour with what the console shows: second factor, a project, the app deployed and approved, its database, sign-in, a domain, where the backups are"
 cp console/first-hour/steps.md real/first-hour.md 2>/dev/null || true
 
 "$here/site.sh" "$work" "$repo"
@@ -381,7 +396,11 @@ app_logs() { # when: what the app prints is in the console's logs, wherever the 
   python3 -I -B "$here/check.py" logs state.json "$results" "$1" || true
 }
 checks "after the install"
-only_enter || app_logs "after the install"   # without a bucket there are none yet (later.py)
+# Meanwhile the site's Logs page in a browser, as somebody waits for the first line.
+browser first-line "the Logs page of a server that was just installed: what it says until the first line" &
+watching=$!
+app_logs "after the install"
+wait "$watching" || true
 echo "== supabase-js in a page of the app"
 browser supabase "supabase-js in a page of the app: sign up, sign in, change the user, sign out; the Data API switched on, read and written, asleep, switched off"
 if [ "$wall" = nftables ]; then
@@ -422,21 +441,29 @@ browser pages "the console in a browser: every page it links to"
 echo "the installer's list of certificates:"
 vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-before-restart.txt || true
 
+oxa=""
+laptop_oxa() { # `oxa` as on the operator's computer
+  [ -z "$oxa" ] || return 0
+  if [ -n "${PUBLISHED:-}" ]; then   # as its page says, each part with a version of its own
+    oxa_version=$(sed -n 's/^cli=//p' "$repo/release/components/$version")
+    curl -fsSL "https://github.com/oxarium/cli/releases/download/v${oxa_version:-$version}/install.sh" | OXA_INSTALL_DIR="$work/laptop-bin" sh
+    oxa=$work/laptop-bin/oxa
+  else
+    oxa=$work/$(find parts/cli -type f -name 'oxa-*-x86_64-unknown-linux-musl' | head -n 1)
+    chmod +x "$oxa"
+  fi
+}
 if only_enter; then
-  echo "== the bucket that comes later: from the runner, with oxa"
-  oxa=$(find parts/cli -type f -name 'oxa-*-x86_64-unknown-linux-musl' | head -n 1)
-  chmod +x "$oxa"
+  echo "== what the server keeps by itself; then the bucket that comes later: from the runner, with oxa"
+  laptop_oxa
   vm 'sudo cat /usr/local/sbin/oxarium-install' > installer.sh
   "$repo/tests/recover/bucket.sh" "$work" "$work/installer.sh"
   later=true
-  # Meanwhile the site's Logs page in a browser, as somebody waits for the first line.
-  browser logs-later "the Logs page while the bucket comes later: what it says until the first line" &
-  watching=$!
   python3 -I -B "$here/later.py" state.json "$results" "$oxa" 2>&1 | tee real/later.txt || later=false
-  wait "$watching" || true
   note --argjson ok "$later" --arg said "$(tail -n 3 real/later.txt)" '{test: "the bucket that comes later: looked at to the end", ok: $ok, said: $said}'
 fi
 
+on_disk "with the site and its backups"
 echo "== a restart of the machine"
 boot=$(vm 'cat /proc/sys/kernel/random/boot_id')
 vm 'sudo systemctl reboot' || true
@@ -465,6 +492,39 @@ checks "after the restart"
 app_logs "after the restart"
 echo "the installer's list of certificates after the restart:"
 vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-after-restart.txt || true
+
+if has move; then
+  echo "== a domain for the installed server"
+  moved=moved.test at=${PUBLIC_ADDRESS:-$edge}
+  python3 -I -B "$here/names.py" "$moved=$at" "$DOMAIN=$at" elsewhere.test=192.0.2.7 > real/names.log 2>&1 &
+  sudo rm -f /etc/resolv.conf   # a link to the file of the runner's own resolver
+  echo "nameserver 127.0.0.55" | sudo tee /etc/resolv.conf >/dev/null
+  for _ in $(seq 1 20); do vm "getent ahostsv4 any.apps.$moved" | grep -q "^$at " && break; sleep 1; done
+  vm "getent ahostsv4 any.apps.$moved" | grep -q "^$at " || { echo "::error::the machine does not see the names of $moved"; cat real/names.log; exit 1; }
+  laptop_oxa
+  jq --arg slug "${signin%%.*}" --arg moved "$moved" '. + {slug: $slug, moved: $moved}' state.json > state.new
+  mv state.new state.json
+  move() { # one part of move.py, to its end whatever it finds
+    local ok=true
+    python3 -I -B "$here/move.py" "$1" state.json "$results" "${@:2}" 2>&1 | tee real/move.log || ok=false
+    note --arg p "$1" --argjson ok "$ok" --arg said "$(tail -n 3 real/move.log)" \
+      '{test: ("other names for the server, " + $p + ": looked at to the end"), ok: $ok, said: $said}'
+  }
+  move refused
+  start=$(date +%s)
+  move there "$moved" "$oxa"
+  read -r _ app_there api_there signin_there < <(python3 -I -B "$here/move.py" names state.json "$moved" "console.$moved")
+  check_cert "the console at its domain" "console.$moved" 200 "$start"
+  check_cert "an app at the domain" "$app_there" 300 "$start"
+  check_cert "the sign-in host at the domain" "$signin_there" 300 "$start"
+  check_cert "the console at the name it had" "$CONSOLE" 30 "$start"
+  app_before=$app api_before=$api
+  app=$app_there api=$api_there
+  checks "at its domain"
+  app=$app_before api=$api_before
+  move back "$moved"
+  checks "back at the names it had"
+fi
 keep_log
 
 jq -s '{tests: ., ok: (map(.ok) | all)}' "$results" > real/real.json

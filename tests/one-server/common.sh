@@ -121,7 +121,7 @@ NET
 left() {
   vm 'sudo sh -s' <<'LEFT'
 systemctl list-unit-files --no-legend "oxarium*" | sed "s/^/unit: /"
-getent passwd oxarium oxarium-registry oxarium-garage oxarium-analytics | sed "s/^/user: /"
+getent passwd oxarium oxarium-registry oxarium-storage oxarium-garage oxarium-analytics | sed "s/^/user: /"
 for d in /opt/oxarium /etc/oxarium /etc/oxarium-node /var/lib/oxarium /var/lib/oxarium-node /usr/local/sbin/oxarium-install \
   /var/tmp/oxarium-install.* /run/oxarium-setup.* /run/oxarium-install.* /tmp/oxarium-setup.*; do
   [ ! -e "$d" ] || echo "path: $d"

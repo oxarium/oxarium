@@ -6,7 +6,7 @@
         install.sh's questions as a person does. With the console at the machine's own address: an
         e-mail address and the password, and Enter for all the rest. Otherwise the way in (a nip.io
         name or a domain, the public address of a machine behind address translation), the account,
-        and of what is optional backups on this server. Writes what the terminal showed to TRANSCRIPT
+        and yes to what is optional, with the first answer to each. Writes what the terminal showed to TRANSCRIPT
         (the password is never typed where it shows; checked) and exits with the installer's exit code.
   real.py signin-host STATE.json
         prints the first workspace's sign-in host (<slug>.auth.<domain>)
@@ -80,11 +80,11 @@ def install(transcript_path, command):
         step(r"Set any of it up now\?.*?\[y/N\]: ", "" if enter else "y")
         if not enter:
             step(r"Set up an SMTP server now\? \[y/N\]: ", "")
-            step(r"Where should backups go\?.*?Choose \[1\]: ", "2")
+            step(r"Where should backups go\?.*?Choose \[1\]: ", "1")
             step(r"GitHub or Google\? \[y/N\]: ", "")
             step(r"Telegram.*?\[y/N\]: ", "")
             step(r"Web analytics for your apps:.*?Choose \[1\]: ", "")
-        step(r"Install now\? \[Y/n\]: ", "")
+        step(r"Backups: +on this server, 3 days back .*?Install now\? \[Y/n\]: ", "")
         rest, code = drain(t, 1800)
     except SystemExit as stuck:   # a question that did not come: what the terminal showed so far
         rest = str(stuck)

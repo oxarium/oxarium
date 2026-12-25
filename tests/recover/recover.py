@@ -9,6 +9,9 @@
                                         read over it with the project's public key
   recover.py backup STATE.json SINCE    backups of the project's and the workspace's database in the bucket,
                                         finished after SINCE
+  recover.py bucket STATE.json DAYS     on a server that keeps its backups itself: the console says so, and that
+                                        they go back DAYS; then the run's bucket is stored (bucket.env, bucket.secret),
+                                        and both databases begin there without being asked
   recover.py view STATE.json OUT.json   what the console says of the project (for "nothing else changed")
   recover.py probe STATE.json OUT.json STOP
                                         until the file STOP exists: the console, a signed-in console session,
@@ -264,7 +267,7 @@ def data_api(path):
     print(json.dumps({"data_api": "on", "switched_s": switched, "answers": answers}))
 
 
-def backup(path, since):
+def backup(path, since, ask=True):
     state = json.load(open(path))
     owner = drive.sign_in(os.environ["ADMIN_EMAIL"], admin_password(), state["totp_secret"])
     workspace = owner.call("GET", f"/v1/workspaces/{state['workspace']}/database")["id"]
@@ -272,7 +275,8 @@ def backup(path, since):
     done = {}
     for kind, database in (("project", state["database"]), ("workspace", workspace)):
         url = f"/v1/databases/{database}/backups"
-        drive.wait("backup asked", lambda: owner.call("POST", url, {}, expect=(202, 204, 409)) is None, 300, 5)
+        if ask:
+            drive.wait("backup asked", lambda: owner.call("POST", url, {}, expect=(202, 204, 409)) is None, 300, 5)
 
         def listed():
             for b in owner.call("GET", url)["data"]:
@@ -283,6 +287,29 @@ def backup(path, since):
 
         done[kind] = drive.wait(f"backup of the {kind}'s database", listed, seconds=600, every=5)["name"]
     print(json.dumps({"database_backups": done, "seconds": round(time.time() - start)}))
+
+
+def bucket(path, days):
+    state = json.load(open(path))
+    owner = drive.sign_in(os.environ["ADMIN_EMAIL"], admin_password(), state["totp_secret"])
+    url = "/v1/instance/settings/storage"
+    said = owner.call("GET", url)
+    if (said["source"], said["values"].get("pitr_days")) != ("server", days):
+        sys.exit(f"the storage's settings say {said['source']} and {said['values'].get('pitr_days')} days")
+    stored = {field: os.environ[f"OXARIUM_S3_{field.upper()}"] for field in ("endpoint", "region", "bucket", "access_key_id")}
+    stored |= {"force_path_style": True, "secret_access_key": open("bucket.secret").read().strip()}
+    asked = time.time()
+    owner.call("PUT", url, stored)
+
+    def applied():   # the control plane starts again with it
+        try:
+            now = owner.call("GET", url)
+        except (OSError, RuntimeError):
+            return False
+        return now["source"] == "api" and now["applied"]
+
+    drive.wait("the bucket in use", applied, 120, 2)
+    backup(path, asked, ask=False)
 
 
 def view(path, out):
@@ -338,15 +365,14 @@ def probe(path, out, stop):
     def admin_sign_in():
         # One per TOTP step: a code used twice is refused as a replay.
         time.sleep(30 - time.time() % 30 + 1)
-        s, r = request(CONSOLE + "/v1/auth/login", {"email": os.environ["ADMIN_EMAIL"], "password": password},
-                       headers={"Origin": CONSOLE})
+        page = {"Origin": CONSOLE, "Sec-Fetch-Site": "same-origin"}   # what a browser says of a request by the console's page
+        s, r = request(CONSOLE + "/v1/auth/login", {"email": os.environ["ADMIN_EMAIL"], "password": password}, headers=page)
         if s != 200 or not isinstance(r, dict):
             return False
         if r.get("status") != "mfa_required":
             return r.get("status") == "ok"
         s, _ = request(CONSOLE + "/v1/auth/login/mfa",
-                       {"mfa_ticket": r["mfa_ticket"], "code": drive.totp(state["totp_secret"])},
-                       headers={"Origin": CONSOLE})
+                       {"mfa_ticket": r["mfa_ticket"], "code": drive.totp(state["totp_secret"])}, headers=page)
         return s == 200
 
     checks = [
@@ -467,8 +493,9 @@ def restored(path, out):
         start, last = time.time(), None
         while (last := kept_row(state)) != (200, [{"body": state["kept_row"]}]) and time.time() < start + 180:
             time.sleep(2)
-        check("the Data API answers with its row", last == (200, [{"body": state["kept_row"]}]),
-              f"{last[0]} after {round(time.time() - start, 1)} s")
+        right = last == (200, [{"body": state["kept_row"]}])
+        said = "" if right else f" {json.dumps(last[1])[:300]}"
+        check("the Data API answers with its row", right, f"{last[0]} after {round(time.time() - start, 1)} s{said}")
 
     if refreshed:
         state["kept_refresh_token"] = fresh["refresh_token"]
@@ -491,6 +518,8 @@ def main():
         data_api(a[1])
     elif a[:1] == ["backup"] and len(a) == 3:
         backup(a[1], float(a[2]))
+    elif a[:1] == ["bucket"] and len(a) == 3:
+        bucket(a[1], int(a[2]))
     elif a[:1] == ["view"] and len(a) == 3:
         view(a[1], a[2])
     elif a[:1] == ["probe"] and len(a) == 4:

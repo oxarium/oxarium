@@ -31,7 +31,8 @@ the Data API answers with its row, without being switched on again.
    the signed-in console session, end-user sign-ins, admin sign-ins (one per second-factor step) and the app; and a
    signed-in end user asks without a pause, so that a request is under way whenever a part is replaced.
    Checked: the recovery key exists (root, 0600); coming from 0.1.0-rc.2, which had none, the upgrade names the command
-   that prints it (at a terminal it shows the key, once), and coming from a later release it says nothing about it;
+   that prints it (at a terminal it shows the key, once), and coming from a later release, or on a server without a bucket
+   elsewhere, it says nothing about it;
    the first platform backup is in the bucket, the dump made before the upgrade is gone, the timer runs, the app,
    the console and every sign-in answered all through (coming from 0.1.0-rc.2 one `502` of the signed-in end user is
    let through: that release's HTTP router can lose one GET while the control plane is replaced), and nothing else
@@ -56,13 +57,27 @@ the Data API answers with its row, without being switched on again.
 3. Then this server moves to a domain: a last backup, `uninstall --purge`, and the same restore with
    `-- --domain moved.test`.
 
+**The same two, with the backups on the server itself**
+
+The first machine is installed with `OXARIUM_S3=local`: at a domain that is the published release with its Garage, which
+the upgrade has to leave as it is; at its address this build with its own storage. `oxarium-install status` has to say
+what the backups take, and the console where they are and for how many days. Then the bucket is stored as an operator
+does it (`PUT /v1/instance/settings/storage`) and nobody does anything else: both databases have to have a backup there.
+Eight days later, as far as the backups tell, everything has to be gone from the storage on the server, and the
+databases to go on in the bucket. In Garage, where the test cannot make the objects older, nothing may be gone.
+From there on the server is lost and comes back like the two above.
+
 **A server at a domain without a bucket**
 
 Nothing is lost here. The published release is installed by somebody who skips the backups. 0.1.0-rc.2 leaves the
 databases, the apps' sign-in and billing off for it, and `sh install.sh upgrade --yes` to this build has to bring them
-without a question; a later release has them already. After the upgrade they are on, a first project gets a database with
-its rows, its app runs, an end user signs up and in, and `oxarium-install status` says that the platform's own backup
-waits for a bucket.
+without a question; with a later release, which has them, there is a project with a database already, without backups.
+After the upgrade the server keeps its backups itself, and the upgrade says so: with nothing done both databases have a
+first backup, are healthy and go back 3 days, a line that the app prints is in the logs, the database comes back in a
+preview as it was at a moment, and `oxarium-install status` says what the backups take (`tests/one-server/later.py here`).
+Coming from a later release than 0.1.0-rc.2, the server then goes back to it with `oxarium-install rollback`: it has to
+start with the storage's lines in `backend.env`, the app to answer, and no changes of the databases to pile up. Forward
+again, the databases have to begin with a new backup by themselves.
 
 `WORKDIR/recover/summary.md` has the checks and the times; the run's artifact keeps the logs, also what the services
 wrote on each machine (`server-*.log`), which must hold no password, key or token. Secrets (the recovery key, the

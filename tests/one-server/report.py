@@ -25,7 +25,7 @@ PLATFORM = [
     ("router", "Postgres router", 10),
 ]
 APART = [
-    ("garage", "Garage (backups on this machine, `--local-s3`)"),
+    ("storage", "The backups' storage on this machine (`--own-storage`; it runs only while it is used)"),
     ("user_app", "The user's app (its container)"),
     ("user_database", "Databases (the app's, and the Workspace DB of sign-in)"),
     ("other_container", "Other containers"),

@@ -17,7 +17,7 @@ cat > /rel/selfhost/oxarium-install <<'STUB'
 #!/bin/bash
 # Stub: records the arguments and every secret file handed over (mode, directory, content). Its
 # checks of the server refuse while /out/refuse is there. A release that restores has a cmd_recovery_key,
-# one that puts the console at an address takes --console-host.
+# one that puts the console at an address takes --console-host, one with a storage of its own --own-storage.
 case "$1" in
   preflight) echo "${2:-}" > /out/preflight
     [ ! -e /out/refuse ] || { echo "oxarium-install: port 80 is taken" >&2; exit 1; }; exit 0 ;;

@@ -1,11 +1,12 @@
 """The recover gate's app. GET / answers, as JSON, the sha256 of its secret variable (never the value),
 the number of rows in `notes`, a checksum over all of them and where the platform says that its users sign
-in; GET /plain answers without the database."""
+in; GET /plain answers without the database; GET /say?word=WORD prints the word, for the console's logs."""
 
 import hashlib
 import http.server
 import json
 import os
+import urllib.parse
 
 import psycopg
 
@@ -19,6 +20,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             if self.path == "/plain":
                 body = {"plain": True}
+            elif self.path.startswith("/say?"):
+                print(urllib.parse.parse_qs(self.path.partition("?")[2])["word"][0], flush=True)
+                body = {"said": True}
             else:
                 with psycopg.connect(URL, connect_timeout=5) as conn:
                     rows, checksum = conn.execute(CHECK).fetchone()

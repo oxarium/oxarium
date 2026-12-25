@@ -112,6 +112,43 @@ Everything the installer asked as optional can be set later:
   requests wait during the restart instead of failing. A group set there is read-only for
   `oxa settings` until you remove its lines.
 
+## Your tables from the browser
+
+`supabase-js` reads and writes your tables over HTTP, with `from()` and `rpc()`. An admin of the workspace switches it
+on for the whole project: **Database → Settings → Data API**. The card shows each environment's address and the public
+key; a deployed app has them as `OXARIUM_API_URL` and `OXARIUM_PUBLISHABLE_KEY`.
+
+```js
+import { createClient } from '@supabase/supabase-js'
+
+const oxarium = createClient('https://<project>.apps.example.com', '<public key>')
+await oxarium.auth.signInWithPassword({ email, password })
+await oxarium.from('tasks').insert({ title: 'Write to the table' })
+const { data, error } = await oxarium.from('tasks').select('id, title').order('id')
+```
+
+Everybody can read the public key, so the database decides who sees which rows, with
+[row level security](https://www.postgresql.org/docs/18/ddl-rowsecurity.html) (RLS):
+
+```sql
+CREATE TABLE tasks (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner uuid NOT NULL DEFAULT auth.uid(),
+  title text NOT NULL
+);
+ALTER TABLE tasks ENABLE ROW LEVEL SECURITY;
+CREATE POLICY own_rows ON tasks TO authenticated
+  USING (owner = (SELECT auth.uid())) WITH CHECK (owner = (SELECT auth.uid()));
+```
+
+- A table without RLS answers as if it did not exist, and one without a policy has no rows. RLS is switched on for new
+  tables by itself.
+- A function answers `rpc()` once you allow it: `GRANT EXECUTE ON FUNCTION open_tasks() TO authenticated`.
+- The secret key (`OXARIUM_SECRET_KEY`) skips RLS. Keep it on your server: a browser that sends it is refused.
+- Your app's server goes on reading every row through `DATABASE_URL`. If your tables have RLS already, the console asks.
+- **Advice** beside the switch names policies that let too much through or are slow, with the SQL that repairs them.
+- Not there: realtime, file storage, GraphQL, and computed columns.
+
 ## Connection pools
 
 An upgrade can replace the Postgres router. Connections that rest in your app's pool are closed then, and
@@ -129,14 +166,13 @@ pool = ConnectionPool(conninfo, check=ConnectionPool.check_connection)
 
 ## Backups and restore
 
-With object storage configured, every database is backed up daily (kept 7 days) and its WAL is
-archived every few minutes. You can restore it to any time in the last 7 days, or to a retained
-backup, into a new database or in place. Writes from the last few minutes before that time may
-not be archived yet. Restores run from the console or with `oxa db restore`.
+Every database is backed up daily and its WAL is archived every few minutes. You can restore it to any
+time in the last 7 days, or to a retained backup, into a new database or in place. Writes from the last
+few minutes before that time may not be archived yet. Restores run from the console or with `oxa db restore`.
 
-Without object storage databases run without backups, and the console shows no app logs. Set a bucket
-before you keep data you can't lose (`oxa settings storage`): within minutes every database has its
-first backup there, and logs show from then on.
+Without a bucket the backups stay [on this server](install.md#backups-on-this-server): they go back 3 days
+instead of 7, and are lost together with it. Set a bucket before you keep data you can't lose
+(`oxa settings storage`): within minutes every database has its first backup there.
 
 ### If the server is lost
 
@@ -169,11 +205,11 @@ journalctl -u oxarium-backend        # control plane
 journalctl -u oxarium-node           # node agent
 ```
 
-With object storage, app logs are in the console, a minute or two after your app wrote them.
+App logs are in the console, a minute or two after your app wrote them.
 
 ## Uninstall
 
 ```sh
 sh install.sh uninstall              # keeps the control-plane database, settings and data
-sh install.sh uninstall --purge      # removes everything on the server; object storage is untouched
+sh install.sh uninstall --purge      # removes everything on the server, its backups too; a bucket is untouched
 ```

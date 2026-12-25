@@ -155,7 +155,7 @@ def shortest():
     check(code == 0, f"address, Enter, account, Enter: exits 0 (got {code})")
     check("https://203.0.113.5\n" in summary and "https://<name>.apps.203-0-113-5.nip.io" in summary, "the summary names both hosts")
     check("letsencrypt.org/repository" in summary and "ada@example.org" in summary, "and Let's Encrypt's terms with the contact")
-    check("no backups and no app logs" in summary, "and that there are no backups yet")
+    check("Backups:    on this server, 3 days back (a bucket elsewhere survives its loss)" in summary, "and where the backups are")
     check(SECRETS["admin"] not in shown, "the password never shows")
     a, val, _ = record()
     check(val("--console-host") == "203.0.113.5" and val("--domain") == "203-0-113-5.nip.io", "console at the address, apps below nip.io")
@@ -163,6 +163,18 @@ def shortest():
     check(val("--admin-name") == "ada" and val("--workspace-name") == "ada", "name and workspace from the e-mail address")
     check(val("--analytics") == "embedded" and not any(x.startswith(("--s3-", "--smtp-", "--public-")) or "oauth" in x for x in a),
           "nothing optional, and no public address beside the server's own")
+    check("--own-storage" in a and "--local-s3" not in a, "backups and logs in the server's own storage")
+
+    # A release from before that storage: nothing by itself, as it was.
+    i = Install("/old")
+    i.step(r"Choose \[1\]: ", "")
+    i.account()
+    i.step(r"Set any of it up now\?.*?\[y/N\]: ", "")
+    summary = i.step(r"Install now\? \[Y/n\]: ", "")
+    _, code = i.end()
+    a, val, _ = record()
+    check(code == 0 and "no backups and no app logs" in summary and "--own-storage" not in a and "--local-s3" not in a,
+          "a release without a storage of its own: Enter means no backups yet, and the summary says so")
 
 
 def interactive():
@@ -192,7 +204,9 @@ def interactive():
     step(r"User \(empty: none\): ", "mailer@example.org")
     step(r"Password \(not shown\): ", SECRETS["smtp"])
     step(r"From address .*?: ", "")
-    step(r"Choose \[1\]: ", "1")
+    asked = step(r"Where should backups go\?.*?Choose \[1\]: ", "2")
+    check("1) On this server: any time in the last 3 days, lost with the server" in asked
+          and "survives the loss of the server" in asked and "3)" not in asked, "two places for the backups, and what each means")
     step(r"Endpoint URL .*?\): ", "acct.r2.cloudflarestorage.com")
     step(r"starts with https://.*?Endpoint URL .*?\): ", "http://1.1.1.1:9000")
     step(r"1\.1\.1\.1 is on the internet and needs https://.*?Endpoint URL .*?\): ", "https://acct.r2.cloudflarestorage.com")
@@ -219,6 +233,7 @@ def interactive():
         check(value not in transcript, f"the {name} secret never shows on the terminal")
     check("https://console.example.net\n" in summary and "admin@example.org (password set)" in summary, "summary names console and account")
     check("Analytics:  full" in summary and "GitHub" in summary and "@oxa_alerts_bot" in summary, "summary lists the options")
+    check("Backups:    backups at https://acct.r2.cloudflarestorage.com" in summary, "and the bucket")
     a, val, files = record()
     check(a[0] == "install", "oxarium-install install is called")
     check(val("--domain") == "example.net" and val("--console-host") == "console.example.net",
@@ -228,6 +243,7 @@ def interactive():
     check(val("--workspace-name") == "Ada Admin", "workspace default")
     check(val("--mail-from") == "Oxarium <no-reply@example.net>", "mail-from default, one argument with spaces")
     check(val("--s3-prefix") == "oxa/" and "--s3-path-style" not in a, "s3 prefix, no path style")
+    check("--own-storage" not in a, "and nothing on the server beside the bucket")
     check(val("--telegram-bot-username") == "oxa_alerts_bot", "@ stripped from the bot username")
     check(val("--analytics") == "full", "analytics full")
     check(val("--from") == "/rel", "release dir passed")
@@ -263,6 +279,7 @@ def unattended():
     a, val, _ = record()
     check(val("--console-host") == "203.0.113.5" and val("--domain") == "203-0-113-5.nip.io", "OXARIUM_DOMAIN=<address>: the console is there")
     check(val("--acme-email") == "root@example.net" and val("--admin-name") == "root", "contact and name from the account")
+    check("--own-storage" in a, "backups on this server when nobody names a place")
 
     run(OXARIUM_DOMAIN="203-0-113-5.nip.io", OXARIUM_ACME_EMAIL="ops@example.net", OXARIUM_ADMIN_NAME="Root Person", **account)
     a, val, _ = record()
@@ -289,6 +306,8 @@ def unattended():
     a, val, _ = record()
     check("--console-host" not in a and "goes to https://console.203-0-113-5.nip.io" in p.stderr,
           "a release that knows no console at an address gets the name, and that is said")
+    check("--own-storage" not in a and "--local-s3" not in a and "databases run without backups" in p.stderr,
+          "one without a storage of its own gets none by itself, and that is said")
 
     server("10.0.0.4", seen="198.51.100.7")
     run(OXARIUM_DOMAIN="198.51.100.7", **account)
@@ -303,6 +322,7 @@ def unattended():
     a, val, _ = record()
     check(val("--advertise-address") == "10.1.2.3", "options after -- reach oxarium-install")
     check("--s3-path-style" in a and "--acme-email" not in a, "path style on, no ACME with self-signed")
+    check(val("--s3-bucket") == "b" and "--own-storage" not in a, "a bucket, and nothing on the server beside it")
     check(SECRETS["admin"] not in p.stdout + p.stderr, "no secret in the output")
     for plain, fine in (("http://10.0.0.5:9000", True), ("http://[fd00::5]:9000", True), ("http://localhost:9000", True),
                         ("http://1.1.1.1:9000", False), ("http://[2606:4700::1111]:9000", False), ("s3.example.net", False)):
@@ -315,10 +335,19 @@ def unattended():
                   and not os.path.exists("/out/record.json"), f"a bucket at {plain} is refused before anything is installed")
     p = run(OXARIUM_S3="local", **own)
     a, val, _ = record()
-    check(p.returncode == 0 and "--local-s3" in a and not any(x.startswith("--s3-") for x in a),
-          "OXARIUM_S3=local asks for Garage and no bucket")
-    p = run(OXARIUM_S3="local", OXARIUM_S3_ENDPOINT="https://s3.example.net", **own)
-    check(p.returncode != 0 and "not both" in p.stderr, "OXARIUM_S3=local with an endpoint is refused")
+    check(p.returncode == 0 and "--own-storage" in a and not any(x.startswith("--s3-") for x in a),
+          "OXARIUM_S3=local asks for the server's own storage and no bucket")
+    run(rel="/old", OXARIUM_S3="local", **own)
+    a, val, _ = record()
+    check("--local-s3" in a and "--own-storage" not in a, "a release without a storage of its own keeps them with Garage")
+    run(OXARIUM_S3="off", **own)
+    a, val, _ = record()
+    check(not any(x.startswith("--s3-") or x in ("--own-storage", "--local-s3") for x in a), "OXARIUM_S3=off: none")
+    for word in ("local", "off"):
+        p = run(OXARIUM_S3=word, OXARIUM_S3_ENDPOINT="https://s3.example.net", **own)
+        check(p.returncode != 0 and "not both" in p.stderr, f"OXARIUM_S3={word} with an endpoint is refused")
+    p = run(OXARIUM_S3="on", **own)
+    check(p.returncode != 0 and "OXARIUM_S3 is local" in p.stderr, "another word is refused, with the two it takes")
     p = run(yes=())
     check(p.returncode != 0 and "no terminal to ask on" in p.stderr, "without a terminal and without --yes it refuses")
 

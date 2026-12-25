@@ -7,11 +7,15 @@
 #                 second machine takes its place under the same names, and the first one starts again beside it
 #   at its address (CONSOLE is PUBLIC_ADDRESS) installed with this build; the second machine has another address,
 #                 so its names are others too, and then it moves to a domain
+#   that keeps its backups itself (HERE=1, at either) the first machine has them on its own disk: in the Garage of
+#                 the published release, which the upgrade leaves as it is, or in this build's own storage. Then the bucket
+#                 is stored as in the console, the old backups go, and the server is lost like the others
 #   without a bucket (SKIPPED=1) no server is lost: the published release, installed by an owner who skips the backups, is
-#                 upgraded to this build. 0.1.0-rc.2 left the databases, sign-in and billing off for it: they have to come
+#                 upgraded to this build, and keeps its backups itself from then on. 0.1.0-rc.2 left the databases, sign-in
+#                 and billing off for it: they have to come. A later release is gone back to once, and left again
 #
 #   tests/recover/recover.sh WORKDIR REPO_ROOT
-#   env: DOMAIN, CONSOLE, ADMIN_EMAIL, MAIL_DIR, FROM_VERSION (the published release the first machine starts with), SKIPPED,
+#   env: DOMAIN, CONSOLE, ADMIN_EMAIL, MAIL_DIR, FROM_VERSION (the published release the first machine starts with), SKIPPED, HERE,
 #        TO_VERSION (a published release in place of this build, everywhere)
 # WORKDIR holds the first machine (vm.sh) and this build's release (tests/one-server/parts.sh); the second machine
 # goes to WORKDIR/b. Writes WORKDIR/recover/ (results.jsonl, summary.md and the logs).
@@ -38,6 +42,7 @@ kept=""
 times=()
 upgrade_s=""
 skipped() { [ -n "${SKIPPED:-}" ]; }
+here() { [ -n "${HERE:-}" ]; }
 # 0.1.0-rc.2 had no backup of the platform and no recovery key, and nothing that needs a database without a
 # bucket: its upgrade brings all of it. Releases after it have it from their install on.
 from_rc2() { [ "$FROM_VERSION" = 0.1.0-rc.2 ]; }
@@ -128,9 +133,11 @@ if ! skipped; then
 fi
 reached=$DOMAIN
 ! at_address || reached=$CONSOLE
+first_s3=$s3_env
+! here || first_s3="OXARIUM_S3=local"
 start=$(now)
 vm "curl -fsSL $site/releases/download/v$version/install.sh | sudo env ${url:+OXARIUM_RELEASES_URL=$url} OXARIUM_DOMAIN=$reached \
-  OXARIUM_TLS=self-signed $s3_env OXARIUM_ADMIN_EMAIL=$ADMIN_EMAIL OXARIUM_ADMIN_NAME='Site Owner' OXARIUM_WORKSPACE_NAME=Site \
+  OXARIUM_TLS=self-signed $first_s3 OXARIUM_ADMIN_EMAIL=$ADMIN_EMAIL OXARIUM_ADMIN_NAME='Site Owner' OXARIUM_WORKSPACE_NAME=Site \
   OXARIUM_ADMIN_PASSWORD_FILE=/root/one-server/admin-password \
   sh -s -- --version $version --yes -- --insecure-registry 10.0.2.2:5000" > "$out/install-a.log" 2>&1 ||
   { tail -n 40 "$out/install-a.log"; exit 1; }
@@ -167,12 +174,14 @@ summary() { # title
 # The upgrade that made the recovery key: at a terminal it shows it, once, and with --yes only the command that
 # does. The upgrade of a server that had one says nothing about it. The log is kept without the key.
 key_shown() {
-  local shown ok=false
+  local shown ok=false what="the key that the server had already"
   shown=$(grep -c 'OXR1-' "$out/upgrade.log" || true)
-  if ! from_rc2; then
+  # Beside the backups that it opens a key protects nothing: it is a matter for whoever sets a bucket.
+  ! skipped && ! here || what="the recovery key of a server that keeps its backups itself"
+  if ! from_rc2 || skipped || here; then
     sed -i 's/OXR1-[A-Z0-9-]*/OXR1-…/g' "$out/upgrade.log"
     [ "$shown" = 0 ] && ! grep -q 'recovery-key' "$out/upgrade.log" && ok=true
-    result "the upgrade says nothing about the key that the server had already" "$ok"
+    result "the upgrade says nothing about $what" "$ok"
     return
   fi
   if [ -n "${TO_VERSION:-}" ]; then
@@ -213,12 +222,50 @@ switched_on() { # of what needs a database, and of the logs
   curl -fsS --cacert ca.pem "https://$CONSOLE/v1/meta" |
     jq -c '[.features[] | select(IN("databases", "auth", "billing", "logs"))] | sort'
 }
+# The first project with a database on this server, its app, and somebody who signs in to it.
+first_project() {
+  local start
+  start=$(now)
+  APP_NAMES=$(py site state.json)
+  names "$edge"
+  py site-rest state.json
+  start=$(since "$start")
+  result "a project gets a database, its app runs, and an end user signs in" true "{\"seconds\": $start}"
+  times+=("a project with a database, its app and an end user's sign-in|$start")
+}
+# later.py: what a server that keeps its backups itself has, with nothing done for it.
+keeps_them() { # epoch seconds of the machine since when a backup counts, what is said behind each check
+  python3 -I -B "$repo/tests/one-server/later.py" here state.json "$out/results.jsonl" "$1" "$2" || failed=1
+}
+app_answers() { curl -fsS --max-time 20 --cacert ca.pem "https://${APP_NAMES%% *}/" | jq -e '.rows == 5000' >/dev/null; }
+# The release before knows nothing of the storage, whose lines stay in backend.env: it has to start with them, and
+# the server to go on as it did with that release. Then forward again.
+back_and_forward() {
+  local ok waiting since
+  vm 'sudo oxarium-install rollback' > "$out/rollback.log" 2>&1 && ok=true || ok=false
+  tail -n 5 "$out/rollback.log"
+  result "back to $FROM_VERSION, which ignores the storage's lines in backend.env" "$ok"
+  $ok || return 0
+  check "it says that there are no backups until the next upgrade" grep -q 'does not know the storage on this server' "$out/rollback.log"
+  check "$FROM_VERSION has what it had: databases, sign-in and billing" [ "$(switched_on)" = '["auth","billing","databases"]' ]
+  sleep 60   # the agent has the databases' settings from it by now
+  check "the app answers with its rows" app_answers
+  waiting=$(vm "sudo find /var/lib/oxarium-node -path '*archive_status*' -name '*.ready' | wc -l" || echo '?')
+  check "no changes of the databases pile up on the disk ($waiting files wait)" [ "$waiting" -lt 5 ]
+  since=$(vm 'date +%s')
+  vm 'sudo oxarium-install rollback' > "$out/forward.log" 2>&1 && ok=true || ok=false
+  tail -n 5 "$out/forward.log"
+  result "forward to this build again" "$ok"
+  $ok || return 0
+  keeps_them "$since" "after a rollback and forward again"
+}
 skipped_gate() {
-  local start status=0 all='["auth","billing","databases"]'
+  local start status=0 before='["auth","billing","databases"]'
   if from_rc2; then
     check "the published release without a bucket has no databases, no sign-in and no billing" [ "$(switched_on)" = '[]' ]
   else
-    check "the published release without a bucket has databases, sign-in and billing" [ "$(switched_on)" = "$all" ]
+    check "the published release without a bucket has databases, sign-in and billing" [ "$(switched_on)" = "$before" ]
+    first_project
   fi
   this_build
   start=$(now)
@@ -232,18 +279,18 @@ skipped_gate() {
   fi
   result "upgrade $FROM_VERSION -> this build without a bucket" true "{\"seconds\": $upgrade_s}"
   times+=("upgrade (install.sh upgrade, whole)|$upgrade_s")
-  check "after the upgrade the server has databases, sign-in and billing" [ "$(switched_on)" = "$all" ]
+  check "the upgrade says where the backups are now" grep -q '^Backups are now kept on this server, for 3 days' "$out/upgrade.log"
+  check "after the upgrade the server has databases, sign-in, billing and logs" [ "$(switched_on)" = '["auth","billing","databases","logs"]' ]
+  ! from_rc2 || first_project
+  keeps_them 0 "after the upgrade"
   vm 'sudo oxarium-install status' > "$out/status-a.txt" 2>&1 || true
-  check "status says that the platform's backup waits for a bucket" grep -q "waiting for a bucket" "$out/status-a.txt"
-  # The first project with a database on this server, its app, and somebody who signs in to it.
-  start=$(now)
-  APP_NAMES=$(py site state.json)
-  names "$edge"
-  py site-rest state.json
-  start=$(since "$start")
-  result "a project gets a database, its app runs, and an end user signs in" true "{\"seconds\": $start}"
-  times+=("a project with a database, its app and an end user's sign-in|$start")
+  status_says_what_is_held oxarium-storage
   data_api
+  from_rc2 || back_and_forward
+}
+status_says_what_is_held() { # unit
+  grep "$1" "$out/status-a.txt" || true
+  check "status says what the backups on the server take" grep -Eq "^ +$1 +.*[0-9][KMG] on this disk\$" "$out/status-a.txt"
 }
 if skipped; then
   skipped_gate
@@ -305,8 +352,12 @@ upgrade() {
 
   key=$(vm 'sudo stat -c "%a %U:%G" /etc/oxarium/recovery.key 2>/dev/null' || true)
   check "the server has its recovery key (root, 0600)" [ "$key" = "600 root:root" ]
-  objects=$(platform_objects)
-  check "the first platform backup is in the bucket" [ -n "$objects" ]
+  if here; then
+    check "the platform's backup is on the server" vm "sudo oxarium-install status | grep '  last good' | grep -qv none"
+  else
+    objects=$(platform_objects)
+    check "the first platform backup is in the bucket" [ -n "$objects" ]
+  fi
   left_dump=$(vm 'sudo ls /var/lib/oxarium/platform-backups/ 2>/dev/null | grep -c "^before-.*\.dump$" || true')
   check "the dump from before the upgrade is gone after the first backup" [ "${left_dump:-0}" = 0 ]
   timer=$(vm 'systemctl is-active oxarium-platform-backup.timer' || true)
@@ -340,6 +391,67 @@ if ! at_address; then
 fi
 vm 'sudo oxarium-install status' > "$out/status-a.txt" 2>&1 || true
 grep platform-backup "$out/status-a.txt" || true
+
+# --- a bucket takes over from the backups on the server ------------------------------------------
+# As far as the control plane can tell: the times of the databases' backups and, in the platform's own storage,
+# those in the first 256 bytes of each file (the last four of them are a CRC-32 of the others).
+eight_days_later() {
+  vm 'sudo sh -eus' <<'OLDER'
+if [ -d /var/lib/oxarium/storage/objects ]; then
+  python3 -I -B -c '
+import pathlib, struct, time, zlib
+for path in pathlib.Path("/var/lib/oxarium/storage/objects").rglob("*"):
+    if path.is_file():
+        with open(path, "r+b") as file:
+            head = bytearray(file.read(256))
+            head[64:72] = struct.pack("<q", int(time.time()) - 8 * 86400)
+            head[252:] = struct.pack("<I", zlib.crc32(bytes(head[:252])))
+            file.seek(0)
+            file.write(head)
+'
+fi
+runuser -u postgres -- psql -Xq -d oxarium <<'SQL'
+UPDATE database_backups SET started_at = started_at - interval '8 days', finished_at = finished_at - interval '8 days';
+UPDATE databases SET backup_since = backup_since - interval '8 days';
+SQL
+systemctl restart oxarium-backend
+OLDER
+}
+takes_over() {
+  local start ok days=7 unit=oxarium-garage gone=0 left tries=1
+  ! at_address || days=3 unit=oxarium-storage
+  status_says_what_is_held "$unit"
+  start=$(now)
+  py bucket state.json "$days" > "$out/bucket.json" && ok=true || ok=false
+  result "backups on the server, for $days days: a bucket is stored, and both databases begin there by themselves" "$ok" \
+    "$(jq -c . "$out/bucket.json" 2>/dev/null || echo '{}')"
+  times+=("a bucket stored until both databases had a backup in it|$(since "$start")")
+  $ok || return 0
+  check "each database's backup is in the bucket" [ "$(s3 list-objects-v2 --bucket recover --prefix databases/ --query 'Contents[].Key' \
+    --output text | tr '\t' '\n' | grep _backup_stop_sentinel.json | cut -d/ -f2 | sort -u | wc -l)" = 2 ]
+  vm 'sudo oxarium-install status' > "$out/status-bucket.txt" 2>&1 || true
+  check "status says that a bucket took over" grep -Eq "^ +$unit +.*a bucket took over" "$out/status-bucket.txt"
+  # Eight days later. The agent reports the true times again within seconds, and the control plane looks as it
+  # starts: whichever is first.
+  ! at_address || tries=5
+  for _ in $(seq "$tries"); do
+    eight_days_later
+    for _ in 1 2 3 4 5 6; do
+      sleep 5
+      gone=$(vm "sudo journalctl -u oxarium-backend -o cat --no-pager | grep -c 'deleted what a bucket replaced on this server'" || true)
+      [ "${gone:-0}" = 0 ] || break 2
+    done
+  done
+  if at_address; then
+    left=$(vm 'sudo find /var/lib/oxarium/storage/objects /var/lib/oxarium/storage/parts -type f | wc -l')
+    check "a week after the last database's first backup in the bucket nothing is left on the server" [ "${gone:-0} $left" = "1 0" ]
+  else
+    check "nothing on the server is deleted before it is seven days old" [ "${gone:-0}" = 0 ]
+  fi
+  py backup state.json "$(date +%s)" > "$out/database-backups-bucket.json" && ok=true || ok=false
+  result "both databases go on in the bucket" "$ok"
+}
+! here || takes_over
 
 # --- the first machine is lost -----------------------------------------------------------------
 # The key as somebody wrote it down; then a backup that holds all of the above, as the timer would make.

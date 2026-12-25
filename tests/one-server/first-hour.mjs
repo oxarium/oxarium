@@ -658,23 +658,29 @@ await step('a domain of its own', async (s) => {
 	return leads;
 });
 
-await step('the recovery key kept somewhere safe', async (s) => {
-	await page.goto(base);
+// This server keeps its backups itself (nobody named a bucket): the console says so and offers a
+// bucket, and nobody is asked about the recovery key, which lies on the same disk.
+await step('where the backups are', async (s) => {
+	const asksForTheKey = async () => (await visible(page.getByText(/recovery key/i)).count()) > 0;
+	await page.goto(base + project);
 	await settled();
-	// Where somebody looks: the first page, then the server's own pages.
-	let found = (await page.getByText(/recovery key/i).count()) > 0;
+	if (await asksForTheKey()) return deadEnd("the project's page asks about a recovery key beside its backups") && false;
 	// The server's own pages are the operators' business: their way in is the account menu.
-	const menu = !found && (await press(/^Account menu/));
-	if (menu) await page.getByRole('menuitem', { name: /^Server$/ }).waitFor({ timeout: 10_000 }).catch(() => {});
-	if (menu && (await press(/^Server$/))) {
-		await page.waitForURL(/\/servers(\/|$)/, { timeout: 15_000 }).catch(() => {});
-		await settled();
-		if (await navigate(/^Installation/)) found = (await page.getByText(/recovery key/i).count()) > 0;
-	}
-	if (!found) return deadEnd('the console never names the recovery key') && false;
-	s.question = (await page.getByText(/recovery key/i).allTextContents()).slice(0, 3);
-	if (await press(/^Yes, it is/)) s.confirmed = true;
-	return true;
+	if (!(await press(/^Account menu/))) return deadEnd('the console has no account menu') && false;
+	await page.getByRole('menuitem', { name: /^Server$/ }).waitFor({ timeout: 10_000 }).catch(() => {});
+	if (!(await press(/^Server$/))) return deadEnd("the account menu does not lead to the server's pages") && false;
+	await page.waitForURL(/\/servers(\/|$)/, { timeout: 15_000 }).catch(() => {});
+	await settled();
+	if (!(await navigate(/^Installation/))) return deadEnd('the server has no page about the installation') && false;
+	const says = visible(main().getByText(/^Backups stay on this server/)).first();
+	await says.waitFor({ timeout: 15_000 }).catch(() => {});
+	if (!(await says.isVisible().catch(() => false))) return deadEnd('the console does not say where the backups are') && false;
+	s.backups = (await says.innerText()).trim();
+	if (await asksForTheKey()) return deadEnd('the installation asks about a recovery key beside its backups') && false;
+	if (!(await press(/^Set a bucket$/))) return deadEnd('the console offers no bucket') && false;
+	await page.getByRole('dialog').waitFor({ timeout: 10_000 });
+	await page.keyboard.press('Escape');
+	return /3 days/.test(s.backups) && /lost together/.test(s.backups);
 });
 
 // What a server without mail promises: an invitation by mail.
