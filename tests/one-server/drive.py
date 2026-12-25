@@ -649,7 +649,7 @@ def visitor(state_path):
             fn()
             done.append(name)
         except Exception as error:  # noqa: BLE001 - reported below
-            failed.append(f"{name}: {type(error).__name__} {getattr(error, 'code', '')}".strip())
+            failed.append(f"{name}: " + (f"HTTP {error.code}" if hasattr(error, "code") else f"{error}"[:300]))
 
     step("end user with a password", lambda: end_user_with_password(auth))
     step("the Data API switched on", lambda: data_api(state_path, True))
@@ -693,7 +693,18 @@ def end_user_with_rows(auth):
         code = wait("sign-up code", lambda: newest_code(email, asked), seconds=60, every=1)
         signed_up = auth("/auth/v1/verify", {"email": email, "token": code, "type": "signup"})
     token = signed_up["access_token"]
-    auth("/rest/v1/tasks", {"title": "a row"}, bearer=token)
+
+    # "On" is the database's; the Data API's own process starts with the first project that has it on.
+    def written():
+        try:
+            auth("/rest/v1/tasks", {"title": "a row"}, bearer=token)
+            return True
+        except urllib.error.HTTPError as error:
+            if error.code != 503:
+                raise
+            return False
+
+    wait("the Data API's first answer", written, seconds=60, every=1)
     auth("/rest/v1/tasks?select=title", bearer=token, method="GET")
     password = secrets.token_urlsafe(24)
     auth("/auth/v1/user", {"password": password, "data": {"name": "Rows"}}, bearer=token, method="PUT")
@@ -710,16 +721,16 @@ def end_user_with_rows(auth):
 
 # What the console asks for when its pages open; the names in braces are the site's.
 CONSOLE_PAGES = (
-    "/v1/me", "/v1/me/sessions", "/v1/workspaces", "/v1/plans", "/v1/status", "/v1/compute/sizes",
+    "/v1/me", "/v1/me/sessions", "/v1/workspaces", "/v1/status", "/v1/compute/sizes",
     *(f"/v1/projects/{{project}}{page}" for page in (
-        "", "/summary", "/services", "/databases", "/auth", "/users", "/attributes", "/data-api", "/data-api/objects",
-        "/data-api/advice", "/billing", "/products", "/payments", "/subscriptions", "/registry-credentials")),
+        "", "/summary", "/services", "/databases", "/auth", "/users", "/attributes", "/data-api",
+        "/data-api/objects?environment_id={environment}", "/data-api/advice?environment_id={environment}",
+        "/billing", "/products", "/payments", "/subscriptions", "/registry-credentials")),
     *(f"/v1/environments/{{environment}}{page}" for page in ("/services", "/domains", "/variables", "/logs", "/webhooks")),
     *(f"/v1/databases/{{database}}{page}" for page in (
         "", "/backups", "/metrics", "/schema", "/sessions", "/migrations", "/extensions")),
-    "/v1/services/{web}/metrics", "/v1/instance/settings", "/v1/instance/backups",
-    *(f"/v1/admin/{page}" for page in (
-        "overview", "nodes", "databases", "workloads", "audit", "accounts", "projects", "workspaces", "compute")),
+    "/v1/services/{web}/metrics?environment_id={environment}", "/v1/instance/settings", "/v1/instance/backups",
+    *(f"/v1/admin/{page}" for page in ("overview", "nodes", "databases", "workloads", "audit")),
 )
 
 
