@@ -104,9 +104,10 @@ sudo oxarium-install certificates --retry
 
 ## The questions
 
-How the server is reached, and your account. One more question covers everything optional below: Enter leaves
-it for later (`oxa settings`, [usage](usage.md#settings-you-skipped-at-install)). A workspace can also
-use its own SMTP server for its sign-in mail, set in the console.
+How the server is reached, and your account. One more question covers everything optional below: Enter keeps
+backups [on this server](#backups-on-this-server) and leaves the rest for later (`oxa settings`,
+[usage](usage.md#settings-you-skipped-at-install)). A workspace can also use its own SMTP server for its
+sign-in mail, set in the console.
 
 | Question | Notes | `--yes` variable |
 | --- | --- | --- |
@@ -114,7 +115,7 @@ use its own SMTP server for its sign-in mail, set in the console.
 | Your account | Email, name, password (at least 10 characters, typed twice, never shown) and the first workspace's name. This account owns the first workspace and runs the server. It sets up a second factor (TOTP) at first sign-in. | `OXARIUM_ADMIN_EMAIL`, `OXARIUM_ADMIN_NAME`, `OXARIUM_ADMIN_PASSWORD_FILE`, `OXARIUM_WORKSPACE_NAME` |
 | Certificates (with a domain) | 1. Let's Encrypt for the console, app and sign-in hosts (ports 80 and 443 reachable), with your email address as the contact; a self-signed certificate serves until they are issued. 2. Your own wildcard certificate. 3. Self-signed only. Without a domain it is 1, in a private network 3. | `OXARIUM_TLS` = `letsencrypt`, `files` or `self-signed`; `OXARIUM_ACME_EMAIL` for another contact; `OXARIUM_TLS_CERT`, `OXARIUM_TLS_KEY` |
 | Mail (optional) | SMTP host, port (465 TLS or 587 STARTTLS), user, password, from address. Without it, sign-in codes and invitations are not sent, and the admin signs in by password. | `OXARIUM_SMTP_URL_FILE` (a file holding `smtp://user:pass@host:587` or `smtps://…:465`), `OXARIUM_MAIL_FROM` |
-| Object storage (optional) | 1. Any S3-compatible bucket: Cloudflare R2, AWS S3, Backblaze B2, Wasabi, or your own S3 server. 2. Garage on this server ([below](#object-storage-on-this-server)). 3. Nowhere yet: databases run **without backups**, and the console shows no app logs. `oxa settings storage` adds a bucket any time; backups and logs then start by themselves. | `OXARIUM_S3=local` for Garage, or `OXARIUM_S3_ENDPOINT`, `OXARIUM_S3_REGION` (default `auto`), `OXARIUM_S3_BUCKET`, `OXARIUM_S3_ACCESS_KEY_ID`, `OXARIUM_S3_SECRET_ACCESS_KEY_FILE`, `OXARIUM_S3_PREFIX`, `OXARIUM_S3_PATH_STYLE` |
+| Backups and app logs (optional) | 1. On this server ([below](#backups-on-this-server)): any time in the last 3 days, **lost with the server**. 2. In any S3-compatible bucket, which survives it: Cloudflare R2, AWS S3, Backblaze B2, Wasabi, or your own S3 server. `oxa settings storage` sets a bucket any time. | Nothing or `OXARIUM_S3=local` for this server, `OXARIUM_S3=off` for no backups and no app logs. A bucket: `OXARIUM_S3_ENDPOINT`, `OXARIUM_S3_REGION` (default `auto`), `OXARIUM_S3_BUCKET`, `OXARIUM_S3_ACCESS_KEY_ID`, `OXARIUM_S3_SECRET_ACCESS_KEY_FILE`, `OXARIUM_S3_PREFIX`, `OXARIUM_S3_PATH_STYLE` |
 | Console sign-in with GitHub or Google (optional) | Create an OAuth app with the callback URL the installer shows (`https://<console>/v1/auth/oauth/github/callback` or `…/google/callback`). | `OXARIUM_GITHUB_OAUTH_CLIENT_ID`, `OXARIUM_GITHUB_OAUTH_CLIENT_SECRET_FILE`, `OXARIUM_GOOGLE_OAUTH_CLIENT_ID`, `OXARIUM_GOOGLE_OAUTH_CLIENT_SECRET_FILE` |
 | Telegram alerts (optional) | A bot made with @BotFather: its token and username. | `OXARIUM_TELEGRAM_BOT_TOKEN_FILE`, `OXARIUM_TELEGRAM_BOT_USERNAME` |
 | Web analytics | **Embedded** (default): visitors, pages and referrers from hourly rollups inside the control plane, no raw events kept, a few MiB. **Full**: also the event explorer, funnels, retention, countries and devices, as one more service (about 50 MiB). **Off**. | `OXARIUM_ANALYTICS` = `embedded`, `full` or `off` |
@@ -181,7 +182,9 @@ sudo oxarium-install backup --to <file>     # the same backup to a file (without
 
 On a fresh server, `sh install.sh restore` checks the server, asks for the bucket and the key, opens the
 newest backup before it changes anything, shows what is in it and installs from it. `--at <time>` takes
-an older backup, `--file <path>` one from a disk. Names made of the old server's address are made of the new
+an older backup, `--file <path>` one from a disk (of a server without a bucket: the newest file in
+`/var/lib/oxarium/storage/objects/oxarium-backups/platform~/`; its databases do not come back from that disk by
+themselves). Names made of the old server's address are made of the new
 one's; a domain's records have to be pointed at it. Unattended: `--yes` with
 `OXARIUM_RECOVERY_KEY_FILE` and the `OXARIUM_S3_*` variables of the bucket. Stop the old server
 if it still runs: its apps keep using its old databases. What they wrote in their last five minutes
@@ -213,26 +216,31 @@ at the console's address (`console.<domain>/v2/`, or `203.0.113.5/v2/`). The ser
 - `--registry off` (`OXARIUM_REGISTRY=off`) leaves the registry out. Deploy images from a registry of
   your own then, by digest: `oxa deploy --image web=registry.example.com/you/web@sha256:…`.
 
-## Object storage on this server
+## Backups on this server
 
-The second storage choice (`--local-s3` to `oxarium-install`) installs [Garage](https://garagehq.deuxfleurs.fr)
-next to the platform, so backups and point-in-time restore work without an account anywhere:
+Without a bucket, backups and app logs stay on this server's own disk, so they work without an account
+anywhere. A database can be restored to any point of the last 3 days.
 
-- Garage 2.6.0, its static build, checked against a pinned SHA-256 before it is installed.
-- It runs as its own user `oxarium-garage` in a sandboxed systemd unit (`oxarium-garage.service`,
-  256 MiB memory limit), with its data in `/var/lib/oxarium/garage` and its configuration and
-  secrets in `/etc/oxarium-garage` (0600 files, apart from the platform's).
-- Its RPC and admin API listen on loopback only. Its S3 API listens on port 3900 of the internal
-  bridge the databases run on, never on the server's public address. The node agent's firewall
-  lets only database containers (and the server itself) reach it, and it accepts only the key
-  the installer creates for the platform. That key goes straight into
-  `/etc/oxarium/backend.env` and is never shown.
-- `oxarium-install garage-dry-run --address <bridge ip> --dir <dir>` downloads and checks Garage and
-  writes its configuration and unit into `<dir>` without starting anything, so you can read them
-  first.
+**These backups are lost together with the server.** A bucket elsewhere survives it. `oxa settings
+storage` takes one at any time: every database then begins there with a new full backup, and its old
+backups on this server are deleted four days later.
 
-**A backup on the server it protects is lost together with it.** Copy the bucket somewhere else
-regularly, or move to a bucket at a provider later.
+- The storage is part of the platform. It starts when something connects to it and ends a minute after
+  the last request, so it needs no memory while nothing is written.
+- It runs as its own user `oxarium-storage` in a sandboxed systemd unit (`oxarium-storage.service`), with
+  its data in `/var/lib/oxarium/storage`.
+- It listens on port 3900 of the internal bridge that the databases run on, never on the server's public
+  address. Only database containers and the server itself reach it, and each database has a key that
+  opens its own backups and no others.
+- It takes at most 30 % of the disk, and no full backup that would fill it. The console then says so, and
+  when the last good backup was made. `oxarium-install status` shows what the backups take.
+- `OXARIUM_S3=off` installs without it: databases then run without backups, and the console shows no app
+  logs. `sudo oxarium-install own-storage` adds it later.
+
+A server from before 0.1.0-rc.4 that has no bucket gets this storage with its upgrade, if at least 15 % of its
+disk is free (3 to 30 GiB). One that was installed with backups on the server has
+[Garage](https://garagehq.deuxfleurs.fr) for them (`oxarium-garage.service`, data in `/var/lib/oxarium/garage`).
+An upgrade leaves it as it is, with backups of 7 days, and `oxa settings storage` works there in the same way.
 
 ## Your own S3 server (optional)
 

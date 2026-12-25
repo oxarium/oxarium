@@ -371,12 +371,17 @@ questions() {
   ask_account
   ask_certificates
 
-  SUMMARY_MAIL=later SUMMARY_S3="later (until then no backups and no app logs)" SUMMARY_OAUTH="" SUMMARY_TG=""
+  SUMMARY_MAIL=later SUMMARY_OAUTH="" SUMMARY_TG=""
   analytics=embedded
   outln ""; outln "-- Optional --"
   outln "Mail, backups to a bucket, sign-in with GitHub or Google, Telegram alerts, more web analytics."
   if yes_no "Set any of it up now? 'oxa settings' does it later" n; then ask_extras; fi
   arg --analytics "$analytics"
+  case "$backups" in
+    bucket) SUMMARY_S3="$s3_bucket at $s3_endpoint" ;;
+    local) SUMMARY_S3="on this server$days_back (a bucket elsewhere survives its loss)" ;;
+    *) SUMMARY_S3="later (until then no backups and no app logs)" ;;
+  esac
 
   outln ""; outln "-- Summary --"
   outln "  Console:    https://$console_host"
@@ -503,19 +508,17 @@ ask_extras() {
 
   # Object storage.
   outln ""; outln "-- Object storage (database backups and app logs) --"
-  choose s3_choice "Where should backups go?" 1 \
-    "An S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, Wasabi, ...)" \
-    "On this server (Garage): backups work, but they are lost with this server's disk" \
-    "Nowhere yet: databases run without backups, and the console shows no app logs"
-  if [ "$s3_choice" = 1 ]; then
-    ask_bucket
-    SUMMARY_S3="$s3_bucket at $s3_endpoint"
-  elif [ "$s3_choice" = 2 ]; then
-    arg --local-s3
-    SUMMARY_S3="Garage on this server (copy backups off it, or move to a bucket elsewhere later)"
+  bucket="In an S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, ...): survives the loss of the server"
+  if $own_storage; then
+    choose s3_choice "Where should backups go?" 1 "On this server: any time in the last 3 days, lost with the server" "$bucket"
   else
-    outln "  Add a bucket any time with 'oxa settings storage': backups and app logs start by themselves."
+    choose s3_choice "Where should backups go?" 2 "On this server: lost with the server" "$bucket" \
+      "Nowhere yet: databases run without backups, and the console shows no app logs"
   fi
+  case "$s3_choice" in
+    1) backups=local ;;
+    2) ask_bucket; backups=bucket ;;
+  esac
 
   # Optional extras.
   outln ""; outln "-- Console sign-in, alerts, analytics --"
@@ -585,14 +588,12 @@ answers_from_env() {
     secret_env OXARIUM_SMTP_URL_FILE "$WORK/smtp-url" "the SMTP URL"
     arg --smtp-url-file "$WORK/smtp-url" --mail-from "${OXARIUM_MAIL_FROM:?set OXARIUM_MAIL_FROM}"
   fi
-  if [ "${OXARIUM_S3:-}" = local ]; then
-    [ -z "${OXARIUM_S3_ENDPOINT:-}" ] || die "OXARIUM_S3=local or OXARIUM_S3_ENDPOINT, not both"
-    arg --local-s3
-  elif [ -n "${OXARIUM_S3_ENDPOINT:-}" ]; then
-    env_bucket
-  else
-    say "No OXARIUM_S3_ENDPOINT (or OXARIUM_S3=local): databases run without backups, and the console shows no app logs."
-  fi
+  backups=${OXARIUM_S3:-}
+  case "$backups" in
+    local | off) [ -z "${OXARIUM_S3_ENDPOINT:-}" ] || die "OXARIUM_S3=$backups or OXARIUM_S3_ENDPOINT, not both" ;;
+    "") [ -z "${OXARIUM_S3_ENDPOINT:-}" ] || { env_bucket; backups=bucket; } ;;
+    *) die "OXARIUM_S3 is local (backups on this server) or off (none)" ;;
+  esac
   if [ -n "${OXARIUM_GITHUB_OAUTH_CLIENT_ID:-}" ]; then
     secret_env OXARIUM_GITHUB_OAUTH_CLIENT_SECRET_FILE "$WORK/github-secret" "the GitHub client secret"
     arg --github-oauth-client-id "$OXARIUM_GITHUB_OAUTH_CLIENT_ID" --github-oauth-client-secret-file "$WORK/github-secret"
@@ -654,12 +655,26 @@ cmd_install() {
   workdir
   ARGS_FILE="$WORK/args"; : > "$ARGS_FILE"
   tty_open
+  backups=""
   [ "$INTERACTIVE" = true ] || answers_from_env
   step "Getting the release"
   [ -n "$from" ] || bigdir
   rel=$(get_release "$version" "$from")
   check_server "$rel"
+  # Backups go to this server's own disk unless somebody says otherwise. Releases before 0.1.0-rc.4 have no
+  # storage of their own for that: with them it is Garage, and only when somebody asks for it.
+  own_storage=false days_back=""
+  if grep -q -- '--own-storage' "$rel/selfhost/oxarium-install"; then
+    own_storage=true days_back=", 3 days back"
+    [ -n "$backups" ] || backups=local
+  fi
   [ "$INTERACTIVE" = false ] || questions
+  case "$backups:$own_storage" in
+    local:true) arg --own-storage ;;
+    local:false) arg --local-s3 ;;
+    :false) [ "$INTERACTIVE" = true ] ||
+      say "No OXARIUM_S3_ENDPOINT (or OXARIUM_S3=local): databases run without backups, and the console shows no app logs." ;;
+  esac
   arg --domain "$domain" --from "$rel"
   if grep -q -- '--console-host' "$rel/selfhost/oxarium-install"; then
     arg --console-host "$console_host"

@@ -129,14 +129,13 @@ pool = ConnectionPool(conninfo, check=ConnectionPool.check_connection)
 
 ## Backups and restore
 
-With object storage configured, every database is backed up daily (kept 7 days) and its WAL is
-archived every few minutes. You can restore it to any time in the last 7 days, or to a retained
-backup, into a new database or in place. Writes from the last few minutes before that time may
-not be archived yet. Restores run from the console or with `oxa db restore`.
+Every database is backed up daily and its WAL is archived every few minutes. You can restore it to any
+time in the last 7 days, or to a retained backup, into a new database or in place. Writes from the last
+few minutes before that time may not be archived yet. Restores run from the console or with `oxa db restore`.
 
-Without object storage databases run without backups, and the console shows no app logs. Set a bucket
-before you keep data you can't lose (`oxa settings storage`): within minutes every database has its
-first backup there, and logs show from then on.
+Without a bucket the backups stay [on this server](install.md#backups-on-this-server): they go back 3 days
+instead of 7, and are lost together with it. Set a bucket before you keep data you can't lose
+(`oxa settings storage`): within minutes every database has its first backup there.
 
 ### If the server is lost
 
@@ -169,11 +168,11 @@ journalctl -u oxarium-backend        # control plane
 journalctl -u oxarium-node           # node agent
 ```
 
-With object storage, app logs are in the console, a minute or two after your app wrote them.
+App logs are in the console, a minute or two after your app wrote them.
 
 ## Uninstall
 
 ```sh
 sh install.sh uninstall              # keeps the control-plane database, settings and data
-sh install.sh uninstall --purge      # removes everything on the server; object storage is untouched
+sh install.sh uninstall --purge      # removes everything on the server, its backups too; a bucket is untouched
 ```
