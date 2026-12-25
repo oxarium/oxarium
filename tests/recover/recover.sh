@@ -363,8 +363,32 @@ vm 'sudo oxarium-install status' > "$out/status-a.txt" 2>&1 || true
 grep platform-backup "$out/status-a.txt" || true
 
 # --- a bucket takes over from the backups on the server ------------------------------------------
+# As far as the control plane can tell: the times of the databases' backups and, in the platform's own storage,
+# those in the first 256 bytes of each file (the last four of them are a CRC-32 of the others).
+eight_days_later() {
+  vm 'sudo sh -eus' <<'OLDER'
+if [ -d /var/lib/oxarium/storage/objects ]; then
+  python3 -I -B -c '
+import pathlib, struct, time, zlib
+for path in pathlib.Path("/var/lib/oxarium/storage/objects").rglob("*"):
+    if path.is_file():
+        with open(path, "r+b") as file:
+            head = bytearray(file.read(256))
+            head[64:72] = struct.pack("<q", int(time.time()) - 8 * 86400)
+            head[252:] = struct.pack("<I", zlib.crc32(bytes(head[:252])))
+            file.seek(0)
+            file.write(head)
+'
+fi
+runuser -u postgres -- psql -Xq -d oxarium <<'SQL'
+UPDATE database_backups SET started_at = started_at - interval '8 days', finished_at = finished_at - interval '8 days';
+UPDATE databases SET backup_since = backup_since - interval '8 days';
+SQL
+systemctl restart oxarium-backend
+OLDER
+}
 takes_over() {
-  local start ok days=7 unit=oxarium-garage gone=0
+  local start ok days=7 unit=oxarium-garage gone=0 left tries=1
   ! at_address || days=3 unit=oxarium-storage
   status_says_what_is_held "$unit"
   start=$(now)
@@ -377,17 +401,23 @@ takes_over() {
     --output text | tr '\t' '\n' | grep _backup_stop_sentinel.json | cut -d/ -f2 | sort -u | wc -l)" = 2 ]
   vm 'sudo oxarium-install status' > "$out/status-bucket.txt" 2>&1 || true
   check "status says that a bucket took over" grep -Eq "^ +$unit +.*a bucket took over" "$out/status-bucket.txt"
-  # Four days later, as far as the control plane can tell. The agent reports the true times within seconds, and
-  # the control plane looks as it starts: whichever is first.
-  for _ in 1 2 3 4 5; do
-    vm "sudo runuser -u postgres -- psql -Xq -d oxarium -c \"UPDATE database_backups SET started_at = started_at - interval '97 hours',
-          finished_at = finished_at - interval '97 hours'; UPDATE databases SET backup_since = backup_since - interval '97 hours'\" &&
-        sudo systemctl restart oxarium-backend"
-    sleep 15
-    gone=$(vm "sudo journalctl -u oxarium-backend -o cat --no-pager | grep -c \"deleted a database's backups on this server\"" || true)
-    [ "${gone:-0}" -lt 2 ] || break
+  # Eight days later. The agent reports the true times again within seconds, and the control plane looks as it
+  # starts: whichever is first.
+  ! at_address || tries=5
+  for _ in $(seq "$tries"); do
+    eight_days_later
+    for _ in 1 2 3 4 5 6; do
+      sleep 5
+      gone=$(vm "sudo journalctl -u oxarium-backend -o cat --no-pager | grep -c 'deleted what a bucket replaced on this server'" || true)
+      [ "${gone:-0}" = 0 ] || break 2
+    done
   done
-  check "four days after its first backup in the bucket a database's old ones on the server are deleted" [ "${gone:-0}" = 2 ]
+  if at_address; then
+    left=$(vm 'sudo find /var/lib/oxarium/storage/objects /var/lib/oxarium/storage/parts -type f | wc -l')
+    check "a week after the last database's first backup in the bucket nothing is left on the server" [ "${gone:-0} $left" = "1 0" ]
+  else
+    check "nothing on the server is deleted before it is seven days old" [ "${gone:-0}" = 0 ]
+  fi
   py backup state.json "$(date +%s)" > "$out/database-backups-bucket.json" && ok=true || ok=false
   result "both databases go on in the bucket" "$ok"
 }

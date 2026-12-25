@@ -60,7 +60,8 @@ The first machine is installed with `OXARIUM_S3=local`: at a domain that is the 
 the upgrade has to leave as it is; at its address this build with its own storage. `oxarium-install status` has to say
 what the backups take, and the console where they are and for how many days. Then the bucket is stored as an operator
 does it (`PUT /v1/instance/settings/storage`) and nobody does anything else: both databases have to have a backup there.
-With the clock of the backups four days ahead the old ones on the server have to be deleted, and the databases to go on.
+Eight days later, as far as the backups tell, everything has to be gone from the storage on the server, and the
+databases to go on in the bucket. In Garage, where the test cannot make the objects older, nothing may be gone.
 From there on the server is lost and comes back like the two above.
 
 **A server at a domain without a bucket**

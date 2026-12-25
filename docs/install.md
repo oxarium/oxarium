@@ -182,13 +182,20 @@ sudo oxarium-install backup --to <file>     # the same backup to a file (without
 
 On a fresh server, `sh install.sh restore` checks the server, asks for the bucket and the key, opens the
 newest backup before it changes anything, shows what is in it and installs from it. `--at <time>` takes
-an older backup, `--file <path>` one from a disk (of a server without a bucket: the newest file in
-`/var/lib/oxarium/storage/objects/oxarium-backups/platform~/`; its databases do not come back from that disk by
-themselves). Names made of the old server's address are made of the new
-one's; a domain's records have to be pointed at it. Unattended: `--yes` with
+an older backup, `--file <path>` one from a disk. Names made of the old server's address are made of the
+new one's; a domain's records have to be pointed at it. Unattended: `--yes` with
 `OXARIUM_RECOVERY_KEY_FILE` and the `OXARIUM_S3_*` variables of the bucket. Stop the old server
 if it still runs: its apps keep using its old databases. What they wrote in their last five minutes
 may be missing on the new one, since databases send their changes to the bucket every five minutes.
+
+A server without a bucket has its backups and the key on its own disk. If you still have that disk, here at
+`/mnt/old`, this brings the platform back. Its databases do not come back by themselves; their backups are
+beside the platform's, in `databases~/`.
+
+```sh
+OXARIUM_RECOVERY_KEY_FILE=/mnt/old/etc/oxarium/recovery.key sh install.sh restore --yes \
+  --file /mnt/old/var/lib/oxarium/storage/objects/oxarium-backups/platform~/<newest file>
+```
 
 ## The image registry on this server
 
@@ -222,8 +229,8 @@ Without a bucket, backups and app logs stay on this server's own disk, so they w
 anywhere. A database can be restored to any point of the last 3 days.
 
 **These backups are lost together with the server.** A bucket elsewhere survives it. `oxa settings
-storage` takes one at any time: every database then begins there with a new full backup, and its old
-backups on this server are deleted four days later.
+storage` takes one at any time: every database then begins there with a new full backup. Seven days
+after the last of these, everything this storage holds is deleted.
 
 - The storage is part of the platform. It starts when something connects to it and ends a minute after
   the last request, so it needs no memory while nothing is written.
