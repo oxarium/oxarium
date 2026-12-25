@@ -25,6 +25,9 @@ And of the Data API, all as one signed-in user, under row level security, on the
   rpc       rpc('order_total', { order_id }): a function that looks one order up
 Before anything is measured both have to give the same answers to these.
 
+Beside the whole machine's CPU time stands where it went: to each service and container, by their cgroups. What is left
+of the whole is the kernel's own work and the look itself.
+
 env: DOMAIN, CA, SSH_KEY, ADMIN_EMAIL, ADMIN_PASSWORD_FILE, MAIL_DIR as tests/one-server/drive.py; ROUNDS (3),
 SECONDS_EACH (10), CALLS (those to measure, of the above; all).
 """
@@ -119,10 +122,33 @@ class Machine:
             raise RuntimeError(f"on the machine: exit {done.returncode}: {done.stderr[-1500:]}")
         return done.stdout
 
+    def name_parts(self):
+        """The machine's cgroups and what they are: a unit, a container of Docker's, or the program of one of Oxarium's."""
+        said = self.run("sudo sh -c '" + r'''docker ps --no-trunc --format "{{.ID}} {{.Names}}" 2>/dev/null; echo
+cd /sys/fs/cgroup && for d in oxarium/* system.slice/*; do
+  [ -f "$d/cpu.stat" ] || continue
+  p=$(find "$d" -name cgroup.procs -exec cat {} + | sort -n | sed -n 1p)
+  [ -z "$p" ] || echo "$d $(basename "$(readlink "/proc/$p/exe")")"
+done''' + "'")
+        docker, _, groups = said.partition("\n\n") if not said.startswith("\n") else ("", "", said[1:])
+        names = dict(line.split() for line in docker.splitlines())
+        self.parts = {}
+        for path, program in (line.split() for line in groups.splitlines()):
+            unit = os.path.basename(path)
+            container = unit.removeprefix("docker-").removesuffix(".scope")
+            self.parts[path] = names.get(container) or (program if path.startswith("oxarium/") else unit.removesuffix(".service"))
+
     def busy(self):
-        """The CPU time that everything on the machine has used, in seconds."""
-        user, nice, system, _idle, _iowait, irq, softirq = map(int, self.run("head -n 1 /proc/stat").split()[1:8])
-        return (user + nice + system + irq + softirq) / 100
+        """The CPU time used so far, in seconds: by everything on the machine, and by each of its parts."""
+        whole, *lines = self.run("head -n 1 /proc/stat; cd /sys/fs/cgroup && "
+                                 "grep -Hs usage_usec oxarium/*/cpu.stat system.slice/*/cpu.stat || true").splitlines()
+        user, nice, system, _idle, _iowait, irq, softirq = map(int, whole.split()[1:8])
+        used = {}
+        for line in lines:
+            path, _, value = line.partition("/cpu.stat:usage_usec ")
+            if path in self.parts:
+                used[self.parts[path]] = used.get(self.parts[path], 0) + int(value) / 1e6
+        return (user + nice + system + irq + softirq) / 100, used
 
     def tell(self, command):
         """`stop` or `cont`: its processors, as QEMU's own console does it."""
@@ -338,9 +364,12 @@ def measured(system, call, clients, seconds):
         # Who answered more before does not pay for a longer table now.
         system.sql("TRUNCATE comments")
     url, headers = address(system, call)
-    before = system.machine.busy()
+    before, parts_before = system.machine.busy()
     result = one.wrk(url, headers, clients, seconds, say=True, **extra)
-    return {**result, "cpu_us": round((system.machine.busy() - before) / max(result["ok"], 1) * 1e6)}
+    after, parts_after = system.machine.busy()
+    count = max(result["ok"], 1)
+    parts = {name: round((used - parts_before.get(name, 0)) / count * 1e6) for name, used in parts_after.items()}
+    return {**result, "cpu_us": round((after - before) / count * 1e6), "parts_us": {k: v for k, v in parts.items() if v > 0}}
 
 
 def run(state_path, supabase, out_path):
@@ -361,6 +390,7 @@ def run(state_path, supabase, out_path):
                 time.sleep(10)
                 for way in system.ways:
                     system.enter(way)
+                    system.machine.name_parts()
                     for call in CALLS:
                         system.renew()
                         measured(system, call, 10, 3)  # connections open, caches filled
@@ -403,6 +433,18 @@ def report(path):
     rows = {((AUTH + DATA).index(x["call"]), x["call"], x["clients"]) for x in lines}
     for _, call, clients in sorted(rows):
         print(f"| {call} | {clients} | " + " | ".join(cell(call, clients, way) for way in ways) + " |")
+    print("\nWhere that CPU time went with 60 clients (10 at `signin`), µs per answer; parts under 2 % are left out:\n\n| Call | "
+          + " | ".join(ways.values()) + " |\n| --- |" + " --- |" * len(ways))
+    for _, call, clients in sorted(rows):
+        if clients != (10 if call == "signin" else 60):
+            continue
+        cells = []
+        for way in ways:
+            runs, whole = found.get((call, clients, way), []), of(call, clients, way, "cpu_us")
+            each = {name: statistics.median(x["parts_us"].get(name, 0) for x in runs) for x in runs for name in x["parts_us"]}
+            cells.append(", ".join(f"{name} {used:,.0f}" for name, used in sorted(each.items(), key=lambda kv: -kv[1])
+                                   if used >= 0.02 * whole) or "-")
+        print(f"| {call} | " + " | ".join(cells) + " |")
     wrong = [f"{x['system']} {x['way']} {x['call']} {x['clients']}: refused {x['refused']}, broken {x['broken']}"
              for x in lines if x["refused"] or x["broken"]]
     print("\nRefused or broken: " + ("; ".join(wrong) if wrong else "none") + ".")

@@ -40,9 +40,10 @@ if bodies or paths then
 
   -- Every request is made before the first one leaves.
   function init()
-    local body, path = {}, {}
+    -- An address without a path has "/", and "//" is another path.
+    local body, path, base = {}, {}, wrk.path:gsub("/$", "")
     if bodies then share(bodies, function(line) body[#body + 1] = line end) end
-    if paths then share(paths, function(line) path[#path + 1] = wrk.path .. line end) end
+    if paths then share(paths, function(line) path[#path + 1] = base .. line end) end
     local method = os.getenv("WRK_METHOD") or (bodies and "POST" or "GET")
     for i = 1, math.max(#body, #path) do mine[i] = wrk.format(method, path[i], nil, body[i]) end
   end

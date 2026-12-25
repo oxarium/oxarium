@@ -56,7 +56,8 @@ questions, with the requests that supabase-js sends (`speed.sh`, `speed.py`):
    calls alike, and to refuse another user's row alike.
 3. They take turns: while one is measured, the other's processors are stopped. A slow minute of the runner meets both.
 4. Each call runs in a loop with 10, 60 and 600 clients (sign-in with 1 and 10), three rounds, 10 seconds each. The
-   report has answers per second, p50, p95, p99 and the processor time that the whole machine used for each answer.
+   report has answers per second, p50, p95, p99 and the processor time that the whole machine used for each answer,
+   also by service and container.
 
 Read it with two things in mind. Oxarium answers over HTTPS and Supabase's setup has no TLS of its own, so its lines leave
 that cost out. And Supabase is measured twice: through the gateway that its users call, and straight at its sign-in
