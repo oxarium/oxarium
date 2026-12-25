@@ -103,7 +103,7 @@ TABLES = [
 ]
 # What both databases are set to, for the report: neither is changed for the measurement.
 SETTINGS = ["server_version", "synchronous_commit", "fsync", "full_page_writes", "wal_level", "archive_mode", "wal_compression",
-            "shared_buffers", "max_wal_size", "checkpoint_timeout", "max_connections"]
+            "wal_segment_size", "shared_buffers", "max_wal_size", "checkpoint_timeout", "max_connections"]
 SHOW = f"SELECT name, current_setting(name) FROM pg_settings WHERE name IN ({', '.join(map(repr, SETTINGS))}) ORDER BY name"
 
 
