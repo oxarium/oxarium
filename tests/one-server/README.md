@@ -146,8 +146,10 @@ than 5 s, how the connections stand on the machine and on the runner is written 
 leg of the way it hangs on.
 
 Before and after each phase the machine is asked what it has counted about connections (`pss.py --net`): the
-kernel's TCP counters, as `nstat` has them, the firewall's table of connections, the sockets on 443 by state,
-packets dropped at network cards, and the HTTP router's `/healthz`. The summary has what grew in each phase.
+kernel's TCP counters, as `nstat` has them, the firewall's table of connections and what its rules dropped, the
+sockets on 443 by state, packets dropped at network cards, and the HTTP router's `/healthz`. The summary has what
+grew in each phase. An app's answer that the table does not know as one is dropped by the rule "instances may not
+open connections to the node": the visitor waits, and that row says why.
 
 ## The result
 

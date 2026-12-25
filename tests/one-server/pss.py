@@ -290,10 +290,30 @@ def http_router():
         return {"error": str(error)}
 
 
+def firewall():
+    """The packets that each rule of the firewall has dropped, where it counts them, by the rule's comment."""
+    import subprocess  # not for the sampler either
+
+    try:
+        nft = subprocess.run(["nft", "-j", "list", "ruleset"], capture_output=True, text=True, timeout=10)
+        if nft.returncode:
+            return {"error": nft.stderr.strip()[:300]}
+        rules = [entry["rule"] for entry in json.loads(nft.stdout)["nftables"] if "rule" in entry]
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        return {"error": f"{type(error).__name__}: {error}"}
+    out = {}
+    for rule in rules:
+        parts = {name: value for part in rule.get("expr", []) if isinstance(part, dict) for name, value in part.items()}
+        if "counter" in parts and ("drop" in parts or "reject" in parts):
+            name = rule.get("comment") or f"{rule['table']} {rule['chain']} {rule['handle']}"
+            out[name] = out.get(name, 0) + parts["counter"]["packets"]
+    return out
+
+
 def net():
     """What the machine has counted about connections since it started, and how they stand now: the kernel's TCP
-    counters, the firewall's table of connections, the sockets (`edge`: those on 443, by state), packets
-    dropped at network cards, and the HTTP router's own word."""
+    counters, the firewall's table of connections and what its rules dropped, the sockets (`edge`: those on
+    443, by state), packets dropped at network cards, and the HTTP router's own word."""
     edge = {}
     for path in ("/proc/net/tcp", "/proc/net/tcp6"):
         for line in (read(path) or "").splitlines()[1:]:
@@ -313,6 +333,7 @@ def net():
         "t": time.time(),
         "tcp": {**counters("/proc/net/snmp", "Tcp"), **counters("/proc/net/netstat", "TcpExt")},
         "conntrack": conntrack(),
+        "firewall": firewall(),
         "table": {name: int(read(limit + name) or 0) for name in ("count", "max")},
         "sockets": dict(zip(sockets[::2], map(int, sockets[1::2]))),
         "edge": edge,

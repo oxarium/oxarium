@@ -96,25 +96,33 @@ def connections(phases):
     if not shown:
         return ["", "What the machine counts about connections was not read."]
 
-    def names(group):
+    rows, still, unread = [], [], []
+    for group, wanted in COUNTERS.items():
         there = {k for _, m in shown for k in m["after"].get(group, {})}
-        for want in COUNTERS[group]:
-            yield from sorted(k for k in there if k.startswith(want[:-1])) if want.endswith("*") else [want]
-
-    rows, still = [], []
-    for group in COUNTERS:
-        for name in names(group):
-            label = f"`{name}`" if group == "tcp" else f"{group.replace('_', ' ')} `{name}`"
-            grown = [m["after"].get(group, {}).get(name, 0) - m["before"].get(group, {}).get(name, 0) for _, m in shown]
-            if any(grown):
-                rows.append([label, *map(str, grown)])
-            else:
-                still.append(label)
+        for want in wanted:
+            label = "`{}`" if group == "tcp" else group.replace("_", " ") + " `{}`"
+            names = sorted(k for k in there if k == want or want.endswith("*") and k.startswith(want[:-1]))
+            if not names:
+                unread.append(label.format(want))
+            for name in names:
+                grown = [m["after"].get(group, {}).get(name, 0) - m["before"].get(group, {}).get(name, 0) for _, m in shown]
+                if any(grown):
+                    rows.append([label.format(name), *map(str, grown)])
+                else:
+                    still.append(label.format(name))
+    # The rules' counters begin again when the node writes its firewall anew.
+    for rule in sorted({r for _, m in shown for r in m["after"].get("firewall", {}) if r != "error"}):
+        pairs = [(m["before"].get("firewall", {}).get(rule, 0), m["after"].get("firewall", {}).get(rule, 0)) for _, m in shown]
+        grown = [after - before if after >= before else after for before, after in pairs]
+        if any(grown):
+            rows.append([f"the firewall dropped: {rule}", *map(str, grown)])
     dropped = [sum(sum(card.values()) for card in m["after"]["dropped"].values())
                - sum(sum(card.values()) for card in m["before"]["dropped"].values()) for _, m in shown]
     if any(dropped):
         rows.append(["packets dropped at network cards", *map(str, dropped)])
     ends = [m["after"] for _, m in shown]
+    unread += sorted({f"what the {name} says ({e[key]['error']})" for e in ends
+                      for key, name in (("firewall", "firewall"), ("http_router", "HTTP router")) if "error" in e.get(key, {})})
     rows.append(["at its end: sockets on 443", *(", ".join(f"{n} {k}" for k, n in sorted(e["edge"].items())) for e in ends)])
     rows.append(["at its end: TCP sockets in use / waiting closed", *(f"{e['sockets'].get('inuse')} / {e['sockets'].get('tw')}" for e in ends)])
     rows.append(["at its end: the firewall's table", *(f"{e['table']['count']} of {e['table']['max']}" for e in ends)])
@@ -128,6 +136,7 @@ def connections(phases):
         *(f"| {' | '.join(row)} |" for row in rows),
         "",
         f"Zero in every phase: {', '.join(still) or 'none'}.",
+        *([f"**Not read**, so nothing is known of them: {', '.join(unread)}."] if unread else []),
     ]
 
 

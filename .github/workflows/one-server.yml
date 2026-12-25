@@ -315,7 +315,8 @@ jobs:
         run: |
           jq -e '.verdict.measured' "$WORK/result.json" >/dev/null || {
             jq -r '.verdict.reasons[] | "::error::" + .' "$WORK/result.json"
-            jq -r '.failures[] | "\(.phase) \(.what), \(.began | todate) for \(.seconds) s: \(.error)"' "$WORK/result.json"
+            jq -r 'def at: strftime("%H:%M:%S"); .failures[]
+              | "\(.phase) \(.what), \(.began | at) to \(.ended | at) UTC: \(.error)"' "$WORK/result.json"
             exit 1
           }
 
