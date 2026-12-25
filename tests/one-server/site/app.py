@@ -8,9 +8,11 @@ the load phase exercises the Postgres router's connection path (it is never publ
 by its public name, which leads back to this machine. The test's names are in no public DNS: the
 request brings the machine's address, or none, and then the name has to be in the app's hosts file.
 `/say?word=WORD` prints the word: a line of output, for the console's logs (later.py).
+`/named` answers with the addresses that the platform gave the app (move.py).
 """
 import html
 import http.client
+import json
 import os
 import socket
 import ssl
@@ -21,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import psycopg
 
 DATABASE_URL = os.environ["DATABASE_URL"]
+NAMED = ("OXARIUM_URL", "OXARIUM_SERVICE_URL", "OXARIUM_AUTH_ISSUER")
 conn = None
 
 
@@ -82,6 +85,9 @@ class Page(BaseHTTPRequestHandler):
         if url.path == "/say":
             print(urllib.parse.parse_qs(url.query)["word"][0], flush=True)
             self.answer(200, "text/plain", b"said")
+            return
+        if url.path == "/named":
+            self.answer(200, "application/json", json.dumps({name: os.environ.get(name) for name in NAMED}).encode())
             return
         if url.path in ("/internet", "/own-api"):
             try:

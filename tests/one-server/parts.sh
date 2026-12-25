@@ -6,6 +6,7 @@
 # are built here from the same bytes:
 # - router and http-router: the last stage of the repository's own Dockerfile at the dry run's
 #   commit (`FROM scratch` and the binary), with the dry run's binary in place of the build stage;
+# - oxa-data (the Data API): the same from the backend's data/Dockerfile, when its dry run has it;
 # - postgres: node's images/postgres at the node dry run's commit.
 # They go to a registry on the runner's loopback, which the machine reaches as 10.0.2.2:5000.
 #
@@ -114,6 +115,21 @@ for bin in router http-router; do
   fi
   docker build -q -t "one-server/$bin" "$dir" >/dev/null
 done
+mapfile -t found < <(compgen -G 'parts/backend/*/oxa-data-*-linux-amd64' || true)
+if [ "${#found[@]}" -eq 1 ]; then
+  dir=images/oxa-data
+  mkdir -p "$dir"
+  curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/oxarium/backend/$(commit backend)/data/Dockerfile" -o "$dir/Dockerfile.repo"
+  install -m 0755 "${found[0]}" "$dir/oxa-data"
+  cp "$(one 'parts/backend/*/THIRD-PARTY-NOTICES-oxa-data.md')" "$dir/THIRD-PARTY-NOTICES.md"
+  awk '/^FROM scratch/{f=1} f' "$dir/Dockerfile.repo" | sed 's#^COPY --from=builder /out/oxa-data /oxa-data$#COPY oxa-data /oxa-data#' > "$dir/Dockerfile"
+  if ! grep -q '^COPY oxa-data /oxa-data$' "$dir/Dockerfile" || grep -q -- '--from=' "$dir/Dockerfile"; then
+    echo "the last stage of oxa-data's Dockerfile changed shape:" >&2
+    cat "$dir/Dockerfile" >&2
+    exit 1
+  fi
+  docker build -q -t one-server/oxa-data "$dir" >/dev/null
+fi
 git clone -q --filter=blob:none --no-checkout https://github.com/oxarium/node.git images/node-src
 git -C images/node-src checkout -q "$(commit node)"
 docker buildx build -q --platform linux/amd64 --load -t one-server/postgres images/node-src/images/postgres >/dev/null
@@ -125,7 +141,13 @@ curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/oxari
 ROUTER=$(image router)
 HTTP_ROUTER=$(image http-router)
 POSTGRES=$(image postgres)
+data=()
+if [ -d images/oxa-data ]; then
+  DATA=$(image oxa-data)
+  data=(--data-image "$DATA")
+fi
 printf 'router %s\nhttp-router %s\npostgres %s\n' "$ROUTER" "$HTTP_ROUTER" "$POSTGRES" | tee images.txt
+[ "${#data[@]}" -eq 0 ] || echo "oxa-data $DATA" | tee -a images.txt
 
 # The console, the agent's containerd and the release, packed by the release workflow's own script
 # (release/package.sh): the package, install.sh and SHA256SUMS in dist/, served to the machine as
@@ -141,7 +163,7 @@ mapfile -t found < <(compgen -G 'parts/backend/*/oxa-analytics-*-linux-amd64' ||
   --backend "$(one 'parts/backend/oxarium-backend-linux-amd64/oxarium-backend-*-linux-amd64')" \
   --node "$(one 'parts/node/oxarium-node-linux-amd64/oxarium-node-*-linux-amd64')" \
   --dashboard parts/dashboard/out \
-  --router-image "$ROUTER" --http-router-image "$HTTP_ROUTER" --postgres-image "$POSTGRES" \
+  --router-image "$ROUTER" --http-router-image "$HTTP_ROUTER" --postgres-image "$POSTGRES" "${data[@]}" \
   --containerd "$(one 'parts/node/containerd-linux-amd64/containerd')" "${analytics[@]}"
 ls -l dist
 jq . parts.json

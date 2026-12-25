@@ -34,18 +34,20 @@ is on `main` (the report then names the branch). Every file is checked against i
 
 | Part | From |
 | --- | --- |
-| Control plane, self-host build | `oxarium/backend` |
+| Control plane, self-host build, and the Data API's service (`oxa-data`) | `oxarium/backend` |
 | Node agent and containerd | `oxarium/node` |
 | Postgres router | `oxarium/router` |
 | HTTP router | `oxarium/http-router` |
 | Console | `oxarium/dashboard` |
 | `oxa`, the CLI (Linux, x86-64) | `oxarium/cli` |
 
-A real server pulls three images from GHCR. Here they are built in the run from the same bytes
+A real server pulls four images from GHCR. Here they are built in the run from the same bytes
 and pulled by the machine from a registry that listens only on the runner's loopback:
 
 - the routers: the last stage of each repository's own `Dockerfile` at the dry run's commit,
   with the dry run's binary in place of the build stage;
+- `oxa-data`: the same from the backend's `data/Dockerfile` (a dry run from before it has none, and
+  then the server has no Data API to switch on);
 - Postgres: `images/postgres` of `oxarium/node` at the node dry run's commit.
 
 The summary prints the digest of each image. The release is assembled with node's
@@ -320,6 +322,16 @@ The input `trouble` also names what is not right on the server, one word or more
 - `iptables`: instead of ufw, iptables with the rules of Oracle Cloud's Ubuntu images: SSH, and the rest refused.
 - `nftables`: instead of ufw, an `/etc/nftables.conf` whose chains drop what they do not name. After the install it is
   reloaded, which begins with `flush ruleset` and deletes the platform's rules too: they have to be back at once.
+
+And one word for what comes later on every server that was installed without a domain:
+
+- `move`: after all of the above `oxarium-install domain` gives the server a domain, in place, and then the names
+  back that it had (`move.py`; `names.py` is the DNS meanwhile). Names that lead nowhere or to another server are refused
+  before anything changes; when the control plane does not take the new ones, the names before come back by themselves.
+  Then for real, typed in a terminal, with people at the old names all the while: the console, every sign-in, a
+  signed-in user and the app may not miss one answer. Afterwards the certificates of the new names, sessions and
+  tokens from before, an app from the server's own registry and one with a database have to work at the new names;
+  a page opened at an old name leads to the new one, and what programs call there is answered as before.
 
 ## Comparing by speed
 
