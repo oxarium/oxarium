@@ -99,13 +99,13 @@ The CPU time is the whole server's: TLS, routing, database and kernel. [How it w
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/memory-platforms-dark.svg">
-  <img src="docs/images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it: Oxarium 69 MiB, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
+  <img src="docs/images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it: Oxarium 80 MiB, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
 </picture>
 </p>
 
 | | Oxarium | Coolify | Dokploy | CapRover | Supabase, self-hosted |
 | --- | --- | --- | --- | --- | --- |
-| CPU at rest, of one core | **0.3 %** | 10 % | 0.7 % | 0.4 % | 15 % |
+| CPU at rest, of one core | 0.8 % | 10 % | 0.7 % | 0.4 % | 15 % |
 | Runs your apps | yes | yes | yes | yes | functions |
 | Idle apps sleep | yes | – | – | – | functions |
 | Around each app | gVisor sandbox | container | container | container | container |

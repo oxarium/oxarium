@@ -82,7 +82,7 @@ where the table says otherwise.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/memory-platforms-dark.svg">
-  <img src="images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it, in MiB: Oxarium 69, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
+  <img src="images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it, in MiB: Oxarium 80, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
 </picture>
 
 Five self-hosted platforms before anybody uses them. Each was installed with its defaults, as its own documentation says, on a fresh Debian 13 machine
@@ -92,7 +92,7 @@ the lowest and the highest in brackets.
 
 | | Memory after a restart, MiB | Right after the install, MiB | CPU at rest, % of one core | Disk, MiB | Processes |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Oxarium | 69 (69–71) | 75 (74–76) | 0.3 | 1,011 (1,011–1,014) | 12 |
+| Oxarium | 80 (80–81) | 85 (85–88) | 0.8 (0.8–1.0) | 1,025 | 13 |
 | Coolify | 937 (926–939) | 1,017 (1,011–1,032) | 10.1 (10.1–11.2) | 3,287 (3,286–3,289) | 65 |
 | Dokploy | 545 (542–546) | 578 (571–578) | 0.7 (0.6–2.8) | 3,002 | 25 (25–26) |
 | CapRover | 356 (349–360) | 390 (389–390) | 0.4 | 1,776 (1,775–1,776) | 18 |
@@ -102,9 +102,11 @@ They are not the same kind of product. Coolify, Dokploy and CapRover run your ap
 Supabase is a backend without a place for your app. Each line is what that project installs by default, and every one of them grows with what
 you run on it.
 
-Measured on 24 December 2026: Coolify 4.7.13, Dokploy 0.31.13, CapRover 1.17.0, Supabase's self-hosted setup of that day, and Oxarium as built that
-day, a few commits before v0.1.0-rc.2. [How it is measured](../tests/compare/README.md), [the run](https://github.com/oxarium/oxarium/actions/runs/51516090311) with every image and
-its version, and [the one of Oxarium](https://github.com/oxarium/oxarium/actions/runs/51550340777). Is something unfair? Please open an issue.
+Shortly before v0.1.0-rc.2 Oxarium took 69 MiB: an install without a bucket had no databases and no sign-in for apps then.
+
+Measured on 24 December 2026: Coolify 4.7.13, Dokploy 0.31.13, CapRover 1.17.0 and Supabase's self-hosted setup of that day; on 25 December:
+Oxarium v0.1.0-rc.4. [How it is measured](../tests/compare/README.md), [the run](https://github.com/oxarium/oxarium/actions/runs/51516090311) with every image and
+its version, and [the one of Oxarium](https://github.com/oxarium/oxarium/actions/runs/51791137842). Is something unfair? Please open an issue.
 
 ### Sign-in calls, next to Supabase
 

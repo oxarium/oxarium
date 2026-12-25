@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 222" width="760" height="222" role="img" aria-labelledby="t d" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif">
 <title id="t">Memory a platform takes before anybody uses it</title>
-<desc id="d">Oxarium: 69 MiB; CapRover: 356 MiB; Dokploy: 545 MiB; Coolify: 937 MiB; Supabase (self-hosted): 1,730 MiB</desc>
+<desc id="d">Oxarium: 80 MiB; CapRover: 356 MiB; Dokploy: 545 MiB; Coolify: 937 MiB; Supabase (self-hosted): 1,730 MiB</desc>
 <text x="0.0" y="18.0" font-size="16" font-weight="600" fill="#1f2328" text-anchor="start">Memory a platform takes before anybody uses it</text>
 <text x="0.0" y="40.0" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">Installed with its defaults on a fresh 4 GB Debian 13 machine, restarted and left alone</text>
 <text x="166.0" y="75.0" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">Oxarium</text>
-<path d="M178 60h16.2a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-16.2z" fill="#c65129"/>
-<text x="206.2" y="75.0" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">69 MiB</text>
+<path d="M178 60h19.4a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-19.4z" fill="#c65129"/>
+<text x="209.4" y="75.0" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">80 MiB</text>
 <text x="166.0" y="109.0" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">CapRover</text>
 <path d="M178 94h99.8a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-99.8z" fill="#afb8c1"/>
 <text x="289.8" y="109.0" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">356 MiB</text>
