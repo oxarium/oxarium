@@ -467,8 +467,9 @@ def restored(path, out):
         start, last = time.time(), None
         while (last := kept_row(state)) != (200, [{"body": state["kept_row"]}]) and time.time() < start + 180:
             time.sleep(2)
-        check("the Data API answers with its row", last == (200, [{"body": state["kept_row"]}]),
-              f"{last[0]} after {round(time.time() - start, 1)} s")
+        right = last == (200, [{"body": state["kept_row"]}])
+        said = "" if right else f" {json.dumps(last[1])[:300]}"
+        check("the Data API answers with its row", right, f"{last[0]} after {round(time.time() - start, 1)} s{said}")
 
     if refreshed:
         state["kept_refresh_token"] = fresh["refresh_token"]
