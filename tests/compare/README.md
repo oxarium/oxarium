@@ -10,7 +10,8 @@ each on a fresh machine of its own, and measures what the install added. The tab
    (`tests/one-server/vm.sh`). 4 GiB is the most that one of the platforms asks for.
 2. A look at the fresh machine: the memory of every process, the CPU time used so far, the disk (`footprint.py`).
 3. The install, as the platform's own documentation says, with its defaults (`measure.sh` has the commands and the links).
-4. Ten minutes of rest after the console answers. Nothing is clicked, set up or deployed.
+4. Ten minutes of rest after the console answers. Nothing is clicked, set up or deployed. The system's own timers for apt
+   are off: their work at the full hour would fall into one platform's window and not into another's.
 5. A look, ten more minutes, a last look.
 6. The machine is restarted, and once the console answers again, steps 4 and 5 are repeated. What the install
    itself left in memory is gone then: this is the number to compare, the first one stands beside it.
