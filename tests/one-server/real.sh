@@ -449,14 +449,9 @@ vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-before-resta
 oxa=""
 laptop_oxa() { # `oxa` as on the operator's computer
   [ -z "$oxa" ] || return 0
-  if [ -n "${PUBLISHED:-}" ]; then   # as its page says, each part with a version of its own
-    oxa_version=$(sed -n 's/^cli=//p' "$repo/release/components/$version")
-    curl -fsSL "https://github.com/oxarium/cli/releases/download/v${oxa_version:-$version}/install.sh" | OXA_INSTALL_DIR="$work/laptop-bin" sh
-    oxa=$work/laptop-bin/oxa
-  else
-    oxa=$work/$(find parts/cli -type f -name 'oxa-*-x86_64-unknown-linux-musl' | head -n 1)
-    chmod +x "$oxa"
-  fi
+  # Of a published release `parts.sh` put it there with the install line of its page.
+  oxa=$work/$(find parts/cli -type f -name 'oxa-*-x86_64-unknown-linux-musl' | head -n 1)
+  chmod +x "$oxa"
 }
 if only_enter; then
   echo "== what the server keeps by itself; then the bucket that comes later: from the runner, with oxa"
