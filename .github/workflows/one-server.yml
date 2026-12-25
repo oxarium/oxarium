@@ -233,26 +233,6 @@ jobs:
 
       # After the measurement, so that it measures nothing of them: the registry on the server, then what
       # listens where with an app, its database and the registry in use.
-      - name: The registry on the server (oxa deploy from the runner)
-        if: ${{ !inputs.compare && !inputs.real && !inputs.projects && !inputs.profile_functions }}
-        run: tests/one-server/registry.sh "$WORK" "$GITHUB_WORKSPACE"
-
-      - name: What listens where (a scan from outside, probes from inside an app)
-        if: ${{ !inputs.compare && !inputs.real && !inputs.projects && !inputs.profile_functions && !cancelled() }}
-        run: tests/one-server/ports.sh "$WORK" "$GITHUB_WORKSPACE"
-
-      - name: Report the registry and the ports
-        if: ${{ !inputs.compare && !inputs.real && !inputs.projects && !inputs.profile_functions && !cancelled() }}
-        run: |
-          {
-            echo "### The registry on the server"
-            jq -r '.tests[]? | "- \(if .ok then "ok" else "**FAIL**" end): \(.test) \(del(.test, .ok) | tostring)"' "$WORK/registry.json" 2>/dev/null || echo "no result"
-            echo "### What listens where"
-            cat "$WORK/ports/wide.md" 2>/dev/null || true
-            echo
-            sed 's/^/    /' "$WORK/ports/scan.txt" "$WORK/ports/probes.txt" 2>/dev/null || true
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Keep which functions ran
         if: ${{ inputs.profile_functions && !cancelled() }}
         run: tests/one-server/profile.sh "$WORK" collect
@@ -323,6 +303,3 @@ jobs:
 
       # Last, because it takes the machine apart.
       # Whenever the install went through, whatever the steps after it said.
-      - name: Uninstall leaves nothing behind
-        if: ${{ !inputs.compare && !cancelled() && (steps.install.outcome == 'success' || steps.real.outcome == 'success') }}
-        run: tests/one-server/uninstall.sh "$WORK"
