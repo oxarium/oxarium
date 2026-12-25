@@ -208,8 +208,10 @@ overlay=$(echo "$listens" | sed -n 's/:8444$//p')
 [ -n "$overlay" ] && echo "$listens" | grep -qxF "$overlay:7433"
 PARTS
 }
+# Whether the machine runs what 0.1.0-rc.4 brought.
+since_rc4() { [ -z "${TO_VERSION:-}" ] || vm 'sudo grep -q ^DATA_IMAGE= /etc/oxarium/release.env'; }
 data_api() {
-  if [ -n "${TO_VERSION:-}" ] && ! vm 'sudo grep -q ^DATA_IMAGE= /etc/oxarium/release.env'; then
+  if ! since_rc4; then
     echo "$TO_VERSION has no Data API"
     return
   fi
@@ -375,7 +377,13 @@ upgrade() {
   result "so did the console, every sign-in and every request of a signed-in user" "$ok" "$(jq -c 'with_entries(select(.value.failed > 0))' "$out/probe.json")"
   py view state.json "$out/view-after.json" >/dev/null
   machine_view > "$out/machine-after.txt"
-  if cmp -s "$out/view-before.json" "$out/view-after.json" && cmp -s "$out/machine-before.txt" "$out/machine-after.txt"; then
+  if since_rc4; then
+    jq -e '.addresses | length == 3' "$out/view-after.json" >/dev/null && ok=true || ok=false
+    result "the project's apps are told their addresses from now on" "$ok" "$(jq -c '{addresses}' "$out/view-after.json")"
+  fi
+  if jq -ne --slurpfile a "$out/view-before.json" --slurpfile b "$out/view-after.json" \
+    '$a[0].project.id and ($a[0] | del(.addresses)) == ($b[0] | del(.addresses))' >/dev/null &&
+    cmp -s "$out/machine-before.txt" "$out/machine-after.txt"; then
     result "nothing else changed (the project, the settings, the units, what listens)" true
   else
     diff "$out/view-before.json" "$out/view-after.json" || true
@@ -394,9 +402,11 @@ grep platform-backup "$out/status-a.txt" || true
 
 # --- a bucket takes over from the backups on the server ------------------------------------------
 # As far as the control plane can tell: the times of the databases' backups and, in the platform's own storage,
-# those in the first 256 bytes of each file (the last four of them are a CRC-32 of the others).
+# those in the first 256 bytes of each file (the last four of them are a CRC-32 of the others). Without the
+# agent, which reports the true times as soon as the control plane is back, before that one looks at them.
 eight_days_later() {
   vm 'sudo sh -eus' <<'OLDER'
+systemctl stop oxarium-node
 if [ -d /var/lib/oxarium/storage/objects ]; then
   python3 -I -B -c '
 import pathlib, struct, time, zlib
@@ -418,7 +428,7 @@ systemctl restart oxarium-backend
 OLDER
 }
 takes_over() {
-  local start ok days=7 unit=oxarium-garage gone=0 left tries=1
+  local start ok days=7 unit=oxarium-garage gone=0 left=null
   ! at_address || days=3 unit=oxarium-storage
   status_says_what_is_held "$unit"
   start=$(now)
@@ -431,23 +441,24 @@ takes_over() {
     --output text | tr '\t' '\n' | grep _backup_stop_sentinel.json | cut -d/ -f2 | sort -u | wc -l)" = 2 ]
   vm 'sudo oxarium-install status' > "$out/status-bucket.txt" 2>&1 || true
   check "status says that a bucket took over" grep -Eq "^ +$unit +.*a bucket took over" "$out/status-bucket.txt"
-  # Eight days later. The agent reports the true times again within seconds, and the control plane looks as it
-  # starts: whichever is first.
-  ! at_address || tries=5
-  for _ in $(seq "$tries"); do
-    eight_days_later
-    for _ in 1 2 3 4 5 6; do
-      sleep 5
-      gone=$(vm "sudo journalctl -u oxarium-backend -o cat --no-pager | grep -c 'deleted what a bucket replaced on this server'" || true)
-      [ "${gone:-0}" = 0 ] || break 2
-    done
+  # The control plane looks as it starts. Garage's files keep their true age.
+  eight_days_later
+  for _ in 1 2 3 4 5 6; do
+    sleep 5
+    gone=$(vm "sudo journalctl -u oxarium-backend -o cat --no-pager | grep -c 'deleted what a bucket replaced on this server'" || true)
+    [ "${gone:-0}" = 0 ] || break
   done
+  ok=false
   if at_address; then
     left=$(vm 'sudo find /var/lib/oxarium/storage/objects /var/lib/oxarium/storage/parts -type f | wc -l')
-    check "a week after the last database's first backup in the bucket nothing is left on the server" [ "${gone:-0} $left" = "1 0" ]
+    [ "${gone:-0} $left" != "1 0" ] || ok=true
+    result "a week after the last database's first backup in the bucket nothing is left on the server" "$ok" \
+      "{\"deleted\": ${gone:-0}, \"files_left\": ${left:-null}}"
   else
-    check "nothing on the server is deleted before it is seven days old" [ "${gone:-0}" = 0 ]
+    [ "${gone:-0}" != 0 ] || ok=true
+    result "nothing on the server is deleted before it is seven days old" "$ok"
   fi
+  vm 'sudo systemctl start oxarium-node'
   py backup state.json "$(date +%s)" > "$out/database-backups-bucket.json" && ok=true || ok=false
   result "both databases go on in the bucket" "$ok"
 }
