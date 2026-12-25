@@ -174,6 +174,7 @@ await step(
 // The Data API, as the person who has just signed in.
 const titles = (answer) => (answer.data ?? []).map((row) => row.title).join();
 await step('the owner switches the Data API on', async () => owner('data-api', 'on'), () => true);
+const before = blocked.length;
 await step(
 	'the first answer: a new table is empty, and counted',
 	() =>
@@ -184,6 +185,9 @@ await step(
 		),
 	(a) => !a.error && a.count === 0 && a.data.length === 0
 );
+// The first project of a server can read "on" up to a second before anything answers for its Data API. Until then the
+// edge answers itself, without the headers that a browser wants: the step above has how long that took.
+blocked.push(...blocked.splice(before).filter((line) => !line.includes('/rest/v1/')));
 await step(
 	'insert a row: it comes back, and it is hers',
 	() => data('insert', (c) => c.from('tasks').insert({ title: 'milk' }).select()),
