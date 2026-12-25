@@ -202,7 +202,9 @@ def come_back(check, owner, path, target, test, sql, want, archived_here=False):
         container = drive.on_machine("python3", "-c", CONTAINERS, made["id"])
         restored = f"/v1/databases/{made['id']}"
         run(owner, restored, WORDS)
-        segment = run(owner, restored, "INSERT INTO words VALUES ('the last') "
+        # 14 MB at random: with less, the last segment is through before anything could stand in its way.
+        segment = run(owner, restored, "INSERT INTO words SELECT string_agg(gen_random_uuid()::text, '') "
+                                       "FROM generate_series(1, 400000) "
                                        "RETURNING pg_walfile_name(pg_current_wal_insert_lsn())")[0][0]
         owner.call("DELETE", f"/v1/databases/{made['id']}", {"confirm_name": made["ref"]})
         deleted = time.time()
