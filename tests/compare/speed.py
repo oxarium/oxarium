@@ -168,8 +168,24 @@ done''' + "'")
                         break
 
 
+# off: the databases' WAL goes nowhere, as on a server without a bucket; on: as installed. Files on the host.
+ARCHIVE = r"""set -e
+for f in $(find /var/lib -path '*/pg/conf/postgresql.conf'); do
+  sed -i '/# measure$/d' "$f"
+  [ "$1" = on ] || echo "archive_command = '/bin/true'  # measure" >> "$f"
+  echo "$1: $f"
+done
+for p in $(pgrep -x postgres); do
+  parent=$(awk '{print $4}' "/proc/$p/stat")
+  [ "$(cat "/proc/$parent/comm")" = postgres ] || kill -HUP "$p"
+done
+"""
+# The archivers' own CPU time and that of the commands they waited for, in clock ticks.
+ARCHIVER = """for p in $(pgrep -f '^postgres: .*archiver'); do awk '{print $14 + $15, $16 + $17}' "/proc/$p/stat"; done"""
+
+
 class Oxarium:
-    ways = ["edge"]
+    ways = ["edge", "no archive"]
 
     def __init__(self, state):
         self.state, self.machine = state, Machine(os.getcwd(), 2222)
@@ -188,11 +204,18 @@ class Oxarium:
         query = {"sql": statement, "read_only": False, "timeout_ms": 60_000}
         return self.console.call("POST", f"/v1/databases/{self.state['database']}/query", query)["rows"]
 
+    def switch(self, to):
+        print(self.machine.run(f"sudo sh -s {to}", ARCHIVE).strip(), flush=True)
+        time.sleep(5)
+        print("archive_command:", self.sql("SHOW archive_command"), flush=True)
+
     def enter(self, way):
-        pass
+        if way == "no archive":
+            self.switch("off")
 
     def leave(self, way):
-        pass
+        if way == "no archive":
+            self.switch("on")
 
     def renew(self):
         """A token that is good for the next measurements (it lives ten minutes)."""
@@ -364,10 +387,17 @@ def measured(system, call, clients, seconds):
         # Who answered more before does not pay for a longer table now.
         system.sql("TRUNCATE comments")
     url, headers = address(system, call)
+    def archiver():
+        lines = [line.split() for line in system.machine.run(ARCHIVER).splitlines()]
+        return [sum(int(cells[i]) for cells in lines) for i in (0, 1)]
+
+    archiver_before = archiver()
     before, parts_before = system.machine.busy()
     result = one.wrk(url, headers, clients, seconds, say=True, **extra)
     after, parts_after = system.machine.busy()
     count = max(result["ok"], 1)
+    own, commands = ((b - a) / 100 / count * 1e6 for a, b in zip(archiver_before, archiver()))
+    print(f"    archiver: {own:.0f} us an answer itself, {commands:.0f} us its commands", flush=True)
     parts = {name: round((used - parts_before.get(name, 0)) / count * 1e6) for name, used in parts_after.items()}
     return {**result, "cpu_us": round((after - before) / count * 1e6), "parts_us": {k: v for k, v in parts.items() if v > 0}}
 
@@ -425,11 +455,12 @@ def report(path):
         p50, p95, p99, cpu = (of(call, clients, way, key) for key in ("p50_ms", "p95_ms", "p99_ms", "cpu_us"))
         return f"{rate:,.0f} | {p50:.1f} | {p95:.1f} | {p99:.1f} | {cpu:,.0f}"
 
-    ways = {"edge": "Oxarium", "gateway": "Supabase", "alone": "Supabase, straight at the service"}
+    ways = {"edge": "Oxarium", "no archive": "Oxarium without its archive", "gateway": "Supabase",
+            "alone": "Supabase, straight at the service"}
     print(f"### The same calls, answered by Oxarium and by self-hosted Supabase\n\nMedian of {max((x['round'] for x in lines), default=0)} rounds. "
           "Answers per second, latency in ms, CPU time of the whole machine per answer in µs.\n")
     print("| Call | Clients | " + " | ".join(f"{name}: per s | p50 | p95 | p99 | CPU" for name in ways.values()) + " |")
-    print("| --- | ---: |" + " ---: |" * 15)
+    print("| --- | ---: |" + " ---: |" * 5 * len(ways))
     rows = {((AUTH + DATA).index(x["call"]), x["call"], x["clients"]) for x in lines}
     for _, call, clients in sorted(rows):
         print(f"| {call} | {clients} | " + " | ".join(cell(call, clients, way) for way in ways) + " |")
