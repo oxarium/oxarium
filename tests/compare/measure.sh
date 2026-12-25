@@ -82,6 +82,9 @@ rest() {
 }
 
 scp -q "${ssh_opts[@]}" -P 2222 "$repo/tests/compare/footprint.py" debian@127.0.0.1:footprint.py
+# The system's own work for apt takes two seconds of CPU at the full hour: it would fall into the window of one platform and
+# not into the next one's.
+vm 'sudo systemctl mask --now apt-listchanges.timer apt-daily.timer apt-daily-upgrade.timer || true' >/dev/null 2>&1
 # The tools the installs need on this side of the question are in every image of a hosting provider.
 vm 'command -v curl >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq curl; }' >/dev/null
 sleep 90
