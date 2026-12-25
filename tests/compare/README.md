@@ -48,14 +48,22 @@ The [compare-speed](../../.github/workflows/compare-speed.yml) workflow asks Oxa
 questions, with the requests that supabase-js sends (`speed.sh`, `speed.py`):
 
 1. Two virtual machines of the same size (4 GiB, 2 vCPUs) on one runner. Oxarium is installed on one, Supabase on
-   the other as its documentation says, with its defaults.
-2. They take turns: while one is measured, the other's processors are stopped. A slow minute of the runner meets both.
-3. Each call runs in a loop with 10, 60 and 600 clients (sign-in with 1 and 10), three rounds, 10 seconds each. The
-   report has answers per second, p50, p95, p99 and the processor time that the whole machine used for each answer.
+   the other as its documentation says, both with their defaults. What a machine flushes reaches the runner's disk, so a
+   commit costs what it costs.
+2. The calls are the sign-in service's (`getUser`, a refresh, a sign-in) and the Data API's: a row by its key, a page of
+   100, orders with their customers, an insert of one row and of 100, an update by key, a function. The tables hold the
+   same rows on both, under row level security, and before anything is measured both have to answer every one of these
+   calls alike, and to refuse another user's row alike.
+3. They take turns: while one is measured, the other's processors are stopped. A slow minute of the runner meets both.
+4. Each call runs in a loop with 10, 60 and 600 clients (sign-in with 1 and 10), three rounds, 10 seconds each. Before every
+   measurement of inserts the table is emptied and the database writes a checkpoint. The
+   report has answers per second, p50, p95, p99 and the processor time that the whole machine used for each answer,
+   also by service and container.
 
 Read it with two things in mind. Oxarium answers over HTTPS and Supabase's setup has no TLS of its own, so its lines leave
 that cost out. And Supabase is measured twice: through the gateway that its users call, and straight at its sign-in
-service with everything else but the database paused.
+service and at PostgREST, with everything else but the database paused. Oxarium's numbers are always those of the whole
+way: its edge, its Data API, its Postgres router and the project's database.
 
 ## Repeat it
 

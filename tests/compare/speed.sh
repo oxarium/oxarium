@@ -3,15 +3,16 @@
 # this runner, each stopped while the other is measured. speed.py says which calls and what is counted.
 #
 #   tests/compare/speed.sh WORKDIR REPO_ROOT
-#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR; ROUNDS, SECONDS_EACH (speed.py)
+#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR; ROUNDS, SECONDS_EACH, CALLS (speed.py)
 #
 # WORKDIR is Oxarium's machine with Oxarium installed (tests/one-server/gate.sh), WORKDIR/supabase the second
-# one, still fresh (tests/one-server/vm.sh with MACHINE=2).
+# one, still fresh (tests/one-server/vm.sh with MACHINE=2); both booted with DISK_CACHE=none, so that a commit of
+# either waits for a disk.
 set -euo pipefail
 work=${1:?usage: speed.sh WORKDIR REPO_ROOT}
 repo=${2:?usage: speed.sh WORKDIR REPO_ROOT}
 cd "$work"
-ssh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
+ssh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 # The commands are written here and run on the machine: expanding them on this side is meant.
 # shellcheck disable=SC2029
 vm() { ssh -i key -p 2222 "${ssh_opts[@]}" debian@127.0.0.1 "$@"; }
@@ -54,7 +55,13 @@ python3 -I -B "$repo/tests/compare/speed.py" run state.json supabase speed/speed
 python3 -I -B "$repo/tests/compare/speed.py" report speed/speed.jsonl > speed/speed.md || true
 {
   echo "Oxarium's machine:"; cat machine.txt; jq -c 'del(.images)' parts.json
+  echo "CPU caps of its containers (none: max): $(vm 'cat /sys/fs/cgroup/oxarium/*/cpu.max | sort | uniq -c' | tr -s ' \n' ' ')"
   echo "Supabase's machine:"; cat supabase/machine.txt
   other 'sudo docker ps --format "{{.Image}}"' | sort
-} > speed/machine.txt
+} > speed/machine.txt || true
+if [ "$status" != 0 ]; then
+  vm 'sudo sh -c "tail -n 80 /var/log/oxarium-node/*.log; journalctl --no-pager -n 120 -u oxarium-node;
+    journalctl --no-pager -n 4000 -u oxarium-backend | grep -v \"request completed\" | tail -n 120"' > services.log 2>&1 || true
+  other 'sudo docker logs --tail 80 supabase-rest; sudo docker logs --tail 80 supabase-db' > supabase/services.log 2>&1 || true
+fi
 exit "$status"

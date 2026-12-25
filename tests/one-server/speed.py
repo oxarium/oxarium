@@ -283,11 +283,13 @@ def cpu():
     return json.loads(machine("python3 -I -B /root/one-server/pss.py --cpu").stdout)
 
 
-def wrk(url, headers, clients, seconds, bodies=None, tokens=None, say=False):
+def wrk(url, headers, clients, seconds, bodies=None, tokens=None, say=False, paths=None, method=None):
     with tempfile.TemporaryDirectory() as d:  # 0700
         files = {"WRK_HEADERS": "".join(f"{k}: {v}\n" for k, v in headers.items())}
         if bodies:
             files["WRK_BODIES"] = "".join(f"{json.dumps(b)}\n" for b in bodies)
+        if paths:
+            files["WRK_PATHS"] = "".join(f"{p}\n" for p in paths)
         if tokens:
             files["WRK_TOKENS"] = "".join(f"{t}\n" for t in tokens)
         for name, text in files.items():
@@ -296,7 +298,8 @@ def wrk(url, headers, clients, seconds, bodies=None, tokens=None, say=False):
         done = subprocess.run(
             ["wrk", "-t", str(min(2, clients)), "-c", str(clients), "-d", f"{seconds}s", "--timeout", "10s",
              "-s", os.path.join(HERE, "speed.lua"), url],
-            env={**os.environ, **{name: os.path.join(d, name) for name in files}, **({"WRK_SAY": "1"} if say else {})},
+            env={**os.environ, **{name: os.path.join(d, name) for name in files}, **({"WRK_SAY": "1"} if say else {}),
+                 **({"WRK_METHOD": method} if method else {})},
             capture_output=True, text=True, timeout=seconds + 60,
         )
     line = next((x for x in done.stdout.splitlines() if x.startswith("RESULT ")), None)

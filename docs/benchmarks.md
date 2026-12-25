@@ -108,26 +108,69 @@ its version, and [the one of Oxarium](https://github.com/oxarium/oxarium/actions
 ### Sign-in calls, next to Supabase
 
 The same requests, as `supabase-js` sends them, to Oxarium and to self-hosted Supabase on two equal machines: Debian 13, 4 GB of memory, 2 vCPUs. They
-take turns on one runner, and the processors of the one that waits are stopped. Each cell is the median of three rounds of 10 seconds: answers per second,
-then the median and the 99th percentile of the latency in milliseconds. None was refused.
+take turns on one runner, and the processors of the one that waits are stopped. What a machine flushes reaches the runner's disk, so a commit costs what it
+costs. Each cell is the median of three rounds of 10 seconds: answers per second, then the median and the 99th percentile of the latency in milliseconds.
+None was refused.
 
 | | Clients | Oxarium | Supabase | Supabase without its gateway |
 | --- | ---: | ---: | ---: | ---: |
-| Who is this user? (`getUser`) | 10 | 2,361 · 4.1 / 7.1 | 911 · 10 / 29 | 1,352 · 7.1 / 17 |
-| | 60 | 2,355 · 25 / 31 | 910 · 62 / 151 | 1,355 · 42 / 94 |
-| | 600 | 2,161 · 270 / 287 | 875 · 623 / 1,518 | 1,294 · 427 / 1,029 |
-| Renew a session | 10 | 784 · 12 / 22 | 241 · 39 / 91 | 299 · 32 / 71 |
-| | 60 | 755 · 75 / 109 | 239 · 237 / 495 | 291 · 195 / 388 |
-| | 600 | 744 · 782 / 850 | 235 · 2,107 / 4,712 | 290 · 1,777 / 3,888 |
-| Sign in with a password | 1 | 53 · 19 / 22 | 13 · 78 / 98 | 13 · 76 / 87 |
-| | 10 | 101 · 98 / 123 | 23 · 401 / 809 | 25 · 381 / 696 |
+| Who is this user? (`getUser`) | 10 | 2,585 · 3.8 / 6.9 | 775 · 12 / 33 | 1,156 · 8.4 / 19 |
+| | 60 | 2,623 · 23 / 29 | 791 · 71 / 175 | 1,135 · 50 / 111 |
+| | 600 | 2,280 · 251 / 315 | 753 · 714 / 1,795 | 1,100 · 498 / 1,213 |
+| Renew a session | 10 | 813 · 12 / 21 | 200 · 46 / 119 | 243 · 39 / 93 |
+| | 60 | 792 · 73 / 104 | 195 · 291 / 617 | 233 · 244 / 484 |
+| | 600 | 760 · 762 / 834 | 189 · 2,517 / 5,653 | 232 · 2,161 / 4,810 |
+| Sign in with a password | 1 | 54 · 18 / 22 | 13 · 72 / 116 | 14 · 71 / 82 |
+| | 10 | 102 · 96 / 123 | 24 · 393 / 709 | 26 · 359 / 648 |
 
 Oxarium answers over HTTPS here. Supabase's setup has no TLS of its own, so its numbers leave that cost out. The last column goes straight to its
 sign-in service, with everything but the database paused. A password sign-in is mostly the check of one hash, Argon2id (7 MiB, five passes) here and bcrypt
 (cost 10) there: that line compares two choices more than two programs.
 
-Measured on 24 December 2026 with Supabase Auth 2.200.0 and the parts of v0.1.0-rc.2, the node agent a few commits older. [How it is
-measured](../tests/compare/README.md#by-speed-against-self-hosted-supabase), [the run](https://github.com/oxarium/oxarium/actions/runs/51566584584).
+### Data calls, next to Supabase
+
+The calls that `supabase-js` makes to a project's tables, from the same run: as one signed-in person, under row level security, on the same rows on both
+machines (100,000 orders, 1,000 of them that person's). Before anything is measured, both have to give the same answers.
+
+| | Clients | Oxarium | Supabase | Supabase without its gateway |
+| --- | ---: | ---: | ---: | ---: |
+| One order by its id | 10 | 2,815 · 3.5 / 5.7 | 1,341 · 7.0 / 18 | 1,954 · 4.9 / 11 |
+| | 60 | 2,733 · 21 / 27 | 1,167 · 48 / 101 | 1,736 · 33 / 57 |
+| | 600 | 2,393 · 242 / 290 | 1,159 · 501 / 729 | 1,651 · 354 / 605 |
+| The 100 newest orders | 10 | 1,900 · 5.1 / 8.9 | 980 · 9.7 / 22 | 1,343 · 7.2 / 15 |
+| | 60 | 1,859 · 32 / 37 | 893 · 62 / 247 | 1,176 · 50 / 131 |
+| | 600 | 1,724 · 335 / 366 | 838 · 670 / 1,225 | 1,152 · 505 / 973 |
+| The 20 newest, each with its customer | 10 | 2,209 · 4.4 / 7.7 | 943 · 10 / 23 | 1,287 · 7.5 / 15 |
+| | 60 | 2,171 · 27 / 32 | 854 · 65 / 266 | 1,134 · 51 / 181 |
+| | 600 | 2,051 · 282 / 299 | 804 · 693 / 1,712 | 1,098 · 526 / 946 |
+| Insert a row | 10 | 1,775 · 5.5 / 9.3 | 1,201 · 7.9 / 19 | 1,738 · 5.6 / 12 |
+| | 60 | 1,730 · 34 / 44 | 1,062 · 51 / 226 | 1,562 · 36 / 151 |
+| | 600 | 1,651 · 351 / 383 | 990 · 567 / 1,270 | 1,399 · 416 / 864 |
+| Insert 100 rows at once | 10 | 1,018 · 9.3 / 18 | 656 · 14 / 37 | 838 · 12 / 24 |
+| | 60 | 1,000 · 59 / 82 | 608 · 86 / 464 | 763 · 69 / 370 |
+| | 600 | 952 · 604 / 664 | 543 · 811 / 4,893 | 671 · 702 / 4,302 |
+| Change a row by its id | 10 | 1,706 · 5.7 / 9.2 | 1,141 · 8.2 / 20 | 1,650 · 5.8 / 12 |
+| | 60 | 1,660 · 35 / 53 | 1,037 · 53 / 238 | 1,463 · 39 / 171 |
+| | 600 | 1,620 · 354 / 398 | 945 · 600 / 1,308 | 1,341 · 429 / 752 |
+| Call a function | 10 | 2,690 · 3.6 / 6.1 | 1,300 · 7.2 / 18 | 1,936 · 5.0 / 10 |
+| | 60 | 2,658 · 22 / 27 | 1,193 · 46 / 181 | 1,761 · 33 / 79 |
+| | 600 | 2,493 · 232 / 254 | 1,117 · 503 / 795 | 1,607 · 363 / 514 |
+
+Oxarium's numbers are those of the whole way: HTTPS at its edge, its Data API, its Postgres router, the project's database. The last column goes straight to
+PostgREST, with everything but the database paused. With 60 clients, one order by its id takes 0.70 ms of the whole server's processor time here and 1.62 ms
+there, 1.04 ms without the gateway.
+
+Oxarium's numbers include its backup: every change of a project's database is archived, compressed and encrypted, in this test to a store on the same
+server, in pieces of 4 MB of its log. Supabase's setup keeps no archive. Before each run of inserts the table was emptied and a checkpoint was taken on both.
+
+Oxarium is not ahead everywhere. One inserted or changed row with 10 clients is a draw: PostgREST alone was 2 to 3% slower here, and 8 to 11% faster in
+[an earlier run](https://github.com/oxarium/oxarium/actions/runs/51714802795) of an earlier build. On a slow disk Oxarium falls behind with 100 rows at
+once: in [another run](https://github.com/oxarium/oxarium/actions/runs/51773985146), whose machine answered with long pauses, 10 clients made 452 such
+inserts per second on Oxarium, 681 on Supabase and 913 on PostgREST alone. The archive goes to the same disk as the database, which is probably why.
+
+Both tables were measured on 25 December 2026 with Supabase Auth 2.200.0, PostgREST 14.18 and Postgres 17.6 there, and Oxarium as built that day on the way to
+v0.1.0-rc.4 (backend [`49a4fc4`](https://github.com/oxarium/backend/commit/49a4fc4d1f69e2937f0c862bbd68b59e2884e2e0)), with Postgres 18.7. [How it is
+measured](../tests/compare/README.md#by-speed-against-self-hosted-supabase), [the run](https://github.com/oxarium/oxarium/actions/runs/51774113650).
 
 ## Installing
 

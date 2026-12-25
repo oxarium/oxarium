@@ -17,6 +17,9 @@
 # 80 and 443 too. The machine has it itself, as on most providers, or with NAT=1 only a private one behind it
 # (10.0.2.15), as on AWS. The runner stays 10.0.2.2 for the machine in both.
 #
+# DISK_CACHE=none lets what the machine flushes reach the runner's disk, as a server's does: for a measurement of
+# writes. Otherwise a flush costs nothing (QEMU's `unsafe`), and the run is shorter.
+#
 # MACHINE=2 boots a second machine beside the first on the same runner: its SSH is on 127.0.0.1:2223, its
 # second network card on 10.9.1.0/24, and nothing else of it is forwarded.
 # AGAIN=1 boots the disk that WORKDIR holds already (a machine that was killed comes back as it was).
@@ -133,7 +136,8 @@ if [ -n "${SPEED_NET:-}${SCAN_NET:-}" ]; then
   echo "a second network card, vhost $vhost"
 fi
 # A comparison with a database larger than its memory reads the disk: then the runner must not keep it in its own.
-cache=unsafe
+cache=${DISK_CACHE:-unsafe}
+[[ "$cache" =~ ^(unsafe|none)$ ]] || { echo "DISK_CACHE is not none or unsafe" >&2; exit 1; }
 if jq -e '(.database_scale // 0) > 10' <<<"${COMPARE:-null}" >/dev/null 2>&1; then cache=none; fi
 qemu-system-x86_64 -name one-server -machine q35,accel=kvm -cpu host -smp "${CPUS:-2}" -m "${MEMORY_MB:-1024}" \
   -drive "file=disk.qcow2,if=virtio,cache=$cache" -drive file=seed.iso,if=virtio,media=cdrom \

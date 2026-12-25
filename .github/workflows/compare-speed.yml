@@ -13,6 +13,9 @@ on:
         description: Seconds of each measurement
         required: false
         default: "10"
+      calls:
+        description: 'The calls to measure, with a space between them (empty = all; tests/compare/speed.py names them)'
+        required: false
       backend_run:
         description: Run id of oxarium/backend's release dry run (empty = newest successful on main)
         required: false
@@ -28,8 +31,6 @@ on:
       dashboard_run:
         description: Run id of oxarium/dashboard's release dry run (empty = newest successful on main)
         required: false
-  push:
-    branches: ['bench/supabase*']
 
 permissions:
   contents: read
@@ -46,8 +47,11 @@ jobs:
       MEMORY_MB: "4096"   # what Supabase's documentation asks for
       CPUS: "2"
       SPEED_NET: "1"
+      # What a machine flushes has to reach the runner's disk: half of the calls write.
+      DISK_CACHE: none
       ROUNDS: ${{ inputs.rounds || '3' }}
       SECONDS_EACH: ${{ inputs.seconds || '10' }}
+      CALLS: ${{ inputs.calls }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -59,6 +63,7 @@ jobs:
         run: |
           for id in $RUNS; do [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::not a run id: $id"; exit 1; }; done
           [[ "$ROUNDS" =~ ^[1-9]$ && "$SECONDS_EACH" =~ ^[1-9][0-9]?$ ]] || { echo "::error::rounds or seconds"; exit 1; }
+          [[ "$CALLS" =~ ^[a-z0-9\ ]*$ ]] || { echo "::error::calls"; exit 1; }
           echo "WORK=$RUNNER_TEMP/speed" >> "$GITHUB_ENV"
           df -h / | tail -n 1
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet
@@ -103,3 +108,4 @@ jobs:
             ${{ runner.temp }}/speed/install.log
             ${{ runner.temp }}/speed/services.log
             ${{ runner.temp }}/speed/supabase/install.log
+            ${{ runner.temp }}/speed/supabase/services.log
