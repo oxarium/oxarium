@@ -126,7 +126,7 @@ Memory and CPU are [measured](docs/benchmarks.md#next-to-other-platforms), three
 
 - **27 attacks** on the two routers in every build, while a normal client must still get every answer ([HTTP](https://github.com/oxarium/http-router/actions/workflows/ci.yml), [Postgres](https://github.com/oxarium/router/actions/workflows/ci.yml))
 - **88,254 requests** in three minutes on a 1 GB server, none failed ([runs](https://github.com/oxarium/oxarium/actions/workflows/one-server.yml))
-- **0 failed requests** during an upgrade and a rollback
+- **No downtime** during an upgrade or a rollback ([measured](docs/benchmarks.md#changes-without-interruption))
 - **3 seconds** to bring a small database back to a chosen moment
 - **No `unsafe`** in our Rust code: the compiler refuses it
 
