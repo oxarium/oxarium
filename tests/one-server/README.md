@@ -323,6 +323,16 @@ The input `trouble` also names what is not right on the server, one word or more
 - `nftables`: instead of ufw, an `/etc/nftables.conf` whose chains drop what they do not name. After the install it is
   reloaded, which begins with `flush ruleset` and deletes the platform's rules too: they have to be back at once.
 
+And one word for what comes later on every server that was installed without a domain:
+
+- `move`: after all of the above `oxarium-install domain` gives the server a domain, in place, and then the names
+  back that it had (`move.py`; `names.py` is the DNS meanwhile). Names that lead nowhere or to another server are refused
+  before anything changes; when the control plane does not take the new ones, the names before come back by themselves.
+  Then for real, typed in a terminal, with people at the old names all the while: the console, every sign-in, a
+  signed-in user and the app may not miss one answer. Afterwards the certificates of the new names, sessions and
+  tokens from before, an app from the server's own registry and one with a database have to work at the new names;
+  a page opened at an old name leads to the new one, and what programs call there is answered as before.
+
 ## Comparing by speed
 
 With the input `compare` the run measures no memory phases. It compares variants of the installed
