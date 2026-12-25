@@ -20,6 +20,9 @@
 # DISK_CACHE=none lets what the machine flushes reach the runner's disk, as a server's does: for a measurement of
 # writes. Otherwise a flush costs nothing (QEMU's `unsafe`), and the run is shorter.
 #
+# SECOND_DISK_GB gives it a second, empty disk of that size (/dev/disk/by-id/virtio-second), for a measurement that
+# keeps something away from the first.
+#
 # MACHINE=2 boots a second machine beside the first on the same runner: its SSH is on 127.0.0.1:2223, its
 # second network card on 10.9.1.0/24, and nothing else of it is forwarded.
 # AGAIN=1 boots the disk that WORKDIR holds already (a machine that was killed comes back as it was).
@@ -138,8 +141,13 @@ fi
 cache=${DISK_CACHE:-unsafe}
 [[ "$cache" =~ ^(unsafe|none)$ ]] || { echo "DISK_CACHE is not none or unsafe" >&2; exit 1; }
 if jq -e '(.database_scale // 0) > 10' <<<"${COMPARE:-null}" >/dev/null 2>&1; then cache=none; fi
+disks=()
+if [ -n "${SECOND_DISK_GB:-}" ]; then
+  [ -f second.qcow2 ] || qemu-img create -q -f qcow2 second.qcow2 "${SECOND_DISK_GB}G"
+  disks=(-drive "file=second.qcow2,if=none,id=second,cache=$cache" -device virtio-blk-pci,drive=second,serial=second)
+fi
 qemu-system-x86_64 -name one-server -machine q35,accel=kvm -cpu host -smp "${CPUS:-2}" -m "${MEMORY_MB:-1024}" \
-  -drive "file=disk.qcow2,if=virtio,cache=$cache" -drive file=seed.iso,if=virtio,media=cdrom \
+  -drive "file=disk.qcow2,if=virtio,cache=$cache" -drive file=seed.iso,if=virtio,media=cdrom "${disks[@]}" \
   -netdev "user,id=n0,$net$forwards" \
   -device "virtio-net-pci,netdev=n0${NET_MTU:+,host_mtu=$NET_MTU}" "${second[@]}" -display none -serial file:console.log -monitor none \
   -qmp unix:qmp.sock,server=on,wait=off -daemonize -pidfile qemu.pid
