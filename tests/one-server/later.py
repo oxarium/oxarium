@@ -2,7 +2,8 @@
 """A server that keeps its backups itself, and the bucket that takes over from it later.
 
   later.py STATE.json RESULTS.jsonl OXA
-        after an install with only Enter (real.sh): what `here` below looks at; then `oxa settings storage`
+        after an install with only Enter (real.sh): what `here` below looks at; a backup as a file and the
+        workspace's export, whose links have to open from outside the server; then `oxa settings storage`
         (OXA, the command-line tool) typed in a terminal as on the operator's laptop; then, with nothing
         else done, what the server does by itself. Exits 0 when it got to its end, whatever the checks say.
   later.py here STATE.json RESULTS.jsonl SINCE WHEN
@@ -83,6 +84,44 @@ def on_this_server(check, owner, state, databases, since, when):
     check.note(f"the platform backs itself up there too{when}",
                platform["state"] == "ok" and (newest["object"] or "").startswith("platform/"),
                f"{platform['state']}, {newest.get('object')}")
+
+
+def opened(url):
+    """The file behind a link, as somebody's browser gets it: from outside the server, without a session."""
+    with drive.Client().opener.open(url, timeout=300) as answer:
+        return answer.read()
+
+
+def files_for_people(check, owner, state, path):
+    """A backup as a file, and all of the workspace's data to take away. Gives the links that it got (they
+    open the files, so they are in no result)."""
+    begin, links = time.time(), []
+    newest = owner.call("GET", f"{path}/backups")["data"][0]["name"]
+    asked = owner.call("POST", f"{path}/backups/{newest}/download", {})["id"]
+
+    def dumped():
+        now = owner.call("GET", f"{path}/downloads/{asked}")
+        if now["status"] != "ready":
+            return False, f"{now['status']} {now['error']}"
+        file = opened(now["url"])
+        links.append(now["url"])
+        return file.startswith(b"PGDMP") and len(file) == now["size_bytes"], f"{len(file)} of {now['size_bytes']} bytes"
+
+    check.until("a backup as a file: its link opens from outside the server", begin, 420, dumped)
+    begin, exports = time.time(), f"/v1/workspaces/{state['workspace']}/exports"
+    owner.call("POST", exports)
+
+    def exported():
+        now = owner.call("GET", exports)["data"][0]
+        if now["status"] != "ready":
+            return False, f"{now['status']} {now['error']}"
+        dumps = {file["name"]: opened(file["url"]) if file["url"] else file["error"].encode() for file in now["files"]}
+        about = json.loads(dumps.pop("workspace.json"))
+        whole = len(dumps) >= 2 and all(dump.startswith(b"PGDMP") for dump in dumps.values())
+        return whole and about["format"].startswith("oxarium.workspace-export."), {n: len(d) for n, d in dumps.items()}
+
+    check.until("the workspace's export: each of its files opens from outside the server", begin, 900, exported)
+    return links
 
 
 def set_bucket(check, oxa, secret):
@@ -206,6 +245,7 @@ def main():
     owner = the_owner(state)
     databases = its_databases(owner, state)
     on_this_server(check, owner, state, databases, 0, ", without a bucket")
+    links = files_for_people(check, owner, state, databases["project"])
     changed = machine_now()
     if not set_bucket(check, os.path.abspath(oxa), state["totp_secret"]):
         return
@@ -223,6 +263,9 @@ def main():
         check.until(f"the {kind}'s database has its first backup in the bucket, is healthy and goes back 7 days now",
                     since, 420, lambda path=path: healthy(owner, path, changed, 7))
     in_the_logs(check, owner, state, word, spoken, ", soon after the bucket came")
+    if links:
+        check.until("a link to a file from before the bucket came still opens", since, 60,
+                    lambda: (opened(links[-1]).startswith(b"PGDMP"), "opened"))
     restore(check, owner, databases["project"])
 
     def platform():

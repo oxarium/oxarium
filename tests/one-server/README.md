@@ -298,11 +298,13 @@ After an install with only Enter the server keeps its backups itself, and a buck
 Before it, with nothing done: the settings say that the backups are on this server and go back 3 days, both
 databases have a first backup and are healthy, a line that the app prints is in the console's logs, the database
 comes back in a preview as it was at a moment (what was written before it is there, what came after is not), and
-the platform backs itself up there too. Then `oxa settings storage`, typed in a terminal on the runner, stores a
-bucket (Garage on the runner, as in `tests/recover`), and nobody does anything else: both databases have to have a
-first backup there, be healthy and go back 7 days, a line that the app prints has to show in the console's logs, a
-row written now has to be in a preview restored from a full backup, and the platform has to back itself up. The
-summary has the seconds of each.
+the platform backs itself up there too. Nobody outside reaches that storage, so the links to files lead through the
+console: a backup as a file and each file of the workspace's export are opened from the runner. Then
+`oxa settings storage`, typed in a terminal on the runner, stores a bucket (Garage on the runner, as in
+`tests/recover`), and nobody does anything else: both databases have to have a first backup there, be healthy and go
+back 7 days, a line that the app prints has to show in the console's logs, a row written now has to be in a preview
+restored from a full backup, the platform has to back itself up, and a link from before the bucket came still opens
+its file. The summary has the seconds of each.
 
 With the input `published`, a version, the machine installs that release from GitHub by the line of its page, and pulls its
 images from GHCR without a login, as everybody does. Only the certificates still come from Pebble.
