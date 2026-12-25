@@ -33,9 +33,14 @@ while read -r run; do
   mapfile -t found < <(compgen -G "$glob" || true)
   [ "${#found[@]}" -eq 1 ] || { echo "expected one binary for $glob, found ${#found[@]}" >&2; exit 1; }
   scp -q -i key -P 2222 "${ssh_opts[@]}" "${found[0]}" debian@127.0.0.1:/tmp/variant
-  vm "sudo install -D -m 0755 /tmp/variant /opt/oxarium-speed/$run/oxarium-backend && rm /tmp/variant"
+  # ssh reads its standard input, which is this loop's list: the next variant's run would be gone.
+  vm "sudo install -D -m 0755 /tmp/variant /opt/oxarium-speed/$run/oxarium-backend && rm /tmp/variant" </dev/null
   echo "$run: $(basename "${found[0]}"), $(stat -c %s "${found[0]}") bytes"
 done < <(jq -r '.variants[].backend // empty' speed/compare.json | sort -u)
+for run in $(jq -r '.variants[].backend // empty' speed/compare.json); do
+  vm "test -x /opt/oxarium-speed/$run/oxarium-backend" ||
+    { echo "the machine has no program from run $run" >&2; exit 1; }
+done
 
 scp -q -i key -P 2222 "${ssh_opts[@]}" "$here/pss.py" debian@127.0.0.1:/tmp/pss.py
 vm 'sudo install -m 0755 /tmp/pss.py /root/one-server/pss.py'

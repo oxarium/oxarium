@@ -193,6 +193,12 @@ def settled(name):
     raise RuntimeError(f"{name}: the agent's containers keep changing")
 
 
+def journal():
+    """What the control plane's unit said last: why a variant did not start is only there."""
+    last = "journalctl --no-pager -n 400 -u oxarium-backend | grep -v 'request completed' | tail -n 60"
+    print(f"--- the control plane's journal\n{machine(last, check=False).stdout}---", flush=True)
+
+
 def switch(variant):
     """The machine runs this variant from here on: its binary, its settings, its Postgres."""
     table_empties()  # a full table drops the first connection to the new control plane too
@@ -402,7 +408,11 @@ def run(state_path, compare_path, out_path):
             for variant in c["variants"][first:] + c["variants"][:first]:
                 if "connect" in wanted:
                     table_empties()
-                switch(variant)
+                try:
+                    switch(variant)
+                except Exception:
+                    journal()
+                    raise
                 token = person.fresh() if person else None
                 for workload in variant.get("workloads", c["workloads"]):
                     # Connections open, caches filled: a large database's takes a while.
