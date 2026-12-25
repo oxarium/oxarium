@@ -61,7 +61,11 @@ keep_log() { # once: what the services wrote goes into the artifact, without a s
   server_log real/server.log
   python3 -I -B "$here/check.py" secrets real/server.log "$results" || true
 }
-trap keep_log EXIT
+own_resolver() { # with `move`: the runner asks its own DNS again. names.py ends with the job, and GitHub never hears how a job
+  # ended whose runner finds no names any more.
+  if [ -L /etc/resolv.conf.own ] || [ -e /etc/resolv.conf.own ]; then sudo mv -f /etc/resolv.conf.own /etc/resolv.conf; fi
+}
+trap 'own_resolver || true; keep_log' EXIT
 new_password
 version="" site="" url=""   # set by serve_release or published
 if [ -n "${PUBLISHED:-}" ]; then published "$PUBLISHED"; else serve_release "$repo"; fi
@@ -498,7 +502,7 @@ if has move; then
   echo "== a domain for the installed server"
   moved=moved.test at=${PUBLIC_ADDRESS:-$edge}
   python3 -I -B "$here/names.py" "$moved=$at" "$DOMAIN=$at" elsewhere.test=192.0.2.7 > real/names.log 2>&1 &
-  sudo rm -f /etc/resolv.conf   # a link to the file of the runner's own resolver
+  sudo mv /etc/resolv.conf /etc/resolv.conf.own   # a link to the file of the runner's own resolver
   echo "nameserver 127.0.0.55" | sudo tee /etc/resolv.conf >/dev/null
   for _ in $(seq 1 20); do vm "getent ahostsv4 any.apps.$moved" | grep -q "^$at " && break; sleep 1; done
   vm "getent ahostsv4 any.apps.$moved" | grep -q "^$at " || { echo "::error::the machine does not see the names of $moved"; cat real/names.log; exit 1; }
@@ -525,6 +529,7 @@ if has move; then
   app=$app_before api=$api_before
   move back "$moved"
   checks "back at the names it had"
+  own_resolver
 fi
 keep_log
 

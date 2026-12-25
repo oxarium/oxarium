@@ -7,7 +7,8 @@
 set -euo pipefail
 work=${1:?usage: uninstall.sh WORKDIR}
 cd "$work"
-ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR
+  -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 vm() { ssh "${ssh_opts[@]}" debian@127.0.0.1 "$@"; }
 
 if [ "$(cat idle-stop.txt)" != 0 ]; then
@@ -18,7 +19,18 @@ if [ "$(cat idle-stop.txt)" != 0 ]; then
 fi
 echo "containerd is $(vm 'systemctl is-active containerd' || true); its containers: $(vm "pgrep -c -f 'containerd-shim|runsc-sandbox'" || true) processes"
 
-vm 'sudo sh /root/one-server/install.sh uninstall --purge --yes' 2>&1 | tail -5
+# It takes about ten seconds. One that hangs says here what it waits for.
+started=$SECONDS code=0
+timeout 600 ssh "${ssh_opts[@]}" debian@127.0.0.1 'sudo sh /root/one-server/install.sh uninstall --purge --yes' > uninstall.log 2>&1 || code=$?
+tail -5 uninstall.log
+echo "the uninstall ended with $code after $((SECONDS - started)) s"
+if [ "$code" != 0 ]; then
+  echo "::error::the uninstall failed, or did not end within ten minutes"
+  cat uninstall.log
+  timeout 60 ssh "${ssh_opts[@]}" debian@127.0.0.1 'ps -eo pid,ppid,etimes,stat,wchan:24,args --sort=-etimes | tail -n 40' || true
+  tail -n 20 console.log || true
+  exit 1
+fi
 
 # Everything on the machine that would be ours. Each line printed is something left behind.
 vm 'sudo sh -s' <<'LEFT' > left.txt
