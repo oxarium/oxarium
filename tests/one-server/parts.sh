@@ -26,6 +26,9 @@ work=${1:?usage: parts.sh WORKDIR}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 mkdir -p "$work/parts"
 cd "$work"
+# A download that is refused is asked for again, waiting twice as long each time, for a quarter of an hour: GitHub
+# answers 503 for a few minutes now and then, and that says nothing about the release.
+get() { curl -fsSL --retry 10 --retry-max-time 900 --retry-all-errors "$@"; }
 
 # The registry image is pinned by digest. It listens on the loopback only.
 REGISTRY_IMAGE=registry:3@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
@@ -34,12 +37,12 @@ if [ -n "${PUBLISHED:-}" ]; then
   # Each part of a release may have a version of its own.
   cli=$(sed -n 's/^cli=//p' "$here/../../release/components/$PUBLISHED" 2>/dev/null || true)
   cli=${cli:-$PUBLISHED}
-  curl -fsSL --retry 5 --retry-all-errors "https://github.com/oxarium/cli/releases/download/v$cli/install.sh" |
+  get "https://github.com/oxarium/cli/releases/download/v$cli/install.sh" |
     OXA_INSTALL_DIR="$PWD/parts/cli" sh
   mv parts/cli/oxa "parts/cli/oxa-$cli-x86_64-unknown-linux-musl"
   mkdir -p dist
   for file in "oxarium-$PUBLISHED-linux-amd64.tar.gz" SHA256SUMS; do
-    curl -fsSL --retry 5 --retry-all-errors -o "dist/$file" \
+    get -o "dist/$file" \
       "https://github.com/oxarium/oxarium/releases/download/v$PUBLISHED/$file"
   done
   (cd dist && sha256sum -c --strict --ignore-missing SHA256SUMS)
@@ -102,7 +105,7 @@ image() { # name: build, push, print the digest reference as the machine sees it
 for bin in router http-router; do
   dir="images/$bin" exe="oxarium-$bin"
   mkdir -p "$dir"
-  curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/oxarium/$bin/$(commit "$bin")/Dockerfile" -o "$dir/Dockerfile.repo"
+  get "https://raw.githubusercontent.com/oxarium/$bin/$(commit "$bin")/Dockerfile" -o "$dir/Dockerfile.repo"
   install -m 0755 "$(one "parts/$bin/*/$exe-*-linux-amd64")" "$dir/$exe"
   cp "$(one "parts/$bin/*/LICENSE")" "$(one "parts/$bin/*/THIRD-PARTY-NOTICES.md")" "$dir/"
   # The last stage, unchanged but for where the binary comes from.
@@ -119,7 +122,7 @@ mapfile -t found < <(compgen -G 'parts/backend/*/oxa-data-*-linux-amd64' || true
 if [ "${#found[@]}" -eq 1 ]; then
   dir=images/oxa-data
   mkdir -p "$dir"
-  curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/oxarium/backend/$(commit backend)/data/Dockerfile" -o "$dir/Dockerfile.repo"
+  get "https://raw.githubusercontent.com/oxarium/backend/$(commit backend)/data/Dockerfile" -o "$dir/Dockerfile.repo"
   install -m 0755 "${found[0]}" "$dir/oxa-data"
   cp "$(one 'parts/backend/*/THIRD-PARTY-NOTICES-oxa-data.md')" "$dir/THIRD-PARTY-NOTICES.md"
   awk '/^FROM scratch/{f=1} f' "$dir/Dockerfile.repo" | sed 's#^COPY --from=builder /out/oxa-data /oxa-data$#COPY oxa-data /oxa-data#' > "$dir/Dockerfile"
@@ -135,7 +138,7 @@ git -C images/node-src checkout -q "$(commit node)"
 docker buildx build -q --platform linux/amd64 --load -t one-server/postgres images/node-src/images/postgres >/dev/null
 # make-release.sh takes the database roles from ../../../backend/scripts beside itself.
 mkdir -p images/backend/scripts
-curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/oxarium/backend/$(commit backend)/scripts/db-roles.sql" \
+get "https://raw.githubusercontent.com/oxarium/backend/$(commit backend)/scripts/db-roles.sql" \
   -o images/backend/scripts/db-roles.sql
 
 ROUTER=$(image router)

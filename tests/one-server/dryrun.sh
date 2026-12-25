@@ -16,7 +16,13 @@ read -r sha branch < <(gh run view "$id" -R "oxarium/$repo" --json headSha,headB
   --jq 'if (.headBranch == "main" or (.headBranch | test("'"$branches"'"))) and .event == "workflow_dispatch"
         and .conclusion == "success" then "\(.headSha) \(.headBranch)" else "- -" end')
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "oxarium/$repo run $id is not a successful dry run on main or ci/* (backend: profile/* too)" >&2; exit 1; }
-gh run download "$id" -R "oxarium/$repo" -D "$dir" >&2
+# GitHub's storage refuses a download now and then; what came of it before is taken away, or `gh` stops at it.
+for wait in 5 30 120 300 0; do
+  ! gh run download "$id" -R "oxarium/$repo" -D "$dir" >&2 || break
+  [ "$wait" -gt 0 ] || { echo "oxarium/$repo run $id: its files cannot be downloaded" >&2; exit 1; }
+  rm -rf -- "${dir:?}"
+  sleep "$wait"
+done
 while IFS= read -r sums; do
   (cd "$(dirname "$sums")" && sha256sum -c --quiet "$(basename "$sums")") >&2
 done < <(find "$dir" -name 'SHA256SUMS*' -type f)

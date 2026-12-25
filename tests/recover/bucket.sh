@@ -15,7 +15,7 @@ version=$(sed -n 's/^GARAGE_VERSION=//p' "$installer")
 sum=$(sed -n 's/^GARAGE_SHA256=//p' "$installer")
 [[ "$version" =~ ^[0-9.]+$ ]] && [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "no Garage version in $installer" >&2; exit 1; }
 mkdir -p bucket/meta bucket/data
-curl -fsSL --retry 3 -o bucket/garage "https://garagehq.deuxfleurs.fr/_releases/v$version/x86_64-unknown-linux-musl/garage"
+curl -fsSL --retry 10 --retry-max-time 900 --retry-all-errors -o bucket/garage "https://garagehq.deuxfleurs.fr/_releases/v$version/x86_64-unknown-linux-musl/garage"
 echo "$sum  bucket/garage" | sha256sum -c --quiet -
 chmod 0700 bucket/garage
 openssl rand -hex 32 > bucket/rpc_secret
