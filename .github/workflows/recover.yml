@@ -2,9 +2,10 @@
 # and a second one comes back from the bucket and the recovery key alone. Once for a server at a domain, which the
 # published release was installed on and which is upgraded to the release dry runs' build first (it makes its key and
 # its first platform backup on the way), and once for a server at its address, whose successor has another address
-# and then moves to a domain. Two machines on one runner, the bucket (Garage) on the runner too. A third job loses
-# nothing: a server that the published release was installed on without a bucket, where the databases stayed off, has to
-# have them after the upgrade. Its own workflow: one-server.yml has as many inputs as GitHub allows.
+# and then moves to a domain. Two machines on one runner, the bucket (Garage) on the runner too. Both again for a server
+# that kept its backups itself until a bucket took over. The fifth job loses
+# nothing: a server that the published release was installed on without a bucket, where the databases stayed off or had no
+# backups, has to have both after the upgrade. Its own workflow: one-server.yml has as many inputs as GitHub allows.
 name: recover
 
 on:
@@ -57,6 +58,17 @@ jobs:
             domain: 203-0-113-5.nip.io
             console: 203.0.113.5
             public_address: 203.0.113.5
+          - at: a domain, with its backups on it
+            name: here
+            domain: one-server.test
+            console: console.one-server.test
+            here: "1"
+          - at: its address, with its backups on it
+            name: here-address
+            domain: 203-0-113-5.nip.io
+            console: 203.0.113.5
+            public_address: 203.0.113.5
+            here: "1"
           - at: a domain without a bucket
             name: skipped
             domain: one-server.test
@@ -68,6 +80,7 @@ jobs:
       CONSOLE: ${{ matrix.console }}
       PUBLIC_ADDRESS: ${{ matrix.public_address }}
       SKIPPED: ${{ matrix.skipped }}
+      HERE: ${{ matrix.here }}
       ADMIN_EMAIL: owner@one-server.test
       MAIL_DIR: /run/oxarium-backend/mail
       FROM_VERSION: ${{ inputs.from_version || '0.1.0-rc.2' }}
