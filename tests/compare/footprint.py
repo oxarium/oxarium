@@ -8,7 +8,8 @@ same look is taken at the fresh machine and after an install, and the difference
           processes share is split between them, so the numbers add up. Grouped by container (its
           name) or by the systemd unit. Kernel threads have none; page cache that no process maps is not
           counted, because the kernel gives it back when somebody needs it.
-  cpu     seconds of CPU time that all processes and the kernel used since the machine started
+  cpu     seconds of CPU time that all processes and the kernel used since the machine started, and those of each
+          cgroup. What a unit that has ended used stays in its slice's number.
   disk    what the root file system holds, in KiB
 """
 import json
@@ -48,6 +49,22 @@ def group(pid, names):
     return re.sub(r"^session-\d+\.scope$", "ssh session", unit)
 
 
+def cpu_of_groups(names, root="/sys/fs/cgroup"):
+    """Seconds of CPU time of every slice, unit and container that is there now."""
+    used = {}
+    for path, below, _ in os.walk(root):
+        group = path.removeprefix(root) or "/"
+        # A service's own groups below it are in its number.
+        if group.endswith((".service", ".scope")) or group.count("/") > 3:
+            below.clear()
+        found = re.search(r"^usage_usec (\d+)", read(path + "/cpu.stat"), re.M)
+        if found:
+            container = re.search(r"([0-9a-f]{64})", group)
+            group = f"container {names[container.group(1)][0]}" if container and container.group(1) in names else group
+            used[group] = round(int(found.group(1)) / 1e6, 3)
+    return used
+
+
 def main():
     me, names, memory, count = os.getpid(), containers(), {}, {}
     stat = read("/proc/stat").splitlines()[0].split()[1:]
@@ -77,6 +94,7 @@ def main():
         "available_kib": info["MemAvailable"],
         "machine_kib": info["MemTotal"],
         "cpu_seconds": sum(ticks) / os.sysconf("SC_CLK_TCK"),
+        "cpu_groups": cpu_of_groups(names),
         "disk_kib": (disk.f_blocks - disk.f_bfree) * disk.f_frsize // 1024,
     }))
 

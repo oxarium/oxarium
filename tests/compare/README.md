@@ -19,7 +19,8 @@ Memory is the sum of **PSS** over all processes of the machine: a page that seve
 them, so the numbers add up, for one process as for thirty containers. The fresh machine's own use is taken off. Page
 cache that no process maps is not counted, because the kernel gives it back when somebody needs it.
 
-`footprint.py` does not know any platform: it is the same look for all of them.
+`footprint.py` does not know any platform: it is the same look for all of them. Each look also has the CPU time of every
+unit and container, and `units.txt` names what started and ended by itself after the restart: where the CPU at rest went.
 
 ## What to keep in mind
 

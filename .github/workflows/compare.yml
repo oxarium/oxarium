@@ -104,6 +104,7 @@ jobs:
             ${{ runner.temp }}/compare/result.json
             ${{ runner.temp }}/compare/install.log
             ${{ runner.temp }}/compare/after.txt
+            ${{ runner.temp }}/compare/units.txt
             ${{ runner.temp }}/compare/machine.txt
             ${{ runner.temp }}/compare/parts.json
 
