@@ -25,7 +25,7 @@ export EDGE
 vm 'sudo sh -s' > guest.log 2>&1 <<'GUEST' || { tail -n 40 guest.log >&2; exit 1; }
 set -eu
 apt-get update -qq
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends bpftrace strace
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends bpftrace
 disk=/dev/disk/by-id/virtio-second
 [ -b "$disk" ] || { echo "no second disk" >&2; exit 1; }
 # The one that is held down and counted (disk.py).

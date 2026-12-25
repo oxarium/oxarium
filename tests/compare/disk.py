@@ -13,10 +13,12 @@ The states, each measured in every round, one after the other:
               storage, which answers once it is on the disk
   off         the archive command is /bin/true, as on a server without a storage
   elsewhere   the storage's files are on a second disk that nobody holds down
-  unsynced    as installed, but the storage answers before its file is on the disk. Nobody should run this: the
-              difference to `archive` is what its waiting for the disk costs the others
   zeroed      as installed, with wal_init_zero = on (a new segment is written once before it is used)
   off-zeroed  `off` with wal_init_zero = on
+  new         as installed, but every segment of the log is a new one (wal_recycle = off), as in the first minutes of a
+              load that comes after a quiet time. In the states above the log has grown to the load's size before, and
+              its segments are used again
+  new-zeroed  `new` with wal_init_zero = on
 
 The calls are the comparison's (speed.py): one row, and 100 rows in one request, with 10 and with 60 clients, each in a
 loop with one request at a time. Before each measurement the archive catches up, the table is emptied and the database
@@ -45,7 +47,8 @@ _spec.loader.exec_module(speed)
 
 ROUNDS = int(os.environ.get("ROUNDS") or 3)
 SECONDS = int(os.environ.get("SECONDS_EACH") or 15)
-STATES = (os.environ.get("STATES") or "archive off elsewhere unsynced zeroed off-zeroed").split()
+KNOWN = "archive off elsewhere zeroed off-zeroed new new-zeroed".split()
+STATES = (os.environ.get("STATES") or " ".join(KNOWN)).split()
 CALLS = ["insert", "insert100"]
 CLIENTS = [10, 60]
 DISK = os.environ.get("DISK") or "free"
@@ -67,7 +70,7 @@ SETTINGS = FIND + r'''
 printf '%s\n' "track_wal_io_timing = on" "$@" > "$pg/data/postgresql.auto.conf"
 ask "SELECT pg_reload_conf()" >/dev/null
 sleep 1
-ask "SELECT name || ' = ' || current_setting(name) FROM pg_settings WHERE name IN ('archive_command', 'wal_init_zero', 'track_wal_io_timing') ORDER BY name" |
+ask "SELECT name || ' = ' || current_setting(name) FROM pg_settings WHERE name IN ('archive_command', 'wal_init_zero', 'wal_recycle', 'track_wal_io_timing') ORDER BY name" |
   sed 's/ = .*wal-g.*/ = wal-g/' | tr '\n' ' '
 '''
 
@@ -93,21 +96,15 @@ systemctl start oxarium-storage.socket
 findmnt -no SOURCE -T /var/lib/oxarium/storage
 '''
 
-# The storage's waiting for the disk is left out, by whoever traces it: it runs only while it is used, so a new process is
-# looked for again and again.
-UNSYNCED = r'''set -eu
-systemctl stop unsynced.service 2>/dev/null || true
-systemctl reset-failed unsynced.service 2>/dev/null || true
-[ "$1" = on ] || exit 0
-cat > /run/unsynced.sh <<'S'
-while :; do
-  pid=$(systemctl show -p MainPID --value oxarium-storage.service)
-  [ "$pid" = 0 ] || strace -f -qq -o /dev/null -e trace=fsync,fdatasync -e inject=fsync,fdatasync:retval=0 -p "$pid" || true
-  sleep 0.2
+# No segment of the log is left that was made before it is needed.
+USED_UP = FIND + r'''
+for _ in $(seq 1 20); do
+  left=$(ask "SELECT count(*) FROM pg_ls_waldir() WHERE name ~ '^[0-9A-F]{24}$' AND name > pg_walfile_name(pg_current_wal_lsn())")
+  [ "$left" != 0 ] || { echo used up; exit 0; }
+  ask "DO \$\$ BEGIN FOR i IN 1..$left LOOP PERFORM pg_logical_emit_message(false, 'next', ''); PERFORM pg_switch_wal(); END LOOP; END \$\$"
 done
-S
-# Nothing under /run may be started as a program.
-systemd-run --quiet --unit unsynced /bin/sh /run/unsynced.sh
+echo "$left segments of the log are left" >&2
+exit 1
 '''
 
 TRACE = r'''
@@ -221,11 +218,13 @@ def enter(machine, state):
         lines.append("archive_command = '/bin/true'")
     if state.endswith("zeroed"):
         lines.append("wal_init_zero = on")
+    if state.startswith("new"):
+        lines.append("wal_recycle = off")
     said = root(machine, SETTINGS.replace('"$@"', " ".join(f'"{line}"' for line in lines)))
     if state == "elsewhere":
         said += root(machine, MOVE, "elsewhere").strip()
-    if state == "unsynced":
-        root(machine, UNSYNCED, "on")
+    if state.startswith("new"):
+        said += root(machine, USED_UP).strip()
     print(f"{state}: {said}", flush=True)
 
 
@@ -233,10 +232,6 @@ def leave(machine, state):
     root(machine, CAUGHT_UP)
     if state == "elsewhere":
         root(machine, MOVE, "back")
-    if state == "unsynced":
-        root(machine, UNSYNCED, "off")
-        # What was not waited for is on the disk before anybody else is measured.
-        root(machine, "systemctl stop oxarium-storage.service; sync")
 
 
 def look(machine):
@@ -279,6 +274,22 @@ def traced(text, groups):
     return sums
 
 
+def grow(system):
+    """Lets the log have as many segments as the load fills between two checkpoints: then none is a new one."""
+    root(system.machine, SETTINGS.replace('"$@"', ""))
+    url, headers = speed.address(system, "insert100")
+    for turn in range(12):
+        before = look(system.machine)
+        speed.one.wrk(url, headers, 60, 12, say=True, **speed.SENT["insert100"])
+        made = less(look(system.machine), before)["wal"]["new_segments"]
+        system.sql("TRUNCATE comments")
+        system.checkpoint()
+        if not made:
+            print(f"the log has its size after {turn + 1} times", flush=True)
+            return
+    raise RuntimeError(f"the log still grows: {made} new segments")
+
+
 def one_cell(system, call, clients):
     machine = system.machine
     root(machine, CAUGHT_UP)
@@ -308,9 +319,8 @@ def one_cell(system, call, clients):
 
 
 def run(state_path, out_path):
-    known = {"archive", "off", "elsewhere", "unsynced", "zeroed", "off-zeroed"}
-    if not set(STATES) <= known:
-        raise SystemExit(f"no such state: {', '.join(sorted(set(STATES) - known))}")
+    if not set(STATES) <= set(KNOWN):
+        raise SystemExit(f"no such state: {', '.join(sorted(set(STATES) - set(KNOWN)))}")
     system = speed.Oxarium(json.load(open(state_path)))
     machine = system.machine
     # As the kernel's tracepoint numbers a disk: its major number 20 bits up.
@@ -323,11 +333,16 @@ def run(state_path, out_path):
         hold(machine, 0, 0)
         out.write(json.dumps({"disk": DISK, "free": free, "held": held, "settings": dict(system.sql(speed.SHOW))}) + "\n")
         print(f"the disk {DISK}: free {free}, held {held}", flush=True)
+        grown = False
         for turn in range(ROUNDS):
             # Each round begins with another state.
             shift = turn * 2 % len(STATES)
             for state in STATES[shift:] + STATES[:shift]:
                 root(machine, CAUGHT_UP)
+                if not grown and not state.startswith("new"):
+                    system.renew()
+                    grow(system)
+                grown = not state.startswith("new")
                 enter(machine, state)
                 try:
                     for call in CALLS:
