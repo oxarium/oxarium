@@ -170,6 +170,13 @@ done''' + "'")
 
 class Oxarium:
     ways = ["edge"]
+    # The console has no superuser, and a checkpoint needs one: it is asked for from inside the database's container.
+    CHECKPOINT = r'''for d in /sys/fs/cgroup/oxarium/*; do
+  p=$(find "$d" -name cgroup.procs -exec cat {} + | sort -n | sed -n 1p)
+  [ -n "$p" ] && [ "$(basename "$(readlink "/proc/$p/exe")")" = postgres ] || continue
+  nsenter --target "$p" --all --setuid 999 --setgid 999 /usr/lib/postgresql/18/bin/psql -h /var/lib/postgresql/run -U postgres \
+    -XqAt -v ON_ERROR_STOP=1 -c CHECKPOINT && echo written
+done'''
 
     def __init__(self, state):
         self.state, self.machine = state, Machine(os.getcwd(), 2222)
@@ -187,6 +194,10 @@ class Oxarium:
     def sql(self, statement):
         query = {"sql": statement, "read_only": False, "timeout_ms": 60_000}
         return self.console.call("POST", f"/v1/databases/{self.state['database']}/query", query)["rows"]
+
+    def checkpoint(self):
+        if "written" not in self.machine.run("sudo sh -s", self.CHECKPOINT):
+            raise RuntimeError("Oxarium's database did not write a checkpoint")
 
     def enter(self, way):
         pass
@@ -238,6 +249,10 @@ class Supabase:
         done = self.machine.run("sudo docker exec -i supabase-db psql -XqAt -F '\t' -v ON_ERROR_STOP=1 -U postgres", statement)
         return [line.split("\t") for line in done.splitlines()]
 
+    def checkpoint(self):
+        self.machine.run("sudo docker exec supabase-db psql -XqAt -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -c CHECKPOINT || "
+                         "sudo docker exec supabase-db psql -XqAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U supabase_admin -d postgres -c CHECKPOINT")
+
     def others(self):
         names = self.machine.run("sudo docker ps --format '{{.Names}}'").split()
         return " ".join(sorted(set(names) - set(self.KEPT)))
@@ -279,6 +294,7 @@ def prepare(system):
         system.sql(statement.replace(":user", str(subject(system.token))))
     if isinstance(system, Supabase):
         system.sql("NOTIFY pgrst, 'reload schema'")
+    system.checkpoint()
 
     def served():
         status, rows = ask(system, "GET", SELECTS["embed"])
@@ -361,8 +377,9 @@ def measured(system, call, clients, seconds):
         # Some to spare: wrk takes one to look at, and an answer that did not come brought none.
         extra = {"tokens": system.refresh_tokens(clients + clients // 5 + 10)}
     elif call in ("insert", "insert100"):
-        # Who answered more before does not pay for a longer table now.
+        # Who answered more before does not pay for a longer table now, and nobody for what the run before left to write.
         system.sql("TRUNCATE comments")
+        system.checkpoint()
     url, headers = address(system, call)
     before, parts_before = system.machine.busy()
     result = one.wrk(url, headers, clients, seconds, say=True, **extra)

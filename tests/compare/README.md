@@ -55,7 +55,8 @@ questions, with the requests that supabase-js sends (`speed.sh`, `speed.py`):
    same rows on both, under row level security, and before anything is measured both have to answer every one of these
    calls alike, and to refuse another user's row alike.
 3. They take turns: while one is measured, the other's processors are stopped. A slow minute of the runner meets both.
-4. Each call runs in a loop with 10, 60 and 600 clients (sign-in with 1 and 10), three rounds, 10 seconds each. The
+4. Each call runs in a loop with 10, 60 and 600 clients (sign-in with 1 and 10), three rounds, 10 seconds each. Before every
+   measurement of inserts the table is emptied and the database writes a checkpoint. The
    report has answers per second, p50, p95, p99 and the processor time that the whole machine used for each answer,
    also by service and container.
 
