@@ -132,7 +132,12 @@ LEFT
 
 server_log() { # file
   ssh "${ssh_opts[@]}" -o ConnectTimeout=10 debian@127.0.0.1 'sudo sh -s' > "$1" 2>&1 <<'LOG' || true
-journalctl --no-pager -o short-iso-precise -u 'oxarium-*' -u 'postgresql@*' -u containerd
+# Each start on its own: behind a journal that a cut-off machine left damaged, one question for all stops there.
+now=$(tr -d - < /proc/sys/kernel/random/boot_id)
+for boot in $(journalctl --no-pager --list-boots | awk -v now="$now" '$2 ~ /^[0-9a-f]+$/ && $2 != now { print $2 }') "$now"; do
+  echo "==> start $boot"
+  journalctl --no-pager -o short-iso-precise -b "$boot" -u 'oxarium-*' -u 'postgresql@*' -u containerd
+done
 for f in /var/log/oxarium-node/*.log; do
   [ ! -f "$f" ] || { echo "==> $f"; tail -n 5000 "$f"; }
 done
