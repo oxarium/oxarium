@@ -4,7 +4,7 @@
 Runs inside the measured machine as root and writes one JSON line per sample:
   python3 pss.py OUT.jsonl
 Stops on SIGTERM. (`--once` prints one sample, `--cpu` the CPU time that each service has used, how long its CPU cap
-held it back, and the machine's TCP counters.) The measure is PSS (`Pss:` of /proc/<pid>/smaps_rollup): a page shared by
+held it back, and the machine's TCP counters; `--net` everything the machine counts about connections.) The measure is PSS (`Pss:` of /proc/<pid>/smaps_rollup): a page shared by
 several processes is split between them, so the numbers of all groups add up to the machine's
 use. Each group is all the processes of one service, found by their cgroup and executable:
 
@@ -241,25 +241,84 @@ def page_out(me, exact):
         print(json.dumps({"service": g, "before_kib": before, "after_kib": pss_kib(pid), "ranges_refused": refused}))
 
 
+def counters(path, wanted):
+    """Counters of the kernel as `nstat` reads them: a line of names and a line of numbers for each of the groups."""
+    out, lines = {}, (read(path) or "").splitlines()
+    for names, values in zip(lines[::2], lines[1::2]):
+        if names.split(":", 1)[0] == wanted:
+            out.update(zip(names.split()[1:], map(int, values.split()[1:])))
+    return out
+
+
+def conntrack():
+    """What the firewall's table of connections has counted, all CPUs together (one line per CPU, in hex)."""
+    lines = (read("/proc/net/stat/nf_conntrack") or "").splitlines()
+    return {
+        name: sum(int(line.split()[i], 16) for line in lines[1:])
+        for i, name in enumerate(lines[0].split() if lines else [])
+        if name != "entries"  # the whole table's, said once for each CPU
+    }
+
+
 def tcp_counters():
     """What says that packets were lost or connections had to wait, since the machine started."""
     out = {}
-    for path, wanted in (("/proc/net/snmp", {"Tcp": ("RetransSegs", "OutSegs", "ActiveOpens")}),
-                         ("/proc/net/netstat", {"TcpExt": ("TCPTimeouts", "ListenDrops", "TCPMemoryPressures")})):
-        lines = (read(path) or "").splitlines()
-        for names, values in zip(lines[::2], lines[1::2]):
-            kind = names.split(":", 1)[0]
-            if kind in wanted:
-                found = dict(zip(names.split()[1:], values.split()[1:]))
-                out.update({f"tcp_{name}": int(found[name]) for name in wanted[kind] if name in found})
-    # The firewall's table of connections: what it had no room for. One line per CPU, in hex.
-    lines = (read("/proc/net/stat/nf_conntrack") or "").splitlines()
-    if lines:
-        names = lines[0].split()
-        for name in ("insert_failed", "drop", "early_drop"):
-            if name in names:
-                out[f"conntrack_{name}"] = sum(int(line.split()[names.index(name)], 16) for line in lines[1:])
+    for path, kind, wanted in (("/proc/net/snmp", "Tcp", ("RetransSegs", "OutSegs", "ActiveOpens")),
+                               ("/proc/net/netstat", "TcpExt", ("TCPTimeouts", "ListenDrops", "TCPMemoryPressures"))):
+        found = counters(path, kind)
+        out.update({f"tcp_{name}": found[name] for name in wanted if name in found})
+    # The firewall's table of connections: what it had no room for.
+    found = conntrack()
+    out.update({f"conntrack_{name}": found[name] for name in ("insert_failed", "drop", "early_drop") if name in found})
     return out
+
+
+STATES = ("ESTABLISHED", "SYN_SENT", "SYN_RECV", "FIN_WAIT1", "FIN_WAIT2", "TIME_WAIT", "CLOSE", "CLOSE_WAIT", "LAST_ACK",
+          "LISTEN", "CLOSING", "SYN_RECV")
+
+
+def http_router():
+    """What the HTTP router says of itself (`overloaded`: requests it refused since it started)."""
+    import socket  # not for the sampler, whose own memory is on the machine too
+
+    try:
+        with socket.create_connection(("127.0.0.1", 9480), timeout=5) as s:
+            s.sendall(b"GET /healthz HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")
+            answer = b"".join(iter(lambda: s.recv(65536), b""))
+        return json.loads(answer.split(b"\r\n\r\n", 1)[1])
+    except (OSError, ValueError, IndexError) as error:
+        return {"error": str(error)}
+
+
+def net():
+    """What the machine has counted about connections since it started, and how they stand now: the kernel's TCP
+    counters, the firewall's table of connections, the sockets (`edge`: those on 443, by state), packets
+    dropped at network cards, and the HTTP router's own word."""
+    edge = {}
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        for line in (read(path) or "").splitlines()[1:]:
+            _, local, _, state = line.split()[:4]
+            if local.endswith(":01BB"):
+                name = STATES[int(state, 16) - 1]
+                edge[name] = edge.get(name, 0) + 1
+    sockets = next((line.split()[1:] for line in (read("/proc/net/sockstat") or "").splitlines() if line.startswith("TCP:")), [])
+    dropped = {}
+    for line in (read("/proc/net/dev") or "").splitlines()[2:]:
+        card, _, numbers = line.partition(":")
+        received, sent = int(numbers.split()[3]), int(numbers.split()[11])
+        if received or sent:
+            dropped[card.strip()] = {"received": received, "sent": sent}
+    limit = "/proc/sys/net/netfilter/nf_conntrack_"
+    print(json.dumps({
+        "t": time.time(),
+        "tcp": {**counters("/proc/net/snmp", "Tcp"), **counters("/proc/net/netstat", "TcpExt")},
+        "conntrack": conntrack(),
+        "table": {name: int(read(limit + name) or 0) for name in ("count", "max")},
+        "sockets": dict(zip(sockets[::2], map(int, sockets[1::2]))),
+        "edge": edge,
+        "dropped": dropped,
+        "http_router": http_router(),
+    }))
 
 
 def cpu(me):
@@ -293,6 +352,8 @@ def main():
         return page_out(me, exact=sys.argv[2:] == ["--exact"])
     if sys.argv[1:] == ["--cpu"]:
         return cpu(me)
+    if sys.argv[1:] == ["--net"]:
+        return net()
     if sys.argv[1:] == ["--once"]:
         return print(json.dumps(sample(me)))
     signal.signal(signal.SIGTERM, stop)

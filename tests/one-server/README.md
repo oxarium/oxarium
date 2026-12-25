@@ -140,6 +140,15 @@ The Postgres router is never published outside the machine, so the load reaches 
 app. All traffic comes from one address, so in `load` the edge keeps only the first 60 analytics
 events a minute and drops the rest, as it does for any visitor.
 
+**No request may fail**, in any phase: one of a hundred thousand is somebody's page that did not come. Each
+that does is in the summary with its times and its error, and the run ends red. While a request waits longer
+than 5 s, how the connections stand on the machine and on the runner is written to `stuck/`: it shows which
+leg of the way it hangs on.
+
+Before and after each phase the machine is asked what it has counted about connections (`pss.py --net`): the
+kernel's TCP counters, as `nstat` has them, the firewall's table of connections, the sockets on 443 by state,
+packets dropped at network cards, and the HTTP router's `/healthz`. The summary has what grew in each phase.
+
 ## The result
 
 The job summary has a table of the mean and highest PSS per service and phase, with the
@@ -165,11 +174,11 @@ A third table times the first visits of `wake`, from the runner's request to the
 With the idle stop of containerd on, a visit waits until containerd is stopped too, so its time
 includes the start of containerd; the node agent's own time for that start is listed below.
 
-**When the run is red after the install:** a phase whose traffic failed is no measurement. The
+**When the run is red after the install:** a phase in which a request failed is no measurement. The
 run ends red, after the report and the upload, when:
 
-- less than 95 % of any kind of request in `normal` was answered;
-- a first visit in `wake` failed, or something did not fall asleep;
+- any request failed, in `normal`, `load` or `wake`, or was still without its answer at the end of its phase;
+- something did not fall asleep in `wake`;
 - or the kernel killed a process for memory at any time.
 
 **Counted** (the platform): the control plane, its Postgres (all its processes), containerd, the
@@ -181,7 +190,9 @@ sign-in), the runtime shims, the system (systemd, journald, sshd, ...) and the s
 The artifact `one-server-<run id>` holds:
 
 - `result.json`: every number, the commit and run of every part, and the image digests;
-- the raw samples (`pss.jsonl`) and the phases with their request counts (`phases.jsonl`);
+- the raw samples (`pss.jsonl`), and the phases with their request counts, the requests that failed and
+  what the machine had counted before and after (`phases.jsonl`);
+- how the connections stood while a request waited longer than 5 s (`stuck/`, only when one did);
 - the node agent's log lines about sleeping and waking (`wakes.log`);
 - what the control-plane Postgres' connections hold (`pg-memory.json`);
 - the installer's output.

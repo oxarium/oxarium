@@ -277,6 +277,7 @@ jobs:
             ${{ runner.temp }}/one-server/summary.md
             ${{ runner.temp }}/one-server/pss.jsonl
             ${{ runner.temp }}/one-server/phases.jsonl
+            ${{ runner.temp }}/one-server/stuck/
             ${{ runner.temp }}/one-server/wakes.log
             ${{ runner.temp }}/one-server/pg-memory.json
             ${{ runner.temp }}/one-server/page-out.jsonl
@@ -304,9 +305,9 @@ jobs:
             ${{ runner.temp }}/one-server/many/
             ${{ runner.temp }}/one-server/real/
 
-      # After the report and the upload, so that the numbers are kept: a phase whose traffic
-      # failed (under 95 % ok in normal) or one in which the kernel killed something for memory is
-      # no measurement, and the run ends red. The memory targets fail nothing.
+      # After the report and the upload, so that the numbers are kept: a phase in which a request
+      # failed, whichever it was, or one in which the kernel killed something for memory is no
+      # measurement, and the run ends red. The memory targets fail nothing.
       # An instrumented control plane is slower: its numbers measure nothing.
       # Whenever the measurement was reported, whatever the steps after it said.
       - name: Judge the measurement
@@ -314,6 +315,7 @@ jobs:
         run: |
           jq -e '.verdict.measured' "$WORK/result.json" >/dev/null || {
             jq -r '.verdict.reasons[] | "::error::" + .' "$WORK/result.json"
+            jq -r '.failures[] | "\(.phase) \(.what), \(.began | todate) for \(.seconds) s: \(.error)"' "$WORK/result.json"
             exit 1
           }
 

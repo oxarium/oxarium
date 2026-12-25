@@ -22,6 +22,10 @@ edge only (with the installer's own CA; nothing is fetched without checking the 
                                  edge, and a page of the app that opens a new database connection
                                  for each request (through the Postgres router, which is not
                                  reachable from outside the machine)
+                                 Every phase also records each request that failed, with its times and
+                                 its error, and what the machine's kernel and its edge had counted before
+                                 and after it (pss.py --net). How the connections stand while a request
+                                 waits too long is written to stuck/ beside PHASES.jsonl.
   drive.py wake STATE.json VISITS PHASES.jsonl
                                  the app and its database sleep after a minute; each visit comes
                                  when both are asleep, in turn to a page that needs the app only
@@ -45,14 +49,17 @@ edge only (with the installer's own CA; nothing is fetched without checking the 
 
 env: DOMAIN, CONSOLE (the console's host; console.DOMAIN unless set), ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA (the installer's ca.pem), APP_IMAGE
 (the web app as 10.0.2.2:5000/...@sha256:...), SSH_KEY (the machine's throwaway key), MAIL_DIR
-(on the machine), CONTAINERD_IDLE_STOP (seconds, 0 = off). STATE.json holds the run's secrets (the token, the TOTP secret); it stays on
+(on the machine), CONTAINERD_IDLE_STOP (seconds, 0 = off), EDGE (the machine's address as the runner reaches it; 127.0.0.1,
+the forwarded ports, unless set). STATE.json holds the run's secrets (the token, the TOTP secret); it stays on
 the runner and is not part of the artifact. Neither secrets, codes nor tokens are printed (but for
 `code`, whose caller keeps it to itself).
 """
 import base64
+import contextlib
 import datetime
 import hashlib
 import hmac
+import http.client
 import http.cookiejar
 import json
 import os
@@ -241,14 +248,27 @@ class Tally:
     def __init__(self):
         self.lock = threading.Lock()
         self.by_kind = {}
+        self.failures = []  # each request that failed: what, when it began, the seconds it took, the error
+        self.waiting = {}  # those without their answer: what, and when it began
 
-    def add(self, kind, ok, seconds):
-        """Counts one request; how many of its kind failed so far."""
+    def begin(self, kind):
+        """A request goes out; what `end` wants of it."""
+        ticket = object()
         with self.lock:
+            self.waiting[ticket] = (kind, time.time())
+        return ticket
+
+    def end(self, ticket, seconds, error=None):
+        """Counts one request, and keeps one that failed."""
+        with self.lock:
+            if ticket not in self.waiting:
+                return  # it was given up at the end of its phase
+            kind, began = self.waiting.pop(ticket)
             k = self.by_kind.setdefault(kind, {"ok": 0, "failed": 0, "seconds": []})
-            k["ok" if ok else "failed"] += 1
+            k["failed" if error else "ok"] += 1
             k["seconds"].append(round(seconds, 4))
-            return k["failed"]
+            if error:
+                self.failures.append({"what": kind, "began": began, "seconds": round(seconds, 3), "error": error})
 
     def summary(self):
         out = {}
@@ -265,28 +285,108 @@ class Tally:
 
 
 def timed(tally, kind, fn):
-    """Calls `fn` and counts it, with the seconds it took, or those that it returns."""
-    start = time.monotonic()
+    """Calls `fn` and counts it, with the seconds it took, or those that it returns. Whether it went well."""
+    ticket, start = tally.begin(kind), time.monotonic()
     try:
         own = fn()
-        tally.add(kind, True, own if isinstance(own, float) else time.monotonic() - start)
+        tally.end(ticket, own if isinstance(own, float) else time.monotonic() - start)
+        return True
     except Exception as error:  # noqa: BLE001 - counted, the phase goes on
-        # The first ones say why; the summary has their number.
-        if tally.add(kind, False, time.monotonic() - start) <= 3:
-            print(f"{kind} failed: {error}", file=sys.stderr)
+        name = "" if isinstance(error, RuntimeError) else f"{type(error).__name__}: "
+        said = " ".join(f"{name}{error}".split())
+        tally.end(ticket, time.monotonic() - start, said)
+        print(f"{clock(time.time())} {kind} failed: {said}", file=sys.stderr)
+        return False
 
 
-def visit(state, opener, path):
-    req = urllib.request.Request(state["app"] + path, headers={"User-Agent": BROWSER})
+def clock(t):
+    """The runner's time of day, UTC."""
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%H:%M:%S.%f")[:-3]
+
+
+STUCK_S = 5  # a request that waits longer for its answer is looked at, and once more after four times that
+SOCKETS = ["ss", "-tanpoi", "state", "connected", "exclude", "time-wait"]
+EDGE = os.environ.get("EDGE") or "127.0.0.1"
+
+
+def look(folder, phase, kind, began):
+    """How the connections stand while a request waits: which leg of its way it hangs on."""
+    now = time.time()
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, f"{phase}-{clock(began)[:8].replace(':', '')}-{kind}-{now - began:.0f}s.txt"), "w") as f:
+        f.write(f"{kind}, asked at {clock(began)}, without its answer at {clock(now)}\n\n== the machine\n")
+        f.write(on_machine(*SOCKETS) + "\n\n== the runner\n")
+        f.write(subprocess.run([*SOCKETS, "dst", EDGE], capture_output=True, text=True, timeout=30).stdout)
+
+
+def watch(tally, phase, folder, over):
+    """Looks at requests that hang, until the phase is over: twice at each, at ten of a phase at the most."""
+    looks = {}
+    while not over.wait(1):
+        with tally.lock:
+            waiting = list(tally.waiting.items())
+        for ticket, (kind, began) in waiting:
+            done = looks.get(ticket, 0)
+            if done == 2 or time.time() - began < STUCK_S * 4**done or (not done and len(looks) == 10):
+                continue
+            looks[ticket] = done + 1
+            try:
+                look(folder, phase, kind, began)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"no look at a {kind} that hangs: {error}", file=sys.stderr)
+
+
+def counted():
+    """What the machine's kernel and its edge have counted so far; None when the machine did not say."""
     try:
-        with opener.open(req, timeout=60) as resp:
-            if resp.status != 200:
-                raise RuntimeError(f"page {resp.status}")
-            resp.read()
+        return json.loads(on_machine("python3", "-I", "-B", "/root/one-server/pss.py", "--net"))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"the machine's counters were not read: {error}", file=sys.stderr)
+        return None
+
+
+@contextlib.contextmanager
+def measured(name, phases_path, more=None):
+    """One phase: its requests, what the machine counted before and after them, and its line in PHASES.jsonl.
+    `more` is read at its end."""
+    tally, over, before = Tally(), threading.Event(), counted()
+    folder = os.path.join(os.path.dirname(os.path.abspath(phases_path)), "stuck")
+    watcher = threading.Thread(target=watch, args=(tally, name, folder, over), daemon=True)
+    watcher.start()
+    start = time.time()
+    try:
+        yield tally, start
+    finally:
+        end = time.time()
+        over.set()
+        watcher.join(timeout=60)
+        for ticket, (_, began) in list(tally.waiting.items()):
+            tally.end(ticket, end - began, "still without its answer when the phase was over")
+        line = {"phase": name, "start": start, "end": end, "requests": tally.summary(), "failures": tally.failures,
+                "machine": {"before": before, "after": counted()}, **(more or {})}
+        with open(phases_path, "a") as f:
+            f.write(json.dumps(line) + "\n")
+
+
+@contextlib.contextmanager
+def asking(path):
+    """A request that went wrong says which one it was: with the answer it got, or that it got none."""
+    try:
+        yield
     except urllib.error.HTTPError as error:
         # The site answers with its reason, the edge with its own.
         said = " ".join(error.read(2000).decode("utf-8", "replace").split())
         raise RuntimeError(f"{path} {error.code}: {said[:400]}") from None
+    except (OSError, http.client.HTTPException) as error:
+        raise RuntimeError(f"{path} got no answer: {type(error).__name__}: {error}") from error
+
+
+def visit(state, opener, path):
+    req = urllib.request.Request(state["app"] + path, headers={"User-Agent": BROWSER})
+    with asking(path), opener.open(req, timeout=60) as resp:
+        if resp.status != 200:
+            raise RuntimeError(f"page {resp.status}")
+        resp.read()
 
 
 def page_view(state, opener):
@@ -297,7 +397,7 @@ def page_view(state, opener):
         method="POST",
         headers={"User-Agent": BROWSER, "Origin": state["app"], "Content-Type": "text/plain"},
     )
-    with opener.open(beacon, timeout=30) as resp:
+    with asking("/_oxarium/e"), opener.open(beacon, timeout=30) as resp:
         if resp.status != 202:
             raise RuntimeError(f"beacon {resp.status}")
 
@@ -384,11 +484,6 @@ def meta():
     Client().call("GET", "/v1/meta")
 
 
-def record(phases_path, name, start, end, tally, **more):
-    with open(phases_path, "a") as f:
-        f.write(json.dumps({"phase": name, "start": start, "end": end, "requests": tally.summary(), **more}) + "\n")
-
-
 # The page of a first visit, and what has to wake for it.
 FIRST_VISITS = [("wake_app", "/plain"), ("wake_app_and_database", "/")]
 
@@ -421,104 +516,110 @@ def check(state_path):
 def wake(state_path, visits, phases_path):
     """Times first visits: each one comes when the app and its database are asleep and, with the
     idle stop on, containerd is stopped. What fails is recorded, so the memory report still comes."""
-    state = json.load(open(state_path))
+    more = {"visits": [], "asked": visits, "error": None}
+    with measured("wake", phases_path, more) as (tally, _):
+        try:
+            first_visits(json.load(open(state_path)), visits, tally, more["visits"])
+        except Exception as failure:  # noqa: BLE001 - recorded, and the run ends red after its report
+            more["error"] = str(failure)
+            print(f"wake failed: {failure}", file=sys.stderr)
+    print(json.dumps({"phase": "wake", "visits": more["visits"]}))
+
+
+def first_visits(state, visits, tally, seen):
     password = open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip()
     idle_stop = int(os.environ.get("CONTAINERD_IDLE_STOP") or 0)
     environment = f"/v1/environments/{state['environment']}"
     opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls()))
-    tally, seen, error = Tally(), [], None
-    start = time.time()
 
     def containerd_stopped():
         return on_machine("systemctl", "is-active", "containerd") == "inactive"
 
-    try:
-        owner = sign_in(os.environ["ADMIN_EMAIL"], password, state["totp_secret"])
-        services = owner.call("GET", f"{environment}/services")["data"]
-        web = f"{environment}/services/" + next(s["service_id"] for s in services if s["service_name"] == "web")
-        owner.call("PATCH", web, {"sleep_after_s": 60})
-        owner.call("PATCH", f"/v1/admin/databases/{state['database']}", {"sleep_after_s": 60})
+    owner = sign_in(os.environ["ADMIN_EMAIL"], password, state["totp_secret"])
+    services = owner.call("GET", f"{environment}/services")["data"]
+    web = f"{environment}/services/" + next(s["service_id"] for s in services if s["service_name"] == "web")
+    owner.call("PATCH", web, {"sleep_after_s": 60})
+    owner.call("PATCH", f"/v1/admin/databases/{state['database']}", {"sleep_after_s": 60})
 
-        def asleep():
-            return all(owner.call("GET", path)["status"] == "sleeping" for path in (web, f"{environment}/database"))
+    def asleep():
+        return all(owner.call("GET", path)["status"] == "sleeping" for path in (web, f"{environment}/database"))
 
-        for turn in range(visits):
-            kind, path = FIRST_VISITS[turn % len(FIRST_VISITS)]
-            wait("sleep of the app and its database", asleep, seconds=600, every=5)
-            if idle_stop:
-                wait("containerd's idle stop", containerd_stopped, seconds=idle_stop + 300, every=5)
-            stopped = containerd_stopped()
-            began = time.monotonic()
-            timed(tally, kind, lambda path=path: visit(state, opener, path))
-            seen.append({"kind": kind, "seconds": round(time.monotonic() - began, 3), "containerd_stopped": stopped})
-            # The API hears of the wake a moment later. Until then it still says `sleeping`, and the
-            # next visit would find everything awake.
-            wait("the wake in the API", lambda: owner.call("GET", web)["status"] != "sleeping", seconds=60, every=1)
-    except Exception as failure:  # noqa: BLE001 - recorded, and the run ends red after its report
-        error = str(failure)
-        print(f"wake failed: {error}", file=sys.stderr)
-    record(phases_path, "wake", start, time.time(), tally, visits=seen, asked=visits, error=error)
-    print(json.dumps({"phase": "wake", "visits": seen}))
+    for turn in range(visits):
+        kind, path = FIRST_VISITS[turn % len(FIRST_VISITS)]
+        wait("sleep of the app and its database", asleep, seconds=600, every=5)
+        if idle_stop:
+            wait("containerd's idle stop", containerd_stopped, seconds=idle_stop + 300, every=5)
+        stopped = containerd_stopped()
+        began = time.monotonic()
+        timed(tally, kind, lambda path=path: visit(state, opener, path))
+        seen.append({"kind": kind, "seconds": round(time.monotonic() - began, 3), "containerd_stopped": stopped})
+        # The API hears of the wake a moment later. Until then it still says `sleeping`, and the
+        # next visit would find everything awake.
+        wait("the wake in the API", lambda: owner.call("GET", web)["status"] != "sleeping", seconds=60, every=1)
 
 
 def phase(kind, state_path, seconds, phases_path):
     state = json.load(open(state_path))
-    tally = Tally()
-    start = time.time()
-    end = start + seconds
-    if kind == "quiet":
-        time.sleep(seconds)
-    elif kind == "normal":
-        opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls()))
-        # 35 a minute at random moments: an end-user sign-in every two minutes, an API call with
-        # the token about once a minute and a half, page views for the rest.
-        n = round(35 * seconds / 60)
-        sign_ins = [120.0 * i + random.uniform(0, 10) for i in range(int(seconds // 120))]
-        api_calls = max(1, round(seconds / 90))
-        others = sorted(random.uniform(0, seconds) for _ in range(n - len(sign_ins)))
-        kinds = ["page"] * (len(others) - api_calls) + ["api"] * api_calls
-        random.shuffle(kinds)
-        plan = sorted([(at, "sign_in") for at in sign_ins] + list(zip(others, kinds)))
-        work = {
-            "page": ("page_view", lambda: page_view(state, opener)),
-            "api": ("api_call", lambda: api_call(state)),
-        }
-        turn, running = 0, []
-        for at, what in plan:
-            time.sleep(max(0.0, start + at - time.time()))
-            if what == "sign_in":
-                email = state["visitors"][turn % len(state["visitors"])]
-                turn += 1
-                name, fn = "end_user_sign_in", lambda email=email: end_user_sign_in(state, opener, email)[1]
-            else:
-                name, fn = work[what]
-            thread = threading.Thread(target=timed, args=(tally, name, fn))
-            thread.start()
-            running.append(thread)
-        time.sleep(max(0.0, end - time.time()))
-        # Every request is counted, also one still waiting for its answer or its code.
-        for thread in running:
-            thread.join(timeout=120)
-    elif kind == "load":
-        opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls()))
-        clients = {
-            "meta": meta,
-            "api_call": lambda: api_call(state),
-            "page_view": lambda: page_view(state, opener),
-            "new_connection": lambda: visit(state, opener, "/new"),
-        }
-
-        def loop(kind, fn):
-            while time.time() < end:
-                timed(tally, kind, fn)
-
-        threads = [threading.Thread(target=loop, args=item) for item in clients.items()]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-    record(phases_path, kind, start, time.time(), tally)
+    with measured(kind, phases_path) as (tally, start):
+        if kind == "quiet":
+            time.sleep(seconds)
+        else:
+            {"normal": normal, "load": load}[kind](state, tally, start, seconds)
     print(json.dumps({"phase": kind, "requests": tally.summary()}))
+
+
+def normal(state, tally, start, seconds):
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls()))
+    # 35 a minute at random moments: an end-user sign-in every two minutes, an API call with
+    # the token about once a minute and a half, page views for the rest.
+    n = round(35 * seconds / 60)
+    sign_ins = [120.0 * i + random.uniform(0, 10) for i in range(int(seconds // 120))]
+    api_calls = max(1, round(seconds / 90))
+    others = sorted(random.uniform(0, seconds) for _ in range(n - len(sign_ins)))
+    kinds = ["page"] * (len(others) - api_calls) + ["api"] * api_calls
+    random.shuffle(kinds)
+    plan = sorted([(at, "sign_in") for at in sign_ins] + list(zip(others, kinds)))
+    work = {
+        "page": ("page_view", lambda: page_view(state, opener)),
+        "api": ("api_call", lambda: api_call(state)),
+    }
+    turn, running = 0, []
+    for at, what in plan:
+        time.sleep(max(0.0, start + at - time.time()))
+        if what == "sign_in":
+            email = state["visitors"][turn % len(state["visitors"])]
+            turn += 1
+            name, fn = "end_user_sign_in", lambda email=email: end_user_sign_in(state, opener, email)[1]
+        else:
+            name, fn = work[what]
+        thread = threading.Thread(target=timed, args=(tally, name, fn))
+        thread.start()
+        running.append(thread)
+    time.sleep(max(0.0, start + seconds - time.time()))
+    # Every request is counted, also one still waiting for its answer or its code.
+    for thread in running:
+        thread.join(timeout=120)
+
+
+def load(state, tally, start, seconds):
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls()))
+    clients = {
+        "meta": meta,
+        "api_call": lambda: api_call(state),
+        "page_view": lambda: page_view(state, opener),
+        "new_connection": lambda: visit(state, opener, "/new"),
+    }
+
+    def loop(kind, fn):
+        while time.time() < start + seconds:
+            if not timed(tally, kind, fn):
+                time.sleep(1)  # a server that is gone answers at once: not a hundred thousand failures
+
+    threads = [threading.Thread(target=loop, args=item) for item in clients.items()]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
 
 
 def visitor(state_path):

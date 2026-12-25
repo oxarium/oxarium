@@ -7,13 +7,15 @@ install-seconds.txt, machine.txt, and writes
 WORKDIR/result.json and WORKDIR/summary.md.
 
 The targets are shown beside the numbers and fail nothing: all platform services together
-under 100 MB, the control plane under 10 MB, every other Rust service under 10 MB.
+under 100 MB, the control plane under 10 MB, every other Rust service under 10 MB. A request that failed
+does, whichever and whenever it was.
 """
 import json
 import os
 import re
 import statistics
 import sys
+import time
 
 MB = 1_000_000 / 1_048_576  # 1 MB in MiB
 PLATFORM = [
@@ -50,6 +52,18 @@ FIRST_VISITS = [
 ]
 
 
+# What the machine counts about connections (pss.py --net), by where it comes from. The rows of the table that
+# are not zero in every phase; TCPAbort* is each counter of that name.
+COUNTERS = {
+    "tcp": [
+        "RetransSegs", "TCPSynRetrans", "ListenDrops", "ListenOverflows", "TCPTimeWaitOverflow", "TCPACKSkippedTimeWait",
+        "TCPChallengeACK", "TCPAbort*", "EstabResets",
+    ],
+    "conntrack": ["drop", "early_drop", "insert_failed", "invalid", "search_restart"],
+    "http_router": ["overloaded"],
+}
+
+
 def load_lines(path):
     with open(path) as f:
         return [json.loads(line) for line in f if line.strip()]
@@ -60,6 +74,61 @@ def text(path, default=""):
         return open(path).read().strip()
     except OSError:
         return default
+
+
+def named(phases):
+    """The phases by the names of the report: the second quiet one is `after`, the second normal one `dropped`."""
+    out = []
+    for p in phases:
+        late = any(q["phase"] == "load" for q in phases if q["start"] < p["start"])
+        out.append(({"quiet": "after", "normal": "dropped"}.get(p["phase"], p["phase"]) if late else p["phase"], p))
+    return out
+
+
+def clock(t):
+    return time.strftime("%H:%M:%S", time.gmtime(t)) + f".{int(t * 1000) % 1000:03d}"
+
+
+def connections(phases):
+    """What the machine counted in each phase, as a table: every counter that moved, and the names of those
+    that did not."""
+    shown = [(name, p["machine"]) for name, p in phases if (p.get("machine") or {}).get("before") and p["machine"].get("after")]
+    if not shown:
+        return ["", "What the machine counts about connections was not read."]
+
+    def names(group):
+        there = {k for _, m in shown for k in m["after"].get(group, {})}
+        for want in COUNTERS[group]:
+            yield from sorted(k for k in there if k.startswith(want[:-1])) if want.endswith("*") else [want]
+
+    rows, still = [], []
+    for group in COUNTERS:
+        for name in names(group):
+            label = f"`{name}`" if group == "tcp" else f"{group.replace('_', ' ')} `{name}`"
+            grown = [m["after"].get(group, {}).get(name, 0) - m["before"].get(group, {}).get(name, 0) for _, m in shown]
+            if any(grown):
+                rows.append([label, *map(str, grown)])
+            else:
+                still.append(label)
+    dropped = [sum(sum(card.values()) for card in m["after"]["dropped"].values())
+               - sum(sum(card.values()) for card in m["before"]["dropped"].values()) for _, m in shown]
+    if any(dropped):
+        rows.append(["packets dropped at network cards", *map(str, dropped)])
+    ends = [m["after"] for _, m in shown]
+    rows.append(["at its end: sockets on 443", *(", ".join(f"{n} {k}" for k, n in sorted(e["edge"].items())) for e in ends)])
+    rows.append(["at its end: TCP sockets in use / waiting closed", *(f"{e['sockets'].get('inuse')} / {e['sockets'].get('tw')}" for e in ends)])
+    rows.append(["at its end: the firewall's table", *(f"{e['table']['count']} of {e['table']['max']}" for e in ends)])
+    return [
+        "",
+        "What the machine counted about connections in each phase (`nstat`, `/proc/net/stat/nf_conntrack`, the HTTP "
+        "router's `/healthz`), all of it in `phases.jsonl`:",
+        "",
+        f"| Counter | {' | '.join(name for name, _ in shown)} |",
+        "| --- |" + " ---: |" * len(shown),
+        *(f"| {' | '.join(row)} |" for row in rows),
+        "",
+        f"Zero in every phase: {', '.join(still) or 'none'}.",
+    ]
 
 
 def wakes(phases, log):
@@ -92,6 +161,25 @@ def wakes(phases, log):
     }
 
 
+def failed_requests(failures, most=50):
+    """The requests that failed, one line each."""
+    if not failures:
+        return []
+    said = [
+        f"| {f['phase']} | {f['what']} | {clock(f['began'])} | {clock(f['ended'])} | {f['error'].replace('|', chr(92) + '|')} |"
+        for f in sorted(failures, key=lambda f: f["began"])
+    ]
+    return [
+        "",
+        f"Requests that failed (UTC, the runner's clock){f', the first {most} of {len(said)}' if len(said) > most else ''}. How the "
+        "connections stood while one waited longer than 5 s: `stuck/` in the artifact.",
+        "",
+        "| Phase | Request | Began | Ended | What went wrong |",
+        "| --- | --- | --- | --- | --- |",
+        *said[:most],
+    ]
+
+
 def main():
     work = sys.argv[1]
     samples = load_lines(os.path.join(work, "pss.jsonl"))
@@ -104,9 +192,7 @@ def main():
         return out
 
     per_phase = {}
-    for p in phases:
-        late = any(q["phase"] == "load" for q in phases if q["start"] < p["start"])
-        name = {"quiet": "after", "normal": "dropped"}.get(p["phase"], p["phase"]) if late else p["phase"]
+    for name, p in named(phases):
         rows = [grouped(s) for s in samples if p["start"] <= s["t"] <= p["end"]]
         if not rows:
             continue
@@ -160,22 +246,24 @@ def main():
         "images": images,
         "containerd_idle_stop_seconds": int(text(os.path.join(work, "idle-stop.txt"), "0") or 0),
         "phases": per_phase,
+        # Every request that failed, by the runner's clock.
+        "failures": [
+            {"phase": name, **f, "ended": f["began"] + f["seconds"]} for name, p in named(phases) for f in p.get("failures", [])
+        ],
         "wake": wakes(phases, text(os.path.join(work, "wakes.log"))),
         **{key: os.environ.get(key.upper()) or None for key in EXPERIMENTS},
         "exact_code": os.environ.get("DROP_CODE") == "2",
         "postgres_connections": json.loads(text(os.path.join(work, "pg-memory.json"), "[]") or "[]"),
     }
-    # A phase whose traffic failed is no measurement, and neither is one in which the kernel killed
+    # A phase in which a request failed is no measurement, and neither is one in which the kernel killed
     # something for memory: the run ends red on either (after the report). The targets fail nothing.
     reasons = []
-    normal = per_phase.get("normal")
-    if not normal:
+    if "normal" not in per_phase:
         reasons.append("no normal phase was measured")
-    else:
-        for kind, r in sorted(normal["requests"].items()):
-            total = r["ok"] + r["failed"]
-            if total and r["ok"] / total < 0.95:
-                reasons.append(f"normal: only {r['ok']} of {total} {kind} requests were ok")
+    for name, p in named(phases):
+        failed = sum(r["failed"] for r in p["requests"].values())
+        if failed:
+            reasons.append(f"{name}: {failed} of {failed + sum(r['ok'] for r in p['requests'].values())} requests failed")
     for name, ph in per_phase.items():
         if ph["oom_kills"]:
             reasons.append(f"{name}: the kernel killed {ph['oom_kills']} process(es) for memory")
@@ -184,12 +272,8 @@ def main():
         if whole and not any(ph["oom_kills"] for ph in per_phase.values()):
             reasons.append(f"between phases: the kernel killed {whole} process(es) for memory")
     wake = result["wake"]
-    if wake:
-        if wake["error"]:
-            reasons.append(f"wake: {wake['error']}")
-        failed = sum(k["failed"] for k in wake["kinds"].values())
-        if failed:
-            reasons.append(f"wake: {failed} first visit(s) failed")
+    if wake and wake["error"]:
+        reasons.append(f"wake: {wake['error']}")
     result["verdict"] = {"measured": not reasons, "reasons": reasons}
     with open(os.path.join(work, "result.json"), "w") as f:
         json.dump(result, f, indent=2)
@@ -206,6 +290,7 @@ def main():
             if result["verdict"]["measured"]
             else "**Not a measurement:** " + "; ".join(result["verdict"]["reasons"]) + "."
         ),
+        *failed_requests(result["failures"]),
         "",
         f"Install (curl | sh, with the download): {result['install_seconds']} s"
         + (
@@ -340,6 +425,7 @@ def main():
                 f"containerd was started {s['count']} times by the node agent: median {s['median']:.0f} ms, "
                 f"longest {s['longest']} ms until it answered.",
             ]
+    lines += connections(named(phases))
     lines += [
         "",
         "Parts (release dry runs on `main` unless a branch is named): "
