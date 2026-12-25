@@ -38,7 +38,8 @@ the Data API answers with its row, without being switched on again.
    let through: that release's HTTP router can lose one GET while the control plane is replaced), and nothing else
    changed (the console's view of the project, the names and a hash of the settings in
    `backend.env` and `node.env`, the units, what listens). What the Data API needs is new to a release from before it
-   and checked by itself: its image, `DATA_ADDR`, and the two listeners on the overlay address.
+   and checked by itself: its image, `DATA_ADDR`, and the two listeners on the overlay address. So are the three
+   variables that tell an app its environment's addresses since 0.1.0-rc.4: a project from before gets them.
 3. The key is read as somebody writes it down, a last backup is made, the machine is killed (no shutdown) and its
    disk is taken away.
 4. The second machine has a provider's private network in 10.90.0.0/16, where the first one's platform had its own:

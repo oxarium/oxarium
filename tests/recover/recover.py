@@ -312,8 +312,12 @@ def bucket(path, days):
     backup(path, asked, ask=False)
 
 
+# What an app is told of its environment since 0.1.0-rc.4: one from before gets them once, as the release starts.
+ADDRESSES = ("OXARIUM_API_URL", "OXARIUM_PUBLISHABLE_KEY", "OXARIUM_SIGN_IN_URL")
+
+
 def view(path, out):
-    """Ids, names and states of what the project has: the same before and after the upgrade."""
+    """Ids, names and states of what the project has: the same before and after the upgrade, but `addresses`."""
     state = json.load(open(path))
     owner = drive.sign_in(os.environ["ADMIN_EMAIL"], admin_password(), state["totp_secret"])
     project = owner.call("GET", f"/v1/projects/{state['project']}")
@@ -321,11 +325,13 @@ def view(path, out):
     services = owner.call("GET", f"/v1/environments/{state['environment']}/services")
     variables = owner.call("GET", f"/v1/environments/{state['environment']}/variables")
     auth = owner.call("GET", f"/v1/workspaces/{state['workspace']}/auth")
+    keys = sorted(v.get("key", "") for v in items(variables))
     result = {
         "project": {k: project.get(k) for k in ("id", "name", "ref")},
         "database": {k: database.get(k) for k in ("id", "status", "tier")},
         "services": sorted(s.get("name", "") for s in items(services)),
-        "variables": sorted(v.get("key", "") for v in items(variables)),
+        "variables": [key for key in keys if key not in ADDRESSES],
+        "addresses": [key for key in keys if key in ADDRESSES],
         "auth": {k: auth.get(k) for k in ("enabled", "signup", "methods", "state")},
     }
     save(out, result)

@@ -208,8 +208,10 @@ overlay=$(echo "$listens" | sed -n 's/:8444$//p')
 [ -n "$overlay" ] && echo "$listens" | grep -qxF "$overlay:7433"
 PARTS
 }
+# Whether the machine runs what 0.1.0-rc.4 brought.
+since_rc4() { [ -z "${TO_VERSION:-}" ] || vm 'sudo grep -q ^DATA_IMAGE= /etc/oxarium/release.env'; }
 data_api() {
-  if [ -n "${TO_VERSION:-}" ] && ! vm 'sudo grep -q ^DATA_IMAGE= /etc/oxarium/release.env'; then
+  if ! since_rc4; then
     echo "$TO_VERSION has no Data API"
     return
   fi
@@ -375,7 +377,13 @@ upgrade() {
   result "so did the console, every sign-in and every request of a signed-in user" "$ok" "$(jq -c 'with_entries(select(.value.failed > 0))' "$out/probe.json")"
   py view state.json "$out/view-after.json" >/dev/null
   machine_view > "$out/machine-after.txt"
-  if cmp -s "$out/view-before.json" "$out/view-after.json" && cmp -s "$out/machine-before.txt" "$out/machine-after.txt"; then
+  if since_rc4; then
+    jq -e '.addresses | length == 3' "$out/view-after.json" >/dev/null && ok=true || ok=false
+    result "the project's apps are told their addresses from now on" "$ok" "$(jq -c '{addresses}' "$out/view-after.json")"
+  fi
+  if jq -ne --slurpfile a "$out/view-before.json" --slurpfile b "$out/view-after.json" \
+    '$a[0].project.id and ($a[0] | del(.addresses)) == ($b[0] | del(.addresses))' >/dev/null &&
+    cmp -s "$out/machine-before.txt" "$out/machine-after.txt"; then
     result "nothing else changed (the project, the settings, the units, what listens)" true
   else
     diff "$out/view-before.json" "$out/view-after.json" || true
