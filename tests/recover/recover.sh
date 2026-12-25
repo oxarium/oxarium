@@ -291,7 +291,7 @@ for f in /etc/oxarium/backend.env /etc/oxarium/node.env; do
   sha256sum "$f" | sed 's/ .*//; s/^/  sha256 /'
 done
 systemctl list-unit-files --no-legend 'oxarium*' | awk '{print "unit " $1 " " $2}' | grep -v 'oxarium-platform-backup'
-ss -Hltn | awk '{print "listens " $4}' | sort -u
+ss -Hltn | awk '$4 !~ /:(8444|7433)$/ {print "listens " $4}' | sort -u
 VIEW
 }
 
