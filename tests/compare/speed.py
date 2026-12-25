@@ -107,6 +107,12 @@ SETTINGS = ["server_version", "synchronous_commit", "fsync", "full_page_writes",
 SHOW = f"SELECT name, current_setting(name) FROM pg_settings WHERE name IN ({', '.join(map(repr, SETTINGS))}) ORDER BY name"
 
 
+WATCHED = {"dropped", "squeezed", "DevDrops", "ListenOverflows", "ListenDrops", "TCPReqQFullDoCookies", "TCPReqQFullDrop", "SyncookiesSent",
+           "TCPTimeouts", "TCPSynRetrans", "RetransSegs", "TCPBacklogDrop", "TCPLossProbes", "TCPFastRetrans", "TCPSlowStartRetrans",
+           "TCPRcvQDrop", "TCPZeroWindowDrop", "ActiveOpens", "PassiveOpens", "AttemptFails", "EstabResets", "OutRsts", "TW",
+           "TCPAbortOnData", "TCPAbortOnTimeout", "TCPAbortOnClose", "TCPOFOQueue", "InErrs", "PruneCalled", "TCPDelivered"}
+
+
 class Machine:
     """One of the two virtual machines."""
 
@@ -149,6 +155,36 @@ done''' + "'")
             if path in self.parts:
                 used[self.parts[path]] = used.get(self.parts[path], 0) + int(value) / 1e6
         return (user + nice + system + irq + softirq) / 100, used
+
+    def counters(self):
+        """What the kernel counted: in each network of the machine, and packets it had no room for."""
+        said = self.run("sudo sh -c '" + r"""echo "== softnet"; cat /proc/net/softnet_stat
+seen=" "
+for p in 1 $(for d in /sys/fs/cgroup/oxarium/* /sys/fs/cgroup/system.slice/docker-*; do [ -d "$d" ] && find "$d" -name cgroup.procs -exec cat {} + | sort -n | sed -n 1p; done); do
+  net=$(readlink /proc/$p/ns/net); case "$seen" in *" $net "*) continue;; esac; seen="$seen$net "
+  echo "== $(basename "$(readlink /proc/$p/exe)")"; cat /proc/$p/net/netstat /proc/$p/net/snmp; grep -v face /proc/$p/net/dev | grep : | sed "s/^ */dev /"
+done""" + "'")
+        out, where, names = {}, None, None
+        for line in said.splitlines():
+            if line.startswith("== "):
+                where = line[3:]
+                while where in out:
+                    where += "+"
+                out[where] = {}
+            elif where == "softnet":
+                cells = [int(x, 16) for x in line.split()]
+                out[where]["dropped"] = out[where].get("dropped", 0) + cells[1]
+                out[where]["squeezed"] = out[where].get("squeezed", 0) + cells[2]
+            elif line.startswith("dev "):
+                cells = line[4:].replace(":", " ").split()
+                out[where]["DevDrops"] = out[where].get("DevDrops", 0) + int(cells[4]) + int(cells[12])
+            else:
+                kind, *cells = line.split()
+                if cells and not cells[0].lstrip("-").isdigit():
+                    names = cells
+                elif names:
+                    out[where].update({n: int(v) for n, v in zip(names, cells)})
+        return out
 
     def tell(self, command):
         """`stop` or `cont`: its processors, as QEMU's own console does it."""
@@ -364,9 +400,13 @@ def measured(system, call, clients, seconds):
         # Who answered more before does not pay for a longer table now.
         system.sql("TRUNCATE comments")
     url, headers = address(system, call)
+    seen = system.machine.counters()
     before, parts_before = system.machine.busy()
     result = one.wrk(url, headers, clients, seconds, say=True, **extra)
     after, parts_after = system.machine.busy()
+    now = system.machine.counters()
+    print("    " + "; ".join(f"{where}: " + ", ".join(f"{k} {v - seen.get(where, {}).get(k, 0)}" for k, v in c.items()
+          if k in WATCHED and v != seen.get(where, {}).get(k, 0)) for where, c in now.items()), flush=True)
     count = max(result["ok"], 1)
     parts = {name: round((used - parts_before.get(name, 0)) / count * 1e6) for name, used in parts_after.items()}
     return {**result, "cpu_us": round((after - before) / count * 1e6), "parts_us": {k: v for k, v in parts.items() if v > 0}}
