@@ -136,7 +136,7 @@ Memory and CPU are [measured](docs/benchmarks.md#next-to-other-platforms), three
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-dark.svg">
-  <img src="docs/images/how-it-works-light.svg" alt="Visitors, you, your CI and AI agents reach the HTTP router. It passes requests to your apps, each in a gVisor sandbox, and to the control plane, which has a Postgres of its own. Both reach your databases, one for each environment, through the Postgres router. Backups go to your S3 bucket. The node agent starts, stops and limits apps, databases and routers.">
+  <img src="docs/images/how-it-works-light.svg" alt="Visitors, you, your CI and AI agents reach the HTTP router. It passes requests to your apps, each in a gVisor sandbox, and to the control plane, which has a Postgres of its own. Both reach your databases, one for each environment, through the Postgres router. Backups go to your S3 bucket, or stay on the server until you set one. The node agent starts, stops and limits apps, databases and routers.">
 </picture>
 
 No Docker, no Kubernetes. Your apps keep running when the control plane is down.

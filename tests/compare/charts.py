@@ -163,15 +163,15 @@ def server_parts(c):
     body += card(c, 510, 242, 230, 60, "ours", "Its own Postgres", "accounts, projects, settings")
     body += card(c, 20, 324, 720, 42, "yours", "Your databases", "a Postgres 18 for each environment, previews too")
     body += card(c, 200, 388, 540, 42, "ours", "Node agent", "starts, stops and limits apps, databases and both routers")
-    body += outside(c, 20, 465, 330, "Your S3 bucket: encrypted backups and WAL")
+    body += outside(c, 20, 465, 330, "Your S3 bucket, once you set one: backups, WAL")
     for x, top, bottom in ((195, 33, 95), (565, 33, 95), (195, 138, 159), (565, 138, 159), (195, 220, 241), (440, 220, 241),
                            (625, 220, 241), (195, 302, 323), (110, 366, 464)):
         body.append(arrow(c, x, top, bottom))
     return picture(498, "What runs on an Oxarium server",
                    "Visitors, you, your CI and AI agents reach the HTTP router. It passes requests to your apps, each in a gVisor "
                    "sandbox, and to the control plane, which has a Postgres of its own. Both reach your databases, one for each "
-                   "environment, through the Postgres router. Backups and the write-ahead log go to your S3 bucket. The node agent "
-                   "starts, stops and limits apps, databases and routers.", body)
+                   "environment, through the Postgres router. Backups and the write-ahead log go to your S3 bucket, or stay on the "
+                   "server until you set one. The node agent starts, stops and limits apps, databases and routers.", body)
 
 
 if __name__ == "__main__":
