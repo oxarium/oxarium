@@ -41,11 +41,11 @@
   <tr>
     <td valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/database-dark.webp"><img src="docs/images/database-light.webp" alt="The tables of a project's Postgres database and the rows of one of them"></picture>
-      <p><b>Postgres 18.</b> Pooling built in, encrypted backups to S3, restore to any moment of the last 7 days.</p>
+      <p><b>Postgres 18.</b> Pooling built in, encrypted backups, restore to a moment you choose. Read and write it from the browser with <code>supabase-js</code>, guarded by row level security.</p>
     </td>
     <td valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/auth-dark.webp"><img src="docs/images/auth-light.webp" alt="The users of an app and how they sign in"></picture>
-      <p><b>Auth.</b> Passwords, mailed codes, Google. The sign-in calls of <code>supabase-js</code> work: change the URL and the key.</p>
+      <p><b>Auth.</b> Passwords, mailed codes, Google and seven more providers. The sign-in calls of <code>supabase-js</code> work: change the URL and the key.</p>
     </td>
   </tr>
   <tr>
@@ -110,7 +110,7 @@ The CPU time is the whole server's: TLS, routing, database and kernel. [How it w
 | Idle apps sleep | yes | – | – | – | functions |
 | Around each app | gVisor sandbox | container | container | container | container |
 | Postgres pooler | yes | – | – | – | yes |
-| Restore to a point in time | last 7 days | no | – | – | set up by you |
+| Restore to a point in time | last 7 days, 3 without a bucket | no | – | – | set up by you |
 | Auth for your users | yes | extra app | extra app | extra app | yes, more methods |
 | Payments | yes | extra app | extra app | extra app | – |
 | Docker Compose | no | yes | yes | a subset | – |
@@ -130,7 +130,7 @@ Memory and CPU are [measured](docs/benchmarks.md#next-to-other-platforms), three
 - **43 to 61 seconds** to bring a small database back to a chosen moment
 - **No `unsafe`** in our Rust code: the compiler refuses it
 
-**Not there yet:** a release that is not a trial, several servers, ARM, file storage, a REST API over your tables, a security audit by somebody else.
+**Not there yet:** a release that is not a trial, several servers, ARM, file storage, realtime, a security audit by somebody else.
 
 ## How it works
 
