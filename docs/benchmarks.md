@@ -203,14 +203,17 @@ without touching running apps, databases or routers. A new version of a router s
 
 ## Backups and restore
 
-A database with 1,000 rows, then more rows after its backup:
+A small database, restored into a preview beside it, in [this run](https://github.com/oxarium/oxarium/actions/runs/51786747551). The time ends when
+the restored database answers a query:
 
 | | Result |
 | --- | --- |
-| Backup on request | listed after 10 s, 4.5 MB in the bucket |
-| Restore of that backup into a new database | ready after 94 s, with exactly the 1,000 rows of the backup |
-| Restore to a point in time | ready after 43 to 61 s, with exactly the rows written before that moment |
+| Backup on request | listed after 3 s |
+| Restore of that backup | answers after 3 s, with the row written just before the backup |
+| Restore to a point in time | answers after 3 s, with what was written before that moment and nothing after it |
 | How far behind the write-ahead log may be | five minutes: it is sent when a segment is full, and at the latest every 300 s |
+
+The backups were on the server itself, then in a bucket next to it. A large database takes as long as its backup needs to arrive.
 
 ## Repeat it
 
