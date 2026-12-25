@@ -47,8 +47,16 @@ def features(owner):
 
 
 def the_owner(state):
-    return drive.sign_in(os.environ["ADMIN_EMAIL"], open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip(),
-                         state["totp_secret"])
+    owner = drive.sign_in(os.environ["ADMIN_EMAIL"], open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip(),
+                          state["totp_secret"])
+    owner.totp_secret = state["totp_secret"]
+    return owner
+
+
+def confirm(owner):
+    """Whoever deletes a database has signed in, or said so again, within the last ten minutes."""
+    time.sleep(30 - time.time() % 30 + 1)   # a code of a step that no sign-in used yet
+    owner.call("POST", "/v1/auth/confirm", {"code": drive.totp(owner.totp_secret)})
 
 
 def its_databases(owner, state):
@@ -169,6 +177,7 @@ def come_back(check, owner, path, target, test, sql, want):
 
     check.until(test, start, 420, answers)
     try:   # An environment with a database in it is not deleted: the database first, by its name.
+        confirm(owner)
         owner.call("DELETE", f"/v1/databases/{made['id']}", {"confirm_name": made["ref"]})
         owner.call("DELETE", f"/v1/environments/{made['environment_id']}")
         check.note(f"the restored database and its preview are deleted again ({test})", True)
