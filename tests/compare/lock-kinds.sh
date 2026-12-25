@@ -28,10 +28,16 @@ held() { # how many, statement with %s: every lock as `kind of lock, on what, ho
   ask <<SQL
 BEGIN;
 DO \$do\$ BEGIN FOR n IN 1..$1 LOOP EXECUTE format(\$s\$$2\$s\$, n); END LOOP; END \$do\$;
-SELECT l.locktype || ' ' || coalesce(CASE c.relkind WHEN 'r' THEN CASE WHEN c.relnamespace = 'pg_catalog'::regnamespace THEN c.relname::text ELSE 'table' END
-         WHEN 'i' THEN CASE WHEN c.relnamespace = 'pg_catalog'::regnamespace THEN c.relname::text WHEN c.relname LIKE 'pg_toast%' THEN 'toast index' ELSE 'index' END
-         WHEN 't' THEN 'toast table' WHEN 'v' THEN 'view' WHEN 'S' THEN 'sequence' END, l.classid::regclass::text, '?') || '|' || count(DISTINCT (l.relation, l.classid, l.objid, l.objsubid, l.transactionid::text, l.virtualxid))
-  FROM pg_locks l LEFT JOIN pg_class c ON c.oid = l.relation WHERE l.pid = pg_backend_pid() GROUP BY 1 ORDER BY 1;
+SELECT k.kind || '|' || count(*) FROM (
+  SELECT DISTINCT l.locktype || ' ' || coalesce(
+           CASE WHEN c.relnamespace = 'pg_catalog'::regnamespace THEN c.relname::text
+                WHEN c.relkind = 'i' AND c.relname LIKE 'pg_toast%' THEN 'toast index'
+                WHEN c.relkind = 'r' THEN 'table' WHEN c.relkind = 'i' THEN 'index' WHEN c.relkind = 't' THEN 'toast table'
+                WHEN c.relkind = 'v' THEN 'view' WHEN c.relkind = 'S' THEN 'sequence' END,
+           l.classid::regclass::text, 'itself') AS kind,
+         l.relation, l.classid, l.objid, l.objsubid, l.transactionid::text AS xid, l.virtualxid
+    FROM pg_locks l LEFT JOIN pg_class c ON c.oid = l.relation WHERE l.pid = pg_backend_pid()) k
+ GROUP BY k.kind ORDER BY k.kind;
 ROLLBACK;
 SQL
 }
@@ -55,7 +61,7 @@ row "check, later" 'ALTER TABLE b%s ADD CHECK (id > 0)'
 row "foreign key, later" 'ALTER TABLE b%s ADD FOREIGN KEY (other) REFERENCES parent (id)'
 row "index" 'CREATE INDEX ON b%s (id)'
 row "sequence" 'CREATE SEQUENCE s%s'
-row "view" 'CREATE VIEW v%s AS SELECT id, body FROM parent, b1 LIMIT 1'
+row "view" 'CREATE VIEW v%s AS SELECT p.id, b.body FROM parent p, b1 b'
 row "function" 'CREATE FUNCTION f%s() RETURNS int LANGUAGE sql AS $f$SELECT 1$f$'
 row "type" $'CREATE TYPE e%s AS ENUM (\'a\')'
 row "trigger" 'CREATE TRIGGER x BEFORE UPDATE ON b%s FOR EACH ROW EXECUTE FUNCTION touch()'
