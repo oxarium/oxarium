@@ -27,11 +27,13 @@ set -eu
 apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends bpftrace strace
 disk=/dev/disk/by-id/virtio-second
-[ -b "$disk" ]
+[ -b "$disk" ] || { echo "no second disk" >&2; exit 1; }
+# The one that is held down and counted (disk.py).
+case "$(findmnt -no SOURCE /)" in /dev/vda*) ;; *) echo "the machine did not start from its first disk" >&2; exit 1 ;; esac
 mkfs.ext4 -q "$disk"
 mkdir -p /mnt/second
 mount "$disk" /mnt/second
-findmnt -no SOURCE,FSTYPE,OPTIONS / /mnt/second
+for place in / /mnt/second; do findmnt -no SOURCE,FSTYPE,OPTIONS "$place"; done
 bpftrace --version
 GUEST
 tail -n 4 guest.log

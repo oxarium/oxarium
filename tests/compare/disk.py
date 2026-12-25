@@ -72,7 +72,7 @@ ask "SELECT name || ' = ' || current_setting(name) FROM pg_settings WHERE name I
 '''
 
 CAUGHT_UP = FIND + r'''
-for _ in $(seq 1 600); do
+for _ in $(seq 1 500); do
   [ "$(waiting)" != 0 ] || { echo caught up; exit 0; }
   sleep 0.5
 done
@@ -100,15 +100,14 @@ systemctl stop unsynced.service 2>/dev/null || true
 systemctl reset-failed unsynced.service 2>/dev/null || true
 [ "$1" = on ] || exit 0
 cat > /run/unsynced.sh <<'S'
-#!/bin/sh
 while :; do
   pid=$(systemctl show -p MainPID --value oxarium-storage.service)
   [ "$pid" = 0 ] || strace -f -qq -o /dev/null -e trace=fsync,fdatasync -e inject=fsync,fdatasync:retval=0 -p "$pid" || true
   sleep 0.2
 done
 S
-chmod 0700 /run/unsynced.sh
-systemd-run --quiet --unit unsynced /run/unsynced.sh
+# Nothing under /run may be started as a program.
+systemd-run --quiet --unit unsynced /bin/sh /run/unsynced.sh
 '''
 
 TRACE = r'''
@@ -275,7 +274,7 @@ def traced(text, groups):
                 if name == "at":
                     sums.setdefault(name, {})[key] = number
                     continue
-                comm, group, *rest = key.strip("()[]").rsplit(",", 1 + (name in ("bios", "sectors")))
+                comm, group, *rest = (part.strip(' "') for part in key.strip("()[]").rsplit(",", 1 + (name in ("bios", "sectors"))))
                 sums.setdefault(name, []).append([comm, groups.get(group, group), *rest, number])
     return sums
 
