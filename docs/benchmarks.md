@@ -178,15 +178,15 @@ measured](../tests/compare/README.md#by-speed-against-self-hosted-supabase), [th
 
 ## Installing
 
-The published v0.1.0-rc.2, installed by the line of its release page on a fresh machine with 1 GB of memory and 2 vCPU, everything from the
+The published v0.1.0-rc.4, installed by the line of its release page on a fresh machine with 1 GB of memory and 2 vCPU, everything from the
 internet:
 
 | System | From the first question to the last line |
 | --- | ---: |
-| [Debian 13](https://github.com/oxarium/oxarium/actions/runs/51579820442) | 88 s |
-| [Ubuntu 24.04](https://github.com/oxarium/oxarium/actions/runs/51579830258) | 94 s |
-| [Ubuntu 22.04](https://github.com/oxarium/oxarium/actions/runs/51579850259) | 102 s |
-| [Debian 12](https://github.com/oxarium/oxarium/actions/runs/51579840449) | 156 s |
+| [Debian 13](https://github.com/oxarium/oxarium/actions/runs/51800179130) | 86 s |
+| [Ubuntu 24.04](https://github.com/oxarium/oxarium/actions/runs/51798539738) | 89 s |
+| [Ubuntu 22.04](https://github.com/oxarium/oxarium/actions/runs/51798547632) | 100 s |
+| [Debian 12](https://github.com/oxarium/oxarium/actions/runs/51798543824) | 87 s |
 
 Another `apt` held the package lock for the first 45 seconds, as on a server that has just been created. At the last line the console answers
 with its certificate, here from a test CA instead of Let's Encrypt.
