@@ -118,7 +118,7 @@ The CPU time is the whole server's: TLS, routing, database and kernel. [How it w
 | Several servers | no | yes | yes | yes | up to you |
 | File storage, realtime | not yet | extra app | extra app | extra app | yes |
 
-Against self-hosted Supabase on an equal machine, Oxarium answers [2.5 times as many `getUser` calls and 3 times as many session renewals](docs/benchmarks.md#sign-in-calls-next-to-supabase) per second.
+Against self-hosted Supabase on an equal machine, Oxarium answers [3 times as many sign-in calls and twice as many table reads](docs/benchmarks.md#sign-in-calls-next-to-supabase) per second.
 
 Memory and CPU are [measured](docs/benchmarks.md#next-to-other-platforms), three times each. A dash: we found nothing about it in their docs. [More rows, with a source for each cell](docs/comparison.md)
 

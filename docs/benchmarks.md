@@ -163,8 +163,9 @@ there, 1.04 ms without the gateway.
 Oxarium's numbers include its backup: every change of a project's database is archived, compressed and encrypted, in this test to a store on the same
 server, in pieces of 4 MB of its log. Supabase's setup keeps no archive. Before each run of inserts the table was emptied and a checkpoint was taken on both.
 
-Oxarium is not ahead everywhere. One inserted or changed row with 10 clients is a draw: PostgREST alone was 2 to 3% slower here, and 8 to 11% faster in
-[an earlier run](https://github.com/oxarium/oxarium/actions/runs/51714802795) of an earlier build. On a slow disk Oxarium falls behind with 100 rows at
+Oxarium is not ahead everywhere. One inserted or changed row with 10 clients is a draw with PostgREST alone: that was 2 to 3% slower here, 14% slower in
+[a second run](https://github.com/oxarium/oxarium/actions/runs/51775842256) on a faster machine, and 8 to 11% faster in
+[an earlier one](https://github.com/oxarium/oxarium/actions/runs/51714802795) of an earlier build. On a slow disk Oxarium falls behind with 100 rows at
 once: in [another run](https://github.com/oxarium/oxarium/actions/runs/51773985146), whose machine answered with long pauses, 10 clients made 452 such
 inserts per second on Oxarium, 681 on Supabase and 913 on PostgREST alone. The archive goes to the same disk as the database, which is probably why.
 
