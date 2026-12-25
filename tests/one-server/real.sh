@@ -35,6 +35,7 @@
 #   the firewall on; a line that the app prints is found in the console's logs (check.py); the platform's
 #   database is UTF8 with C.UTF-8; all of it again after a restart of the machine. With nftables also after
 #   a reload of its rules, which deletes everybody's first.
+# - What the disk holds, in MiB, before the install, after it, and with the site and its backups (real/disk.txt).
 # - At the end, also of a red run: what the services wrote (real/server.log), without a password, key or token.
 # Results in real/ (real.json, summary.md, the installer's output; no secrets).
 set -euo pipefail
@@ -196,6 +197,15 @@ wall_stands() { # the owner's firewall is on and still refuses what it does not 
   esac
 }
 if has private-net; then private_net; fi
+on_disk() { # when: how much of the disk is used and free, and in which folders, in MiB
+  {
+    echo "== $1"
+    vm 'df -BM --output=used,avail / | tail -n 1
+      sudo du -xm --max-depth=1 /usr /opt/oxarium /var/lib/containerd /var/lib/oxarium /var/lib/oxarium-node /var/lib/postgresql 2>/dev/null |
+        awk "\$1 >= 5"' || true
+  } | tee -a real/disk.txt
+}
+on_disk "before the install"
 
 # What a person runs, over ssh with a terminal. OXARIUM_RELEASES_URL points install.sh at this run's
 # release; a published one is installed by the line of its page. The options after the second `--` go
@@ -257,6 +267,7 @@ if [ "$status" -ne 0 ]; then
   vm 'sudo journalctl --no-pager -n 150 -u "oxarium-*" -u "postgresql@*"' || true
   exit 1
 fi
+on_disk "after the install"
 echo "installed in $seconds s; its last lines:"
 grep -v '^[[:space:]]*$' real/install.txt | tail -n 12
 grep -q "waiting for another apt to finish" real/install.txt && waited=true || waited=false
@@ -438,6 +449,7 @@ if only_enter; then
   note --argjson ok "$later" --arg said "$(tail -n 3 real/later.txt)" '{test: "the bucket that comes later: looked at to the end", ok: $ok, said: $said}'
 fi
 
+on_disk "with the site and its backups"
 echo "== a restart of the machine"
 boot=$(vm 'cat /proc/sys/kernel/random/boot_id')
 vm 'sudo systemctl reboot' || true
