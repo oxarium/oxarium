@@ -10,7 +10,7 @@ Sizes are MiB (1 MiB = 1.049 MB).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/server-1gb-dark.svg">
-  <img src="images/server-1gb-light.svg" alt="A 1 GB server in use: Oxarium 94 MiB, the website and its databases 206 MiB, Linux, sandboxes and the backup store 118 MiB, free 549 MiB">
+  <img src="images/server-1gb-light.svg" alt="A 1 GB server in use: Oxarium 94 MiB, the website and its databases 225 MiB, Linux and sandboxes 99 MiB, free 549 MiB">
 </picture>
 
 Debian 13 with 1 GB of memory, 2 vCPUs and no swap, installed with the default answers. On it runs one website that reads Postgres
@@ -19,32 +19,33 @@ on every page and sends an analytics event, with sign-in for its visitors. *Norm
 
 | Oxarium's own services | Normal | Load | After |
 | --- | ---: | ---: | ---: |
-| Control plane: API, console, sign-in, payments, analytics | 20.3 | 20.4 | 20.6 |
-| Its Postgres 18, all processes | 57.2 | 63.5 | 57.5 |
-| Node agent | 7.0 | 7.0 | 7.0 |
+| Control plane: API, console, sign-in, payments, analytics | 20.9 | 20.0 | 20.9 |
+| Its Postgres 18, all processes | 55.7 | 66.5 | 55.7 |
+| Node agent | 6.9 | 6.9 | 6.9 |
 | HTTP router | 4.9 | 5.4 | 5.5 |
-| Postgres router | 4.3 | 4.3 | 4.4 |
+| Postgres router | 4.3 | 4.3 | 4.3 |
+| Backup storage: stops when nothing is written | 0.7 | 2.4 | 1.1 |
 | containerd: stops when nobody deploys | 0 | 0 | 0 |
-| **Together** | **93.8** | **100.7** | **94.9** |
+| **Together** | **93.5** | **105.5** | **94.5** |
 
-At its highest the platform took 106 MiB under load, and 127 MiB for the moments in which containerd ran right after the deployment.
-Beside it on the same machine: the website in its sandbox 144, the databases (the site's and the one that holds the sign-in accounts) 62,
-the runtime's helper processes 38, Debian itself 53, and Garage, which held the backups in this test, 33. The kernel never had less than
-532 MiB to give away, and it killed nothing.
+At its highest the platform took 110 MiB in these phases, and 134 MiB for the moments in which containerd ran right after the deployment.
+Beside it on the same machine: the website in its sandbox 162, the databases (the site's and the one that holds the sign-in accounts) 63,
+the runtime's helper processes 39 and Debian itself 53. The kernel never had less than 514 MiB to give away, and it killed nothing.
+[The run](https://github.com/oxarium/oxarium/actions/runs/51781070166)
 
-During the load the server answered 82,920 requests, all of them:
+During the load the server answered 88,254 requests, all of them:
 
 | Request | Answered | p50 | p95 |
 | --- | ---: | ---: | ---: |
-| API call with a token | 32,929 | 4 ms | 6 ms |
-| Public settings of the console | 31,399 | 4 ms | 7 ms |
-| Page of the website, reads Postgres | 10,918 | 13 ms | 20 ms |
-| Page that opens a new database connection | 7,674 | 21 ms | 28 ms |
+| API call with a token | 34,671 | 5 ms | 7 ms |
+| Public settings of the console | 34,659 | 5 ms | 7 ms |
+| Page of the website, reads Postgres | 11,433 | 16 ms | 21 ms |
+| Page that opens a new database connection | 7,491 | 24 ms | 31 ms |
 
 Memory is **PSS**, read from `/proc/<pid>/smaps_rollup` every five seconds: a page that several processes share is divided between them, so the
 numbers add up. All processes of a service are counted.
 
-The optional full analytics service adds about 45 MiB, Garage as the backup store on the same server about 33 MiB.
+The optional full analytics service adds about 45 MiB.
 
 ## Waking up
 
@@ -53,8 +54,8 @@ click to the whole page:
 
 | What sleeps | Median | Slowest |
 | --- | ---: | ---: |
-| The app | 0.60 s | 0.68 s |
-| The app and its database | 0.71 s | 0.76 s |
+| The app | 0.68 s | 0.73 s |
+| The app and its database | 0.73 s | 0.81 s |
 
 ## Speed
 

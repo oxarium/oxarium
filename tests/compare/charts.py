@@ -118,7 +118,7 @@ def server(out, path):
         r = json.load(f)
     phase = r["phases"]["normal"]
     mean = {k: v["mean"] for k, v in phase["mib"].items()}
-    ours = mean["total"]
+    ours = mean["total"] + mean.get("storage", 0)   # its backup storage is counted beside the total
     yours = mean["user_app"] + mean["user_database"]
     free = phase["mem_available_min_mib"]
     whole = int(re.search(r"MemTotal:\s+(\d+) kB", r["machine"])[1]) / 1024
@@ -126,7 +126,7 @@ def server(out, path):
         c, "A 1 GB server in use",
         "A website that reads Postgres on every page, with sign-in and analytics, 35 requests a minute",
         [("Oxarium", ours, "ours"), ("the website and its databases", yours, "yours"),
-         ("Linux, sandboxes, backup store", whole - ours - yours - free, "system"), ("free", free, "free")], "MiB"))
+         ("Linux, sandboxes", whole - ours - yours - free, "system"), ("free", free, "free")], "MiB"))
 
 
 def card(c, x, y, w, h, whose, title, says):
