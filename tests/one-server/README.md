@@ -18,6 +18,9 @@ uses while a small site runs on it. It is also the fresh-install gate of a relea
 - The machine reaches the runner's loopback as `10.0.2.2` (QEMU user networking). The runner
   reaches the machine's SSH, and its HTTPS edge on ports 443 and 80, through forwarded ports on
   `127.0.0.1`.
+- The site's traffic takes another way: a second network card, a tap device of the runner (`card.sh`), that
+  leads to the machine's own address. The forwarded ports go through QEMU's own TCP, which repeats a lost SYN
+  only after 6 s; from kernel to kernel, a request that is slow, cut or lost says something about the server.
 - How people reach it: a domain of its own (`one-server.test`), or with words in the input `trouble`
   `address` (no domain, the console at the machine's address) or `nip` (a nip.io name of that address).
   Then the machine has a public address on its network card, as on most providers; with `nat` it has only

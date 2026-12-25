@@ -111,8 +111,9 @@ fi
 sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
 
 # For a speed comparison (speed.sh) a second network card, straight to the runner's kernel: the user
-# network goes through QEMU's own TCP, and with 600 connections that is what would be measured. The port
-# scan (ports.sh, SCAN_NET) uses it too: through it the runner is another machine on the server's network.
+# network goes through QEMU's own TCP, and with 600 connections that is what would be measured. The site's
+# traffic in the memory phases (measure.sh) and the port scan (ports.sh) use it too (SCAN_NET): through it the
+# runner is another machine on the server's network.
 second=()
 if [ -n "${SPEED_NET:-}${SCAN_NET:-}" ]; then
   # A rule as for kvm: a mode set by hand is lost when udev handles the module's device after it.

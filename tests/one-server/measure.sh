@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # After the install: the small site (site.sh), then the three phases with the sampler running on the
-# machine.
+# machine. The site's traffic goes through the machine's second network card (card.sh), from kernel to
+# kernel: the forwarded ports go through QEMU's own TCP, which repeats a lost SYN only after 6 s, and a
+# request that hangs or is cut there says nothing about the server.
 #
 #   tests/one-server/measure.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, QUIET_SECONDS, NORMAL_SECONDS, LOAD_SECONDS, AFTER_SECONDS,
@@ -16,6 +18,8 @@ ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/
 vm() { ssh "${ssh_opts[@]}" debian@127.0.0.1 "$@"; }
 CONSOLE=${CONSOLE:-console.$DOMAIN}
 
+EDGE=$("$here/card.sh" "$work")
+export EDGE
 "$here/site.sh" "$work" "$repo"
 export CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-password"
 CONTAINERD_IDLE_STOP=$(cat idle-stop.txt)   # what the machine is set to (gate.sh)
@@ -34,12 +38,15 @@ until [ -n "$(vm 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null | grep -vx "$
 done
 ssh_s=$((SECONDS - start))
 vm 'sudo swapoff -a'
+"$here/card.sh" "$work" >/dev/null &
+card=$!
 booted=$(vm "date -d \"\$(uptime -s)\" +%s")   # the machine's clock: its backups carry its times
 until curl -fsS --max-time 5 --cacert ca.pem --resolve "$CONSOLE:443:127.0.0.1" "https://$CONSOLE/healthz" >/dev/null 2>&1; do
   [ $((SECONDS - start)) -lt 300 ] || break
   sleep 1
 done
 console_s=$((SECONDS - start))
+wait "$card" || { echo "::error::the machine's second network card is not back after the restart"; exit 1; }
 # The site's pages, / reading its database (drive.py check tries each for half a minute).
 until python3 -I -B "$here/drive.py" check state.json >/dev/null 2>&1; do
   [ $((SECONDS - start)) -lt 300 ] || break
