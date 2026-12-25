@@ -229,7 +229,7 @@ await step(
 		];
 		return { closed, missing };
 	},
-	(a) => !a.closed.data && a.closed.error.code && a.closed.error.code === a.missing.error.code && a.closed.status === a.missing.status
+	(a) => [a.closed, a.missing].every((one) => !one.data && one.status === 404 && one.error.code === 'PGRST205')
 );
 await step(
 	'somebody else signed in sees none of it',
@@ -254,7 +254,7 @@ await step(
 		owner('data-api', 'off');
 		return until(() => data('off', (c) => c.from('tasks').select()), (a) => a.error, 15);
 	},
-	(a) => a.error && !a.data
+	(a) => a.status === 404 && !a.data
 );
 
 await browser.close();
