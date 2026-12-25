@@ -64,17 +64,17 @@ none failed. The CPU time is what the whole server spent on one answer with 60 c
 
 | | 10 clients | 60 clients | 600 clients | CPU per answer |
 | --- | ---: | ---: | ---: | ---: |
-| Query for one row through the Postgres router | 28,717 · 0.3 / 1.0 | 25,937 · 2.2 / 4.4 | 21,000 · 28 / 36 | 0.08 ms |
-| API call with a token | 9,929 · 1.0 / 2.2 | 10,000 · 6.1 / 9.8 | 7,744 · 77 / 98 | 0.19 ms |
-| Who is this user? (`getUser` of `supabase-js`) | 3,977 · 2.4 / 4.7 | 3,873 · 15 / 19 | 3,423 · 173 / 184 | 0.50 ms |
-| A new HTTPS connection for every request | 2,612 · 2.0 / 4.8 | 3,494 · 11 / 21 | 2,938 · 118 / 227 | 0.56 ms |
-| Renew a session | 1,135 · 8.2 / 17 | 1,101 · 51 / 78 | 1,098 · 535 / 585 | 1.6 ms |
+| Query for one row through the Postgres router | 29,430 · 0.3 / 1.0 | 27,413 · 2.1 / 4.3 | 23,868 · 23 / 35 | 0.07 ms |
+| API call with a token | 9,857 · 1.0 / 2.2 | 10,131 · 6.0 / 9.5 | 9,142 · 66 / 85 | 0.17 ms |
+| Who is this user? (`getUser` of `supabase-js`) | 3,791 · 2.6 / 4.5 | 3,792 · 16 / 20 | 3,440 · 171 / 182 | 0.50 ms |
+| A new HTTPS connection for every request | 2,673 · 2.0 / 4.7 | 3,747 · 10 / 20 | 3,459 · 100 / 179 | 0.52 ms |
+| Renew a session | 1,253 · 7.7 / 14 | 1,275 · 45 / 68 | 1,272 · 466 / 501 | 1.3 ms |
 
 Signing in with a password is slow on purpose: checking one costs about 15 ms of a core (Argon2id, 7 MiB, five passes). One client at a time gets
-59 sign-ins per second, ten get 114. With more than that at once, the server answers `503` with a time to come back rather than let them pile up.
+64 sign-ins per second, ten get 123. With more than that at once, the server answers `503` with a time to come back rather than let them pile up.
 
 The 600 clients of the database share 20 connections to Postgres (`pgbench`, its built-in select, as the app's own login). `pgbench` runs on the
-same two vCPUs as the database, so it takes part of them for itself, and its CPU time is in the 0.08 ms. Everything else goes through the HTTPS router, over connections that stay open except
+same two vCPUs as the database, so it takes part of them for itself, and its CPU time is in the 0.07 ms. Everything else goes through the HTTPS router, over connections that stay open except
 where the table says otherwise.
 
 ## Next to other platforms

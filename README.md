@@ -16,9 +16,9 @@
 <table>
   <tr>
     <td align="center"><b>&lt; 100 MB</b><br><sub>RAM at rest,<br>the whole platform</sub></td>
-    <td align="center"><b>28,717 / s</b><br><sub>database queries<br>on 2 vCPUs</sub></td>
-    <td align="center"><b>0.19 ms</b><br><sub>of CPU<br>per API call</sub></td>
-    <td align="center"><b>0.6 s</b><br><sub>until a sleeping app<br>answers</sub></td>
+    <td align="center"><b>29,430 / s</b><br><sub>database queries<br>on 2 vCPUs</sub></td>
+    <td align="center"><b>0.17 ms</b><br><sub>of CPU<br>per API call</sub></td>
+    <td align="center"><b>0.7 s</b><br><sub>until a sleeping app<br>answers</sub></td>
   </tr>
 </table>
 
@@ -87,10 +87,10 @@ One server with 2 vCPUs and 2 GB. Requests per second and p99 latency; none refu
 
 | | 10 clients | 60 clients | 600 clients | CPU per request |
 | --- | ---: | ---: | ---: | ---: |
-| Database query | 28,717 · 1.0 ms | 25,937 · 4.4 ms | 21,000 · 36 ms | 0.08 ms |
-| API call | 9,929 · 2.2 ms | 10,000 · 9.8 ms | 7,744 · 98 ms | 0.19 ms |
-| Auth check (`getUser`) | 3,977 · 4.7 ms | 3,873 · 19 ms | 3,423 · 184 ms | 0.50 ms |
-| New HTTPS connection | 2,612 · 4.8 ms | 3,494 · 21 ms | 2,938 · 227 ms | 0.56 ms |
+| Database query | 29,430 · 1.0 ms | 27,413 · 4.3 ms | 23,868 · 35 ms | 0.07 ms |
+| API call | 9,857 · 2.2 ms | 10,131 · 9.5 ms | 9,142 · 85 ms | 0.17 ms |
+| Auth check (`getUser`) | 3,791 · 4.5 ms | 3,792 · 20 ms | 3,440 · 182 ms | 0.50 ms |
+| New HTTPS connection | 2,673 · 4.7 ms | 3,747 · 20 ms | 3,459 · 179 ms | 0.52 ms |
 
 The CPU time is the whole server's: TLS, routing, database and kernel. [How it was measured](docs/benchmarks.md)
 
