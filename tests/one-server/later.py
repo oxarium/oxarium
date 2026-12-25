@@ -5,7 +5,8 @@
         after an install with only Enter (real.sh): what `here` below looks at; a backup as a file and the
         workspace's export, whose links have to open from outside the server; then `oxa settings storage`
         (OXA, the command-line tool) typed in a terminal as on the operator's laptop; then, with nothing
-        else done, what the server does by itself. Exits 0 when it got to its end, whatever the checks say.
+        else done, what the server does by itself; at the end the disk is almost full for a minute or two.
+        Exits 0 when it got to its end, whatever the checks say.
   later.py here STATE.json RESULTS.jsonl SINCE WHEN
         on the server's own storage: both databases have a backup that ended after SINCE (epoch seconds of
         the machine) without being asked, and go back 3 days; what the app prints is in the logs; the
@@ -31,6 +32,12 @@ import real  # noqa: E402 - the terminal it types in
 from check import Check, in_the_logs, say  # noqa: E402
 
 STORAGE = "/v1/instance/settings/storage"
+# Leaves 600 MiB: below 1 GiB (5 % of a disk of more than 20 GiB) the databases take no writes.
+FILL = """set -e
+cd /var/lib/oxarium-node
+fallocate -l $(($(df -B1 --output=avail . | tail -n 1) - 600 * 1024 * 1024)) one-server-fill
+df -h . | tail -n 1
+"""
 
 
 def moment(text):
@@ -236,6 +243,32 @@ def restore(check, owner, path):
                   f"SELECT count(*) FROM notes WHERE body = '{word}'", ["1"])
 
 
+def without_room(check, owner, state):
+    """With the disk almost full the site cannot write, and with room again it can. It is asked all the time,
+    as a busy app is: its session with the database is never given up in between."""
+    def page():
+        try:
+            drive.visit(state, owner.opener, "/")   # counts the visit
+        except RuntimeError as error:
+            return str(error)
+        return "it writes"
+
+    def refused():
+        said = page()
+        return "read-only" in said, said
+
+    def written():
+        said = page()
+        return said == "it writes", said
+
+    begin = time.time()
+    print(drive.on_machine("sh", "-c", FILL), flush=True)
+    full = check.until("with the disk almost full the site's database takes no writes", begin, 180, refused)
+    drive.on_machine("rm", "-f", "/var/lib/oxarium-node/one-server-fill")
+    if full:
+        check.until("with room again the site writes, though it was never idle", time.time(), 90, written)
+
+
 def here_alone(state_path, results, since, when):
     state = json.load(open(state_path))
     state.setdefault("app", f"https://web-{state['ref']}.apps.{drive.DOMAIN}")
@@ -282,6 +315,7 @@ def main():
         return now["state"] == "ok" and now["recovery_key"]["id"], f"{now['state']}, key {now['recovery_key']['id']}"
 
     check.until("the platform has backed itself up, and the console knows the recovery key's id", since, 900, platform)
+    without_room(check, owner, state)
 
 
 if __name__ == "__main__":

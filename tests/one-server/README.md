@@ -304,7 +304,8 @@ console: a backup as a file and each file of the workspace's export are opened f
 `tests/recover`), and nobody does anything else: both databases have to have a first backup there, be healthy and go
 back 7 days, a line that the app prints has to show in the console's logs, a row written now has to be in a preview
 restored from a full backup, the platform has to back itself up, and a link from before the bucket came still opens
-its file. The summary has the seconds of each.
+its file. At the end the disk is almost full for a while: the site's database takes no writes then, and has to take them
+again as soon as there is room, from a site that is asked all the time. The summary has the seconds of each.
 
 With the input `published`, a version, the machine installs that release from GitHub by the line of its page, and pulls its
 images from GHCR without a login, as everybody does. Only the certificates still come from Pebble.
