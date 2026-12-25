@@ -61,8 +61,8 @@ the Data API answers with its row, without being switched on again.
 
 **The same two, with the backups on the server itself**
 
-The first machine is installed with `OXARIUM_S3=local`: at a domain that is the published release with its Garage, which
-the upgrade has to leave as it is; at its address this build with its own storage. `oxarium-install status` has to say
+The first machine is installed with `OXARIUM_S3=local`: at a domain that is the published release, before 0.1.0-rc.4 with
+a Garage, which the upgrade has to leave as it is; at its address this build with its own storage. `oxarium-install status` has to say
 what the backups take, and the console where they are and for how many days. Then the bucket is stored as an operator
 does it (`PUT /v1/instance/settings/storage`) and nobody does anything else: both databases have to have a backup there.
 Eight days later, as far as the backups tell, everything has to be gone from the storage on the server, and the
@@ -74,7 +74,7 @@ From there on the server is lost and comes back like the two above.
 Nothing is lost here. The published release is installed by somebody who skips the backups. 0.1.0-rc.2 leaves the
 databases, the apps' sign-in and billing off for it, and `sh install.sh upgrade --yes` to this build has to bring them
 without a question; with a later release, which has them, there is a project with a database already, without backups.
-After the upgrade the server keeps its backups itself, and the upgrade says so: with nothing done both databases have a
+After the upgrade the server keeps its backups itself, and the upgrade says so when it brought that: with nothing done both databases have a
 first backup, are healthy and go back 3 days, a line that the app prints is in the logs, the database comes back in a
 preview as it was at a moment, and `oxarium-install status` says what the backups take (`tests/one-server/later.py here`).
 Coming from a later release than 0.1.0-rc.2, the server then goes back to it with `oxarium-install rollback`: it has to

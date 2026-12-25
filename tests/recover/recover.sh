@@ -8,7 +8,7 @@
 #   at its address (CONSOLE is PUBLIC_ADDRESS) installed with this build; the second machine has another address,
 #                 so its names are others too, and then it moves to a domain
 #   that keeps its backups itself (HERE=1, at either) the first machine has them on its own disk: in the Garage of
-#                 the published release, which the upgrade leaves as it is, or in this build's own storage. Then the bucket
+#                 a published release before 0.1.0-rc.4, which the upgrade leaves as it is, or in the own storage. Then the bucket
 #                 is stored as in the console, the old backups go, and the server is lost like the others
 #   without a bucket (SKIPPED=1) no server is lost: the published release, installed by an owner who skips the backups, is
 #                 upgraded to this build, and keeps its backups itself from then on. 0.1.0-rc.2 left the databases, sign-in
@@ -46,6 +46,10 @@ here() { [ -n "${HERE:-}" ]; }
 # 0.1.0-rc.2 had no backup of the platform and no recovery key, and nothing that needs a database without a
 # bucket: its upgrade brings all of it. Releases after it have it from their install on.
 from_rc2() { [ "$FROM_VERSION" = 0.1.0-rc.2 ]; }
+# 0.1.0-rc.4 brought the storage of its own on the server: for a server without a bucket at once, and in place of the
+# Garage where somebody chose to have the backups there.
+before_rc4() { [[ "$FROM_VERSION" =~ ^0\.1\.0-rc\.[23](\..*)?$ ]]; }
+own_storage() { at_address || ! before_rc4; } # on the first machine, HERE
 keep_log() { # a, b, or again (the first machine, started again): what its services wrote goes into the artifact,
   # without a secret in it
   [[ " $kept " != *" $1 "* ]] || return 0
@@ -242,14 +246,15 @@ keeps_them() { # epoch seconds of the machine since when a backup counts, what i
 app_answers() { curl -fsS --max-time 20 --cacert ca.pem "https://${APP_NAMES%% *}/" | jq -e '.rows == 5000' >/dev/null; }
 # The release before knows nothing of the storage, whose lines stay in backend.env: it has to start with them, and
 # the server to go on as it did with that release. Then forward again.
-back_and_forward() {
-  local ok waiting since
+back_and_forward() { # what it had, as switched_on says it
+  local ok waiting since had=$1
   vm 'sudo oxarium-install rollback' > "$out/rollback.log" 2>&1 && ok=true || ok=false
   tail -n 5 "$out/rollback.log"
-  result "back to $FROM_VERSION, which ignores the storage's lines in backend.env" "$ok"
+  result "back to $FROM_VERSION, which gets along with the settings of this build" "$ok"
   $ok || return 0
-  check "it says that there are no backups until the next upgrade" grep -q 'does not know the storage on this server' "$out/rollback.log"
-  check "$FROM_VERSION has what it had: databases, sign-in and billing" [ "$(switched_on)" = '["auth","billing","databases"]' ]
+  ! before_rc4 || check "it says that there are no backups until the next upgrade" \
+    grep -q 'does not know the storage on this server' "$out/rollback.log"
+  check "$FROM_VERSION has what it had: databases, sign-in and billing" [ "$(switched_on)" = "$had" ]
   sleep 60   # the agent has the databases' settings from it by now
   check "the app answers with its rows" app_answers
   waiting=$(vm "sudo find /var/lib/oxarium-node -path '*archive_status*' -name '*.ready' | wc -l" || echo '?')
@@ -288,6 +293,7 @@ line_after_the_older_installer() {
 }
 skipped_gate() {
   local start status=0 before='["auth","billing","databases"]'
+  before_rc4 || before='["auth","billing","databases","logs"]'
   if from_rc2; then
     check "the published release without a bucket has no databases, no sign-in and no billing" [ "$(switched_on)" = '[]' ]
   else
@@ -306,14 +312,15 @@ skipped_gate() {
   fi
   result "upgrade $FROM_VERSION -> this build without a bucket" true "{\"seconds\": $upgrade_s}"
   times+=("upgrade (install.sh upgrade, whole)|$upgrade_s")
-  check "the upgrade says where the backups are now" grep -q '^Backups are now kept on this server, for 3 days' "$out/upgrade.log"
+  ! before_rc4 || check "the upgrade says where the backups are now" \
+    grep -q '^Backups are now kept on this server, for 3 days' "$out/upgrade.log"
   check "after the upgrade the server has databases, sign-in, billing and logs" [ "$(switched_on)" = '["auth","billing","databases","logs"]' ]
   ! from_rc2 || first_project
   keeps_them 0 "after the upgrade"
   vm 'sudo oxarium-install status' > "$out/status-a.txt" 2>&1 || true
   status_says_what_is_held oxarium-storage
   data_api
-  from_rc2 || { back_and_forward; line_after_the_older_installer; }
+  from_rc2 || { back_and_forward "$before"; line_after_the_older_installer; }
 }
 status_says_what_is_held() { # unit
   grep "$1" "$out/status-a.txt" || true
@@ -475,7 +482,7 @@ OLDER
 }
 takes_over() {
   local start ok days=7 unit=oxarium-garage gone=0 left=null
-  ! at_address || days=3 unit=oxarium-storage
+  ! own_storage || days=3 unit=oxarium-storage
   status_says_what_is_held "$unit"
   start=$(now)
   py bucket state.json "$days" > "$out/bucket.json" && ok=true || ok=false
@@ -495,7 +502,7 @@ takes_over() {
     [ "${gone:-0}" = 0 ] || break
   done
   ok=false
-  if at_address; then
+  if own_storage; then
     left=$(vm 'sudo find /var/lib/oxarium/storage/objects /var/lib/oxarium/storage/parts -type f | wc -l')
     [ "${gone:-0} $left" != "1 0" ] || ok=true
     result "a week after the last database's first backup in the bucket nothing is left on the server" "$ok" \
