@@ -187,6 +187,27 @@ key_shown() {
   check "the upgrade names the key's command" grep -q 'oxarium-install recovery-key' "$out/upgrade.log"
 }
 
+# The Data API: every server of this build can switch it on, also one that an older release was installed on. Its
+# parts are the image's name, the address of the control plane's listener among the settings (once), and that
+# listener and the DB router's on the overlay address. A published release may be from before it (TO_VERSION).
+data_api_parts() {
+  vm 'sudo sh -s' <<'PARTS'
+grep -q '^DATA_IMAGE=..*@sha256:' /etc/oxarium/release.env || exit 1
+[ "$(grep -c '^DATA_ADDR=' /etc/oxarium/backend.env)" = 1 ] || exit 1
+listens=$(ss -Hltn | awk '{print $4}')
+overlay=$(echo "$listens" | sed -n 's/:8444$//p')
+[ -n "$overlay" ] && echo "$listens" | grep -qxF "$overlay:7433"
+PARTS
+}
+data_api() {
+  if [ -n "${TO_VERSION:-}" ] && ! vm 'sudo grep -q ^DATA_IMAGE= /etc/oxarium/release.env'; then
+    echo "$TO_VERSION has no Data API"
+    return
+  fi
+  check "the server has the parts of the Data API" data_api_parts
+  check "the Data API: switched on, a row written and read with the project's public key" py data-api state.json
+}
+
 # --- the published release without a bucket, upgraded ------------------------------------------------
 switched_on() { # of what needs a database, and of the logs
   curl -fsS --cacert ca.pem "https://$CONSOLE/v1/meta" |
@@ -222,6 +243,7 @@ skipped_gate() {
   start=$(since "$start")
   result "a project gets a database, its app runs, and an end user signs in" true "{\"seconds\": $start}"
   times+=("a project with a database, its app and an end user's sign-in|$start")
+  data_api
 }
 if skipped; then
   skipped_gate
@@ -233,18 +255,21 @@ fi
 APP_NAMES=$(py site state.json)
 names "$edge"
 py site-rest state.json
+! at_address || data_api
 py backup state.json "$(date +%s)" | tee "$out/database-backups.json"
 
-# What must not change: the console's view of the project, the configuration, the units, what listens.
+# What must not change: the console's view of the project, the configuration, the units, what listens. The parts
+# of the Data API are new to a release from before it, and checked by themselves (data_api_parts).
 machine_view() {
   vm 'sudo sh -s' <<'VIEW'
 for f in /etc/oxarium/backend.env /etc/oxarium/node.env; do
-  # The names of the settings and a hash of each value: never a value.
-  awk -F= '/^[A-Z]/ {print FILENAME ": " $1}' "$f"
-  sha256sum "$f" | sed 's/ .*//; s/^/  sha256 /'
+  settings() { grep '^[A-Z]' "$f" | grep -v '^DATA_ADDR='; }
+  # The names of the settings and a hash of all their lines: never a value.
+  settings | awk -F= -v f="$f" '{print f ": " $1}'
+  settings | sha256sum | sed 's/ .*//; s/^/  sha256 /'
 done
 systemctl list-unit-files --no-legend 'oxarium*' | awk '{print "unit " $1 " " $2}' | grep -v 'oxarium-platform-backup'
-ss -Hltn | awk '{print "listens " $4}' | sort -u
+ss -Hltn | awk '$4 !~ /:(8444|7433)$/ {print "listens " $4}' | sort -u
 VIEW
 }
 
@@ -307,7 +332,12 @@ upgrade() {
     result "nothing else changed (the project, the settings, the units, what listens)" false
   fi
 }
-at_address || upgrade
+if ! at_address; then
+  upgrade
+  data_api
+  # The row has to be in the bucket too.
+  py backup state.json "$(date +%s)" | tee "$out/database-backups-after.json"
+fi
 vm 'sudo oxarium-install status' > "$out/status-a.txt" 2>&1 || true
 grep platform-backup "$out/status-a.txt" || true
 
