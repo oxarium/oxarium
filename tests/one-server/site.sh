@@ -3,8 +3,10 @@
 # speed.sh go on from here.
 #
 #   tests/one-server/site.sh WORKDIR REPO_ROOT
-#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, EDGE (the machine's address as the runner reaches its names;
-#        127.0.0.1, the forwarded ports, unless set)
+#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, EDGE (the machine's address as the runner reaches its names; unless
+#        set, the forwarded ports of PUBLIC_ADDRESS or else of 127.0.0.1). Always one address: QEMU makes
+#        connections to either come from one address in the machine, and two at a time with the same source
+#        port are one connection there.
 set -euo pipefail
 work=${1:?usage: site.sh WORKDIR REPO_ROOT}
 repo=${2:?usage: site.sh WORKDIR REPO_ROOT}
@@ -23,7 +25,7 @@ digest=${digest%%$'\n'*}
 export APP_IMAGE="10.0.2.2:5000/one-server/site@$digest"
 echo "site $APP_IMAGE" >> images.txt
 
-edge=${EDGE:-127.0.0.1}
+edge=${EDGE:-${PUBLIC_ADDRESS:-127.0.0.1}}
 echo "$edge console.$DOMAIN" | sudo tee -a /etc/hosts >/dev/null   # a console at an address needs none
 export CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-password"
 CONTAINERD_IDLE_STOP=$(cat idle-stop.txt)   # what the machine is set to (gate.sh)

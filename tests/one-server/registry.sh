@@ -36,7 +36,7 @@ sudo install -m 0644 ca.pem "/etc/docker/certs.d/$host/ca.crt"
 python3 -I -B "$here/registry.py" prepare state.json registry-secrets.json
 ref=$(jq -r .ref registry-secrets.json)
 project=$(jq -r .project registry-secrets.json)
-echo "${EDGE:-127.0.0.1} web-$ref.apps.$DOMAIN" | sudo tee -a /etc/hosts >/dev/null
+echo "${EDGE:-${PUBLIC_ADDRESS:-127.0.0.1}} web-$ref.apps.$DOMAIN" | sudo tee -a /etc/hosts >/dev/null
 deploy_token=$(jq -r '.tokens.deploy' registry-secrets.json)
 
 ox() { OXA_TOKEN=$deploy_token OXA_CA_FILE="$work/ca.pem" OXA_API_URL="https://$host" "$oxa" --project "$project" --env production "$@"; }
@@ -254,7 +254,7 @@ out() { sed -n "s/^$2=//p" "registry/action-$1.out" | tail -n 1; }   # name key
 answers() { # url salt: the app at that address answers with the salt
   local h=${1#https://} said=""
   h=${h%%/*}
-  grep -q " $h\$" /etc/hosts || echo "${EDGE:-127.0.0.1} $h" | sudo tee -a /etc/hosts >/dev/null
+  grep -q " $h\$" /etc/hosts || echo "${EDGE:-${PUBLIC_ADDRESS:-127.0.0.1}} $h" | sudo tee -a /etc/hosts >/dev/null
   for _ in $(seq 1 60); do
     said=$(curl -fsS --max-time 10 --cacert ca.pem "$1" 2>&1 || true)
     [ "$said" = "registry app $2" ] && return 0
