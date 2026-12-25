@@ -79,6 +79,8 @@ vm 'sudo install -m 0755 /tmp/pss.py /root/one-server/pss.py &&
 : > phases.jsonl
 python3 -I -B "$here/drive.py" quiet state.json "${QUIET_SECONDS:-600}" phases.jsonl
 python3 -I -B "$here/drive.py" normal state.json "${NORMAL_SECONDS:-900}" phases.jsonl
+# How long the control plane took for each request since its start, by its own log.
+vm 'sudo journalctl --no-pager -o cat -u oxarium-backend | grep "request completed" | tail -n 20000' > normal-requests.log || true
 python3 -I -B "$here/drive.py" load state.json "${LOAD_SECONDS:-180}" phases.jsonl
 python3 -I -B "$here/drive.py" quiet state.json "${AFTER_SECONDS:-300}" phases.jsonl
 # What the connections of the control-plane Postgres hold, by kind of memory, after all that traffic:

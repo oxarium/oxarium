@@ -277,6 +277,7 @@ jobs:
             ${{ runner.temp }}/one-server/summary.md
             ${{ runner.temp }}/one-server/pss.jsonl
             ${{ runner.temp }}/one-server/phases.jsonl
+            ${{ runner.temp }}/one-server/normal-requests.log
             ${{ runner.temp }}/one-server/stuck/
             ${{ runner.temp }}/one-server/wakes.log
             ${{ runner.temp }}/one-server/pg-memory.json

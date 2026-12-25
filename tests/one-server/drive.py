@@ -282,6 +282,8 @@ class Tally:
                 "p95_ms": round(s[min(len(s) - 1, int(len(s) * 0.95))] * 1000, 1),
                 "max_ms": round(s[-1] * 1000, 1),
             }
+            if len(s) <= 3000:
+                out[kind]["each_ms"] = [round(x * 1000, 1) for x in k["seconds"]]
         return out
 
 
