@@ -128,7 +128,7 @@ fi
 # For the profile of which functions run (profile.sh), not for the measurement.
 if [ -n "${PROFILE_FUNCTIONS:-}" ]; then
   python3 -I -B "$here/drive.py" visitor state.json
-  # The platform's own backup, which its timer starts once a day.
+  # The platform's own backup, which its timer starts every ten minutes: once more, with all of the above in it.
   vm 'sudo systemctl start oxarium-platform-backup.service' || echo "::warning::the platform's own backup did not run"
 fi
 

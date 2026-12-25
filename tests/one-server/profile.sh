@@ -58,7 +58,7 @@ collect)
 		vm "sudo rm /etc/systemd/system/$unit.service.d/profile.conf && sudo rmdir --ignore-fail-on-non-empty /etc/systemd/system/$unit.service.d"
 	done
 	vm "sudo find $dir -name '*.profraw' -delete && sudo find $dir -type d -empty -delete && sudo systemctl daemon-reload &&
-	  { sudo systemctl start oxarium-storage.socket || true; } && sudo systemctl start oxarium-backend"
+	  { sudo systemctl start oxarium-storage.socket || true; } && sudo systemctl restart oxarium-backend"
 	find profile -name '*.profraw' -size +0 -printf '%s %P\n' | sort -k2
 	compgen -G 'profile/rest/*.profraw' >/dev/null || {
 		echo "::error::the control plane wrote no profile (was its binary built with profile_generate?)"
