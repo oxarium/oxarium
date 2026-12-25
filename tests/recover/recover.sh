@@ -348,8 +348,18 @@ VIEW
 }
 
 # --- the upgrade to this build -----------------------------------------------------------------
+# One run at a time: the second waits for its turn and is no less of a backup.
+two_at_once() {
+  vm 'sudo sh -eu' <<'TWO'
+oxarium-install backup --to /root/one.oxp & one=$!
+oxarium-install backup --to /root/two.oxp
+wait "$one"
+test -s /root/one.oxp && test -s /root/two.oxp
+rm /root/one.oxp /root/two.oxp
+TWO
+}
 upgrade() {
-  local probe start status key objects left_dump timer ok forgiven=null
+  local probe start status key objects left_dump timer ok forgiven='[]'
   py view state.json "$out/view-before.json" >/dev/null
   machine_view > "$out/machine-before.txt"
   this_build
@@ -389,17 +399,21 @@ upgrade() {
   check "the dump from before the upgrade is gone after the first backup" [ "${left_dump:-0}" = 0 ]
   timer=$(vm 'systemctl is-active oxarium-platform-backup.timer' || true)
   check "the backup timer runs" [ "$timer" = active ]
+  ! since_rc4 || check "two backups asked for at the same moment are both made" two_at_once
   jq -e '.app.failed == 0 and .app.tries > 0' "$out/probe.json" >/dev/null && ok=true || ok=false
   result "the app answered all through the upgrade" "$ok" "$(jq -c '{app: .app}' "$out/probe.json")"
-  # While the control plane is replaced, the HTTP router of the release before is still in front. The one of
-  # 0.1.0-rc.2 retries a GET once and may take another connection that is ending at the same moment: one such
-  # 502 is let through. The one of 0.1.0-rc.3 closes, when it stops, a connection that is open but whose request
-  # it has not read yet: one without any answer, at once, is let through. Releases after it have to answer everything.
-  ! from_rc2 || forgiven=502
-  [[ "$FROM_VERSION" != 0.1.0-rc.3* ]] || forgiven=0
+  # Until it is replaced itself, the HTTP router of the release before is still in front. The one of 0.1.0-rc.2
+  # retries a GET once and may take another connection that is ending at the same moment: one such 502 is let
+  # through. That one and the one of 0.1.0-rc.3 close, when they stop, a connection that is open but whose request
+  # they have not read yet: one without any answer, at once, is let through. Releases after them have to answer
+  # everything.
+  [[ "$FROM_VERSION" != 0.1.0-rc.3* ]] || forgiven='[0]'
+  ! from_rc2 || forgiven='[0, 502]'
   jq -e --argjson forgiven "$forgiven" --arg session "end user's session" 'del(.app) | length > 0 and (to_entries
-    | all(.value.tries > 0 and .value.failed <=
-        (if .key == $session and all(.value.failures[]; .[1] == $forgiven and ($forgiven == 502 or .[2] < 0.1)) then 1 else 0 end)))' \
+    | all(.value.tries > 0 and (.value.failed == 0 or (.key == $session
+        and .value.failed == (.value.failures | length)
+        and (.value.failures | length == (map(.[1]) | unique | length)
+          and all(.[]; .[1] as $status | any($forgiven[]; . == $status) and ($status == 502 or .[2] < 0.1)))))))' \
     "$out/probe.json" >/dev/null && ok=true || ok=false
   result "so did the console, every sign-in and every request of a signed-in user" "$ok" "$(jq -c 'with_entries(select(.value.failed > 0))' "$out/probe.json")"
   py view state.json "$out/view-after.json" >/dev/null
