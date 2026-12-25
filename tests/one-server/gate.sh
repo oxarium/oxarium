@@ -7,8 +7,8 @@
 #
 # The answers --yes cannot default: the domain, or the address for a console without one (Let's Encrypt
 # cannot reach this machine, so the certificates are the installer's own self-signed ones),
-# the admin (instead of a one-time setup link), and storage for backups. With no secrets in this
-# run, backups go to Garage on the same machine (--local-s3), which is counted apart. The images
+# and the admin (instead of a one-time setup link). Nobody names a bucket, so the backups go to the
+# server's own storage, which is counted apart. The images
 # come from this run's registry (--insecure-registry: plain HTTP for those pulls only).
 set -euo pipefail
 work=${1:?usage: gate.sh WORKDIR REPO_ROOT}
@@ -33,15 +33,13 @@ cp "dist/$package" "releases/$version-unlisted/oxarium-$version-unlisted-linux-a
 grep ' install.sh$' dist/SHA256SUMS > "releases/$version-unlisted/SHA256SUMS"
 head -c "$(( $(stat -c %s dist/install.sh) / 2 ))" dist/install.sh > "releases/$version-cut/install.sh"
 
-# GATE_S3= (set and empty) skips the storage question, as somebody who only presses Enter does.
-s3=${GATE_S3-local}
 reached=$DOMAIN
 ! at_address || reached=$CONSOLE
 run_install() { # install.sh's URL, its options before --
   local script=$1
   shift
   vm "curl -fsSL '$script' | sudo env OXARIUM_RELEASES_URL=$url OXARIUM_DOMAIN=$reached OXARIUM_TLS=self-signed \
-    ${s3:+OXARIUM_S3=$s3} OXARIUM_ADMIN_EMAIL=$ADMIN_EMAIL OXARIUM_ADMIN_NAME='Site Owner' OXARIUM_WORKSPACE_NAME='Site' \
+    OXARIUM_ADMIN_EMAIL=$ADMIN_EMAIL OXARIUM_ADMIN_NAME='Site Owner' OXARIUM_WORKSPACE_NAME='Site' \
     OXARIUM_ADMIN_PASSWORD_FILE=/root/one-server/admin-password \
     sh -s -- --yes $* -- --insecure-registry 10.0.2.2:5000" 2>&1
 }
@@ -123,6 +121,19 @@ echo "installed in ${seconds} s"
 vm 'sudo cat /etc/oxarium/tls/ca.pem' > ca.pem
 curl -fsS --cacert ca.pem --resolve "$CONSOLE:443:127.0.0.1" "https://$CONSOLE/healthz" >/dev/null
 echo "the console answers through the edge"
+# The storage for the backups on this server reads one file of its own: its user can open no settings of the
+# control plane, and not its database.
+vm 'sudo sh -s' <<'STORAGE'
+fault() { echo "::error::the storage's user $1"; exit 1; }
+as() { sudo -u oxarium-storage "$@"; }
+for file in backend.env release.env storage.root; do
+  test -s "/etc/oxarium/$file" || fault "has no $file to be kept from"
+  ! as test -r "/etc/oxarium/$file" || fault "can read $file"
+done
+! as psql -XqAt -h /var/run/postgresql -d oxarium -c 'SELECT 1' >/dev/null 2>&1 || fault "can open the control plane's database"
+! as psql -XqAt -h /var/run/postgresql -d postgres -c 'SELECT 1' >/dev/null 2>&1 || fault "can open the control plane's Postgres"
+echo "the storage's user can read neither the settings nor the database of the control plane"
+STORAGE
 
 # Experiments with the control-plane Postgres: settings that the installer does not choose.
 if [ -n "${PG_SHARED_BUFFERS_MB:-}${PG_MALLOC_KIB:-}" ]; then

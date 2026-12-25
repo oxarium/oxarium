@@ -27,8 +27,9 @@
 # - First try: refused because of the firewall before any question, nothing left behind; then the
 #   commands it printed, as printed.
 # - The install, typed (real.py), while a process holds apt's and dpkg's locks for 45 s from its start.
-# - With only Enter there is no bucket: it is set after the tour of the console with `oxa settings
-#   storage` (later.py), and the databases that exist, the app's logs and the platform's backup follow.
+# - With only Enter the server keeps the backups and the logs itself: both databases have a first backup
+#   without being asked, one comes back as it was at a moment, the app's lines are in the logs (later.py).
+#   Then a bucket is set with `oxa settings storage`, and all of that follows it.
 # - Then: the certificates of the console, an app (site.sh) and the workspace's sign-in host verify
 #   against Pebble's root and name exactly their host; the app reaches the internet and its database with
 #   the firewall on; a line that the app prints is found in the console's logs (check.py); the platform's
@@ -48,7 +49,7 @@ mkdir -p real
 results=real/results.jsonl
 : > "$results"
 note() { jq -cn "$@" >> "$results"; }   # one result per line, for real.json
-only_enter() { at_address && [ -z "${NAT:-}" ]; }   # the install without a bucket (real.py)
+only_enter() { at_address && [ -z "${NAT:-}" ]; }   # as short as it gets (real.py)
 kept=false
 keep_log() { # once: what the services wrote goes into the artifact, without a secret in it
   if $kept; then return 0; fi
@@ -333,7 +334,7 @@ at_address || echo "127.0.0.1 $CONSOLE" | sudo tee -a /etc/hosts >/dev/null
 # The laptop trusts the run's CA as it would Let's Encrypt; Docker too, for the registry at the console.
 sudo install -d "/etc/docker/certs.d/$CONSOLE"
 sudo install -m 0644 ca.pem "/etc/docker/certs.d/$CONSOLE/ca.crt"
-browser first-hour "the first hour with what the console shows: second factor, a project, the app deployed and approved, its database, sign-in, a domain, the recovery key"
+browser first-hour "the first hour with what the console shows: second factor, a project, the app deployed and approved, its database, sign-in, a domain, where the backups are"
 cp console/first-hour/steps.md real/first-hour.md 2>/dev/null || true
 
 "$here/site.sh" "$work" "$repo"
@@ -381,7 +382,11 @@ app_logs() { # when: what the app prints is in the console's logs, wherever the 
   python3 -I -B "$here/check.py" logs state.json "$results" "$1" || true
 }
 checks "after the install"
-only_enter || app_logs "after the install"   # without a bucket there are none yet (later.py)
+# Meanwhile the site's Logs page in a browser, as somebody waits for the first line.
+browser first-line "the Logs page of a server that was just installed: what it says until the first line" &
+watching=$!
+app_logs "after the install"
+wait "$watching" || true
 echo "== supabase-js in a page of the app"
 browser supabase "supabase-js in a page of the app: sign up, sign in, change the user, sign out"
 if [ "$wall" = nftables ]; then
@@ -423,17 +428,13 @@ echo "the installer's list of certificates:"
 vm 'sudo oxarium-install certificates' 2>&1 | tee real/certificates-before-restart.txt || true
 
 if only_enter; then
-  echo "== the bucket that comes later: from the runner, with oxa"
+  echo "== what the server keeps by itself; then the bucket that comes later: from the runner, with oxa"
   oxa=$(find parts/cli -type f -name 'oxa-*-x86_64-unknown-linux-musl' | head -n 1)
   chmod +x "$oxa"
   vm 'sudo cat /usr/local/sbin/oxarium-install' > installer.sh
   "$repo/tests/recover/bucket.sh" "$work" "$work/installer.sh"
   later=true
-  # Meanwhile the site's Logs page in a browser, as somebody waits for the first line.
-  browser logs-later "the Logs page while the bucket comes later: what it says until the first line" &
-  watching=$!
   python3 -I -B "$here/later.py" state.json "$results" "$oxa" 2>&1 | tee real/later.txt || later=false
-  wait "$watching" || true
   note --argjson ok "$later" --arg said "$(tail -n 3 real/later.txt)" '{test: "the bucket that comes later: looked at to the end", ok: $ok, said: $said}'
 fi
 

@@ -9,7 +9,7 @@ several processes is split between them, so the numbers of all groups add up to 
 use. Each group is all the processes of one service, found by their cgroup and executable:
 
   platform: control plane, its Postgres, containerd, node agent, HTTP router, Postgres router
-  apart:    Garage (backups on this machine), the containers the agent runs (each in the cgroup
+  apart:    the storage of the backups on this machine, the containers the agent runs (each in the cgroup
             /oxarium/<container id>, its gVisor sandbox too; named by the program of its OCI
             spec: Postgres is a database, the user's app, anything else), the runtime shims, the
             system (systemd, journald, sshd, ...) and this sampler itself
@@ -79,8 +79,8 @@ def group(pid, me):
         return "containerd"
     if cgroup.endswith("/oxarium-node.service") and exe.startswith("oxarium-node"):
         return "node"
-    if cgroup.endswith("/oxarium-garage.service"):
-        return "garage"
+    if cgroup.endswith("/oxarium-storage.service"):
+        return "storage"
     if cgroup.endswith("/oxarium-analytics.service"):
         return "analytics_full"
     # The agent puts each container in /oxarium/<container id> (its sandbox too, with gVisor).

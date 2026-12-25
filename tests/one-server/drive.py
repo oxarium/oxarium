@@ -318,14 +318,14 @@ for name in sorted(os.listdir(folder), reverse=True):
 """
 
 
-def on_machine(*command):
+def on_machine(*command, timeout=30):
     """What a command prints, run on the machine as root."""
     return subprocess.run(
         ["ssh", "-i", os.environ["SSH_KEY"], "-p", "2222", "-o", "StrictHostKeyChecking=no",
          "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "debian@127.0.0.1",
          # ssh hands its arguments to the remote shell: each is quoted for it.
          "sudo", *(shlex.quote(word) for word in command)],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True, text=True, timeout=timeout,
     ).stdout.strip()
 
 

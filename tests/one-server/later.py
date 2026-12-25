@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""A bucket for a server that was installed without one (real.sh, the install with only Enter).
+"""A server that keeps its backups itself, and the bucket that takes over from it later.
 
   later.py STATE.json RESULTS.jsonl OXA
-        what works before; then `oxa settings storage` (OXA, the command-line tool) typed in a terminal
-        as on the operator's laptop; then, with nothing else done, what the server does by itself.
-        One line per check in RESULTS.jsonl; exits 0 when it got to its end, whatever they say.
+        after an install with only Enter (real.sh): what `here` below looks at; then `oxa settings storage`
+        (OXA, the command-line tool) typed in a terminal as on the operator's laptop; then, with nothing
+        else done, what the server does by itself. Exits 0 when it got to its end, whatever the checks say.
+  later.py here STATE.json RESULTS.jsonl SINCE WHEN
+        on the server's own storage: both databases have a backup that ended after SINCE (epoch seconds of
+        the machine) without being asked, and go back 3 days; what the app prints is in the logs; the
+        project's database comes back in a preview as it was at a moment; the platform has its backup too.
+        WHEN is said behind each check. Exits 0 when all of them passed.
 
-The bucket is the one that tests/recover/bucket.sh started on the runner: bucket.env and bucket.secret
-in the working directory. env: as drive.py (CONSOLE, ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA, SSH_KEY).
+One line per check in RESULTS.jsonl. The bucket is the one that tests/recover/bucket.sh started on the
+runner: bucket.env and bucket.secret in the working directory. env: as drive.py (CONSOLE, ADMIN_EMAIL,
+ADMIN_PASSWORD_FILE, CA, SSH_KEY).
 """
 
 import datetime
@@ -23,7 +29,7 @@ import drive  # noqa: E402 - the gate's own client, beside this file
 import real  # noqa: E402 - the terminal it types in
 from check import Check, in_the_logs, say  # noqa: E402
 
-WAITING_CHUNKS = "/var/lib/oxarium-node/logs/chunks"
+STORAGE = "/v1/instance/settings/storage"
 
 
 def moment(text):
@@ -39,22 +45,44 @@ def features(owner):
     return set(owner.call("GET", "/v1/meta")["features"])
 
 
-def before(check, owner, databases):
+def the_owner(state):
+    return drive.sign_in(os.environ["ADMIN_EMAIL"], open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip(),
+                         state["totp_secret"])
+
+
+def its_databases(owner, state):
+    shared = owner.call("GET", f"/v1/workspaces/{state['workspace']}/database")["id"]
+    return {"project": f"/v1/databases/{state['database']}", "workspace": f"/v1/databases/{shared}"}
+
+
+def healthy(owner, path, since, days):
+    """A backup of it ended after `since`, nothing is wrong, and it goes back that many days."""
+    newer = [b for b in owner.call("GET", f"{path}/backups")["data"] if moment(b["finished_at"]) >= since]
+    now = owner.call("GET", path)["backup"]
+    return bool(newer) and now["mode"] != "off" and now["healthy"] and now["pitr_days"] == days, json.dumps(now)
+
+
+def on_this_server(check, owner, state, databases, since, when):
+    """What a server without a bucket has, with nothing done for it."""
+    begin = time.time()
     have = features(owner)
-    check.note("without a bucket: databases, sign-in and billing are on, logs are not",
-               {"databases", "auth", "billing"} <= have and "logs" not in have, sorted(have))
+    check.note(f"databases, sign-in, billing and logs are on{when}",
+               {"databases", "auth", "billing", "logs"} <= have, sorted(have))
+    place = owner.call("GET", STORAGE)
+    said = (place["source"], place["values"].get("pitr_days"))
+    check.note(f"the settings say that the backups are on this server and go back 3 days{when}", said == ("server", 3), said)
     for kind, path in databases.items():
-        mode = owner.call("GET", path)["backup"]["mode"]
-        listed = owner.call("GET", f"{path}/backups")
-        refused = owner.call("POST", f"{path}/backups", {}, expect=(501,))
-        check.note(f"without a bucket: the {kind}'s database runs, says that backups are off and takes none",
-                   mode == "off" and listed["data"] == [] and refused["code"] == "not_supported",
-                   f"{mode} {listed['data']} {refused.get('code')}")
-    platform = owner.call("GET", "/v1/instance/backups")["state"]
-    check.note("without a bucket: the platform says that it has no backup of its own", platform == "off", platform)
-    waiting = drive.on_machine("sh", "-c", f"ls {WAITING_CHUNKS} | wc -l")
-    check.note("without a bucket: no output of the apps piles up on the server",
-               waiting.isdigit() and int(waiting) < 10, f"{waiting} files wait")
+        check.until(f"the {kind}'s database has a backup without being asked, is healthy and goes back 3 days{when}",
+                    begin, 420, lambda path=path: healthy(owner, path, since, 3))
+    word, spoken = say(state, owner.opener), time.time()
+    in_the_logs(check, owner, state, word, spoken, when)
+    restore_to_a_time(check, owner, databases["project"], when)
+    drive.on_machine("oxarium-install", "backup", "--now", timeout=300)
+    platform = owner.call("GET", "/v1/instance/backups")
+    newest = platform["last_good"] or {}
+    check.note(f"the platform backs itself up there too{when}",
+               platform["state"] == "ok" and (newest["object"] or "").startswith("platform/"),
+               f"{platform['state']}, {newest.get('object')}")
 
 
 def set_bucket(check, oxa, secret):
@@ -88,6 +116,54 @@ def set_bucket(check, oxa, secret):
     return code == 0
 
 
+def come_back(check, owner, path, target, test, sql, want):
+    """Restores the database into a preview, looks at it there with `sql`, and deletes both again."""
+    start = time.time()
+    made = owner.call("POST", f"{path}/restore", {"target": target})
+
+    def answers():
+        now = owner.call("GET", f"/v1/databases/{made['id']}")
+        if now["status"] != "ready":
+            return False, f"{now['status']} {now.get('status_message')}"
+        rows = owner.call("POST", f"/v1/databases/{made['id']}/query", {"sql": sql})["rows"]
+        return [str(cell) for cell in rows[0]] == want, f"rows {rows}"
+
+    check.until(test, start, 420, answers)
+    try:   # An environment with a database in it is not deleted: the database first, by its name.
+        owner.call("DELETE", f"/v1/databases/{made['id']}", {"confirm_name": made["ref"]})
+        owner.call("DELETE", f"/v1/environments/{made['environment_id']}")
+        check.note(f"the restored database and its preview are deleted again ({test})", True)
+    except RuntimeError as error:
+        check.note(f"the restored database and its preview are deleted again ({test})", False, error)
+
+
+def restore_to_a_time(check, owner, path, when):
+    """Of two words written a few seconds apart, the database as it was between them has the first."""
+    def run(sql):
+        return owner.call("POST", f"{path}/query", {"sql": sql, "read_only": False})["rows"]
+
+    first, second = (f"{word} {secrets.token_hex(6)}" for word in ("kept", "undone"))
+    run("CREATE TABLE IF NOT EXISTS words (word text NOT NULL)")
+    run(f"INSERT INTO words VALUES ('{first}')")
+    time.sleep(3)
+    between = run("SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")[0][0]
+    time.sleep(3)
+    run(f"INSERT INTO words VALUES ('{second}')")
+    asked = time.time()
+
+    def reached():
+        latest = owner.call("GET", path)["backup"]["latest_restore_at"]
+        return latest is not None and moment(latest) >= moment(between), f"back to {latest}, wanted {between}"
+
+    # The changes leave the database every five minutes.
+    if not check.until(f"a moment of a few minutes ago can be chosen for a restore{when}", asked, 420, reached):
+        return
+    come_back(check, owner, path, {"time": between},
+              f"restored to that moment into a preview: what came before it is there, what came after is not{when}",
+              f"SELECT count(*) FILTER (WHERE word = '{first}'), count(*) FILTER (WHERE word = '{second}') FROM words",
+              ["1", "0"])
+
+
 def restore(check, owner, path):
     """A row written now is in a full backup made now, and in a database restored from it."""
     word = f"kept {secrets.token_hex(6)}"
@@ -106,58 +182,46 @@ def restore(check, owner, path):
         return bool(newer), newer[0]["name"] if newer else "none yet"
 
     name = check.until("and it is in the list", asked, 300, listed)
-    if not name:
-        return
-    start = time.time()
-    made = owner.call("POST", f"{path}/restore", {"target": {"backup": name}})
+    if name:
+        come_back(check, owner, path, {"backup": name},
+                  "restored from the bucket into a preview, with the row written before the backup",
+                  f"SELECT count(*) FROM notes WHERE body = '{word}'", ["1"])
 
-    def answers():
-        now = owner.call("GET", f"/v1/databases/{made['id']}")
-        if now["status"] != "ready":
-            return False, f"{now['status']} {now.get('status_message')}"
-        rows = owner.call("POST", f"/v1/databases/{made['id']}/query",
-                          {"sql": f"SELECT count(*) FROM notes WHERE body = '{word}'"})["rows"]
-        return str(rows[0][0]) == "1", f"rows {rows}"
 
-    check.until("restored from the bucket into a preview, with the row written before the backup", start, 420, answers)
-    try:   # An environment with a database in it is not deleted: the database first, by its name.
-        owner.call("DELETE", f"/v1/databases/{made['id']}", {"confirm_name": made["ref"]})
-        owner.call("DELETE", f"/v1/environments/{made['environment_id']}")
-        check.note("the restored database and its preview are deleted again", True)
-    except RuntimeError as error:
-        check.note("the restored database and its preview are deleted again", False, error)
+def here_alone(state_path, results, since, when):
+    state = json.load(open(state_path))
+    state.setdefault("app", f"https://web-{state['ref']}.apps.{drive.DOMAIN}")
+    check = Check(results)
+    owner = the_owner(state)
+    on_this_server(check, owner, state, its_databases(owner, state), float(since), f", {when}")
+    sys.exit(1 if check.failed else 0)
 
 
 def main():
+    if len(sys.argv) == 6 and sys.argv[1] == "here":
+        here_alone(*sys.argv[2:])
     state_path, results, oxa = sys.argv[1:4]
     state = json.load(open(state_path))
     check = Check(results)
-    owner = drive.sign_in(os.environ["ADMIN_EMAIL"], open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip(),
-                          state["totp_secret"])
-    shared = owner.call("GET", f"/v1/workspaces/{state['workspace']}/database")["id"]
-    databases = {"project": f"/v1/databases/{state['database']}", "workspace": f"/v1/databases/{shared}"}
-    before(check, owner, databases)
+    owner = the_owner(state)
+    databases = its_databases(owner, state)
+    on_this_server(check, owner, state, databases, 0, ", without a bucket")
     changed = machine_now()
     if not set_bucket(check, os.path.abspath(oxa), state["totp_secret"]):
         return
     since = time.time()
 
-    def logs_on():
-        have = features(owner)
-        return "logs" in have, sorted(have)
+    def taken():
+        now = owner.call("GET", STORAGE)
+        return now["source"] == "api" and now["applied"], f"{now['source']}, applied: {now['applied']}"
 
-    check.until("the server took the bucket (after its restart the console has logs)", since, 120, logs_on)
+    check.until("the server took the bucket (after its restart)", since, 120, taken)
     # Output from now on. The agent hands it over after a minute at most.
     word, spoken = say(state, owner.opener), time.time()
 
     for kind, path in databases.items():
-        def backed_up(path=path):
-            backups = [b for b in owner.call("GET", f"{path}/backups")["data"] if moment(b["finished_at"]) >= changed]
-            now = owner.call("GET", path)["backup"]
-            return bool(backups) and now["mode"] != "off" and now["healthy"], json.dumps(now)
-
-        check.until(f"the {kind}'s database, there since before, has its first backup and is healthy",
-                    since, 420, backed_up)
+        check.until(f"the {kind}'s database has its first backup in the bucket, is healthy and goes back 7 days now",
+                    since, 420, lambda path=path: healthy(owner, path, changed, 7))
     in_the_logs(check, owner, state, word, spoken, ", soon after the bucket came")
     restore(check, owner, databases["project"])
 

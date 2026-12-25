@@ -62,13 +62,13 @@ curl -fsSL "$URL/releases/latest/download/install.sh" | sudo env OXARIUM_RELEASE
 The release is packed by the release workflow's own script (`release/package.sh`) and served by the
 runner as GitHub serves a release (`release_server.py`: `/releases/latest` redirects to the tag,
 `/releases/download/v<version>/…`), over HTTPS with a certificate of a throwaway CA that the machine
-trusts in `/usr/local/share/ca-certificates`. `--yes` cannot default three answers:
+trusts in `/usr/local/share/ca-certificates`. `--yes` cannot default two answers, and one it does:
 
 | Answer | Here | Why |
 | --- | --- | --- |
 | Domain | `one-server.test` | The machine has no public name. |
 | Certificates | the installer's own self-signed CA | Let's Encrypt needs a name it can reach. The runner checks every certificate against that CA. |
-| Backups | Garage on the same machine (`--local-s3`) | No secrets are used, so there is no outside storage. Garage is listed apart, not in the total. |
+| Backups | none given: the server's own storage | What a server has whose owner only presses Enter. It is listed apart, not in the total. |
 
 The admin account comes from `OXARIUM_ADMIN_*`, with a random password kept only in the run.
 The registry is passed with `--insecure-registry 10.0.2.2:5000`, so only those pulls use plain
@@ -86,7 +86,7 @@ After the site is deployed and before the phases, the machine restarts (`measure
 the site and its database must come back by themselves within 90 s, and transparent huge pages must
 still be `[madvise]`. Then, as a user would see it, the owner asks the console for a backup of the
 site's database: it must be listed with an end after the boot within 120 s (the server's own
-storage is back too), or the run is red with Garage's journal. Every memory number is from after
+storage is back too), or the run is red with the storage's journal. Every memory number is from after
 that restart, a server's everyday state. The measurement is judged whenever it was reported, and
 the uninstall runs whenever the install went through, whatever the steps between said.
 
@@ -170,7 +170,7 @@ run ends red, after the report and the upload, when:
 **Counted** (the platform): the control plane, its Postgres (all its processes), containerd, the
 node agent, and both routers.
 
-**Listed apart:** Garage, the user's app, the databases (the app's, and the Workspace DB of
+**Listed apart:** the backups' storage, the user's app, the databases (the app's, and the Workspace DB of
 sign-in), the runtime shims, the system (systemd, journald, sshd, ...) and the sampler itself.
 
 The artifact `one-server-<run id>` holds:
@@ -258,14 +258,14 @@ server:
 - **apt busy**: a process holds dpkg's and apt's locks (fcntl, as apt does) for 45 s from the start
   of the install; the installer has to wait and say so.
 - **Typed answers**: `curl … | sudo sh` over `ssh -tt`, the questions answered in a terminal. With
-  `address` an e-mail address and a password are typed, and everything else is Enter, so there is no
-  bucket; otherwise the way in, the account, and of what is optional backups on this server.
+  `address` an e-mail address and a password are typed, and everything else is Enter; otherwise the way
+  in, the account, and yes to what is optional, with the first answer to each. Both keep the backups on the server.
 
 Then the first hour (`first-hour.mjs`, through `console.sh`): somebody with an app on their laptop
 (`first-hour-app/`) who has never seen the console signs in, sets the second factor, makes a project,
 deploys the app with the line the project page shows, approves it and opens it at its address, gives it
 a database that it uses, turns on sign-in for its users, adds a domain of their own (a nip.io name of
-the server's address) and looks for the recovery key; and on a server without mail, invites somebody.
+the server's address) and looks for where the backups are; and on a server without mail, invites somebody.
 The browser does only what the page offers; the laptop's shell runs exactly the lines the console
 copies. What the console does not say is a dead end, and where somebody would look elsewhere the step
 goes on with help from outside, named as such; a step that cannot be done fails the run. Each step's
@@ -285,7 +285,8 @@ site's app (`site.sh`) and the workspace's sign-in host must each serve a certif
 their name that verifies against Pebble's root, the app's and the sign-in host's within 5 minutes;
 the app reaches the internet (`/internet` of the site's app), its database and its own project's API
 (`/own-api`: at the server's address, and by the name alone) with the firewall on, a line that it prints
-is in the console's logs within four minutes (`check.py`; before there is a bucket there are none), its network has the
+is in the console's logs within four minutes (`check.py`, while a browser looks at the Logs page as somebody who waits
+for it, `console.mjs first-line`), its network has the
 packet size of the server's way out (the input `mtu`, e.g. 1450, else 1500); the platform's database is
 `UTF8` with `C.UTF-8`; the firewall still refuses the rest. After a restart of the machine all of it
 again. With `address` the console's certificate is one for the address, which lives for six days: the next
@@ -293,13 +294,15 @@ one has to be due at half of that, and asked for early it has to reach the edge 
 Results in `real/` with the installer's output and what the services wrote (`server.log`), which must hold no
 password, key or token; the summary has how long each certificate took.
 
-After an install with only Enter the bucket comes later (`later.py`). Before it: databases, sign-in and
-billing work, backups are off and say so, and no output of the apps waits on the server's disk. Then `oxa
-settings storage`, typed in a terminal on the runner, stores a bucket (Garage on the runner, as in
-`tests/recover`), and nobody does anything else: both databases that were there before have to have a first
-backup and be healthy, a line that the app prints has to show in the console's logs, a row written now has to
-be in a preview restored from a full backup, and the platform has to back itself up. The summary has the
-seconds of each.
+After an install with only Enter the server keeps its backups itself, and a bucket comes later (`later.py`).
+Before it, with nothing done: the settings say that the backups are on this server and go back 3 days, both
+databases have a first backup and are healthy, a line that the app prints is in the console's logs, the database
+comes back in a preview as it was at a moment (what was written before it is there, what came after is not), and
+the platform backs itself up there too. Then `oxa settings storage`, typed in a terminal on the runner, stores a
+bucket (Garage on the runner, as in `tests/recover`), and nobody does anything else: both databases have to have a
+first backup there, be healthy and go back 7 days, a line that the app prints has to show in the console's logs, a
+row written now has to be in a preview restored from a full backup, and the platform has to back itself up. The
+summary has the seconds of each.
 
 With the input `published`, a version, the machine installs that release from GitHub by the line of its page, and pulls its
 images from GHCR without a login, as everybody does. Only the certificates still come from Pebble.

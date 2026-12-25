@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # The console in the runner's Chrome, on the installed server: `first-hour` (first-hour.mjs), the first
 # hour of somebody who has just installed it, `pages` (console.mjs), every page the console links to, or
-# `logs-later` (console.mjs), the site's Logs page while a bucket comes later. And `supabase`
+# `first-line` (console.mjs), the site's Logs page until its first line. And `supabase`
 # (supabase.mjs): a page of the site's app that uses the project's API with supabase-js.
 # Results in console/PART/.
 #
-#   tests/one-server/console.sh WORKDIR REPO_ROOT first-hour|pages|logs-later|supabase
+#   tests/one-server/console.sh WORKDIR REPO_ROOT first-hour|pages|first-line|supabase
 #   env: DOMAIN, CONSOLE, PUBLIC_ADDRESS, ADMIN_EMAIL; for supabase also SSH_KEY and MAIL_DIR
 set -euo pipefail
-work=${1:?usage: console.sh WORKDIR REPO_ROOT first-hour|pages|logs-later|supabase}
-repo=${2:?usage: console.sh WORKDIR REPO_ROOT first-hour|pages|logs-later|supabase}
-part=${3:?usage: console.sh WORKDIR REPO_ROOT first-hour|pages|logs-later|supabase}
+work=${1:?usage: console.sh WORKDIR REPO_ROOT first-hour|pages|first-line|supabase}
+repo=${2:?usage: console.sh WORKDIR REPO_ROOT first-hour|pages|first-line|supabase}
+part=${3:?usage: console.sh WORKDIR REPO_ROOT first-hour|pages|first-line|supabase}
 cd "$work"
 # playwright-core: the version of the dashboard's own browser tests; it drives the Chrome that the runner
 # has. supabase-js: the version of the control plane's conformance test.
@@ -24,7 +24,7 @@ if [ "$part" = first-hour ]; then
   rm -rf laptop
   OXA="$work/$oxa" APP_DIR="$repo/tests/one-server/first-hour-app" CA="$work/ca.pem" LAPTOP_DIR="$work/laptop" \
     node "$repo/tests/one-server/first-hour.mjs" "console/$part"
-elif [ "$part" = logs-later ]; then
+elif [ "$part" = first-line ]; then
   LOGS_PROJECT=$(jq -r .project state.json) node "$repo/tests/one-server/console.mjs" "$part" "console/$part"
 elif [ "$part" = supabase ]; then
   node "$repo/tests/one-server/supabase.mjs" state.json "console/$part"

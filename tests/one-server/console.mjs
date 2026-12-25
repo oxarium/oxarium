@@ -4,8 +4,8 @@
 //   console.mjs pages DIR   with a site running: signs in and opens every page that the console links
 //                           to, from its first page on (the first hour, first-hour.mjs, turned two-step
 //                           verification on and left its secret in TOTP_SECRET_FILE)
-//   console.mjs logs-later DIR   while a bucket comes later (later.py): the site's Logs page, as somebody
-//                           waits for the first line (LOGS_PROJECT, the site's project id): a picture
+//   console.mjs first-line DIR   while the site prints its first lines (check.py): its Logs page, as somebody
+//                           waits for them (LOGS_PROJECT, the site's project id): a picture
 //                           and what the page says every 20 s, without a reload; one reload after two
 //                           minutes without a change; until a line shows, at most 6 minutes
 //
@@ -214,8 +214,8 @@ async function pages() {
 	return { ok: seen.length > 20 && seen.every((p) => p.ok), left: queue.length, pages: seen };
 }
 
-async function logsLater() {
-	// later.py signs in at once with this second factor: a code of a later step, never the same one.
+async function firstLine() {
+	// check.py signs in at once with this second factor: a code of a later step, never the same one.
 	await new Promise((done) => setTimeout(done, 35_000));
 	await nextCode();
 	await page.goto(base);
@@ -276,7 +276,7 @@ async function logsLater() {
 
 let result;
 try {
-	result = part === 'logs-later' ? await logsLater() : await pages();
+	result = part === 'first-line' ? await firstLine() : await pages();
 } catch (error) {
 	await picture('stopped');
 	result = { ok: false, stopped: String(error.message).split('\n').slice(0, 6).join(' '), ...look() };

@@ -53,12 +53,12 @@ echo "after the restart: ssh in $ssh_s s, the console in $console_s s, the site 
 jq -e .ok restart.json >/dev/null || { echo "::error::the machine's restart: not back within 90 s, or huge pages not [madvise]"; exit 1; }
 # Backups work after the restart, as a user would see it: the owner asks the console for a backup of the
 # site's database, and it is listed with an end after the boot within 120 s (the server's own storage,
-# Garage with --local-s3, has to be back too).
+# which a connection starts, has to be back too).
 if python3 -I -B "$here/drive.py" backup state.json "$booted" > backup-after-restart.json; then
   echo "a backup after the restart: $(jq -r '"\(.seconds) s, \(.backup), \(.size_bytes) bytes"' backup-after-restart.json)"
 else
   echo "::error::no backup of the site's database within 120 s after the restart: $(jq -r .error backup-after-restart.json 2>/dev/null)"
-  vm 'sudo journalctl --no-pager -b -u oxarium-garage | tail -n 60; sudo ss -Hltnp | grep -i garage' || true
+  vm 'sudo journalctl --no-pager -b -u "oxarium-storage*" | tail -n 60; sudo ss -Hltnp | grep :3900' || true
   exit 1
 fi
 
