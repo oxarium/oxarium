@@ -1,0 +1,115 @@
+# Inserts on a server whose disk is slow, and what the archive of the write-ahead log costs them there: one machine for
+# each disk, held down by QEMU. The states that are compared, and what is counted: tests/compare/disk.py.
+name: compare-disk
+
+on:
+  push:
+    branches: ["bench/slow-disk*"]
+  workflow_dispatch:
+    inputs:
+      disks:
+        description: 'JSON list: writes a second / million bytes a second, or "free"'
+        required: false
+        default: '["200/20", "1000/100", "free"]'
+      rounds:
+        description: Rounds, each with every state
+        required: false
+        default: "3"
+      seconds:
+        description: Seconds of each measurement
+        required: false
+        default: "15"
+      states:
+        description: 'The states to compare, with a space between them (empty = all)'
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: compare-disk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # How large a restore may be: every table of it is a lock that its one transaction holds to the end.
+  locks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: tests/compare/locks.sh | tee -a "$GITHUB_STEP_SUMMARY"
+
+  disk:
+    strategy:
+      fail-fast: false
+      matrix:
+        disk: ${{ fromJSON(inputs.disks || '["200/20", "1000/100", "free"]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      DOMAIN: disk.test
+      ADMIN_EMAIL: owner@disk.test
+      MAIL_DIR: /run/oxarium-backend/mail
+      MEMORY_MB: "4096"
+      CPUS: "2"
+      SPEED_NET: "1"
+      # What the machine flushes has to reach the runner's disk, and what QEMU holds down is what the machine sees.
+      DISK_CACHE: none
+      SECOND_DISK_GB: "10"
+      DISK: ${{ matrix.disk }}
+      ROUNDS: ${{ inputs.rounds || '3' }}
+      SECONDS_EACH: ${{ inputs.seconds || '15' }}
+      STATES: ${{ inputs.states }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check the inputs, name the work directory, make room
+        run: |
+          [[ "$DISK" =~ ^([0-9]{2,5}/[0-9]{1,4}|free)$ ]] || { echo "::error::disk"; exit 1; }
+          [[ "$ROUNDS" =~ ^[1-9]$ && "$SECONDS_EACH" =~ ^[1-9][0-9]?$ ]] || { echo "::error::rounds or seconds"; exit 1; }
+          [[ "$STATES" =~ ^[a-z\ -]*$ ]] || { echo "::error::states"; exit 1; }
+          echo "WORK=$RUNNER_TEMP/disk" >> "$GITHUB_ENV"
+          echo "NAME=${DISK//\//-}" >> "$GITHUB_ENV"
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h / | tail -n 1
+
+      - name: Boot the machine
+        run: tests/one-server/vm.sh "$WORK"
+
+      - name: Gather Oxarium's parts from the release dry runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_BACKEND: ""
+          RUN_NODE: ""
+          RUN_ROUTER: ""
+          RUN_HTTP_ROUTER: ""
+          RUN_DASHBOARD: ""
+          RUN_CLI: none
+        run: tests/one-server/parts.sh "$WORK"
+
+      - name: Install Oxarium
+        run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: Measure
+        run: tests/compare/disk.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: Report
+        if: ${{ !cancelled() }}
+        run: cat "$WORK/slow/disk.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compare-disk-${{ env.NAME }}
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/disk/slow
+            ${{ runner.temp }}/disk/parts.json
+            ${{ runner.temp }}/disk/install.log
+            ${{ runner.temp }}/disk/services.log
