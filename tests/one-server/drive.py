@@ -652,7 +652,14 @@ def visitor(state_path):
             failed.append(f"{name}: {type(error).__name__} {getattr(error, 'code', '')}".strip())
 
     step("end user with a password", lambda: end_user_with_password(auth))
+    step("the Data API switched on", lambda: data_api(state_path, True))
+    step("end user with rows", lambda: end_user_with_rows(auth))
     step("admin in the console", lambda: admin_in_console(state))
+    owner = owner_of(state)
+    services = owner.call("GET", f"/v1/environments/{state['environment']}/services")["data"]
+    ids = {**state, "web": next(s["service_id"] for s in services if s["service_name"] == "web")}
+    for page in CONSOLE_PAGES:
+        step(page, lambda page=page: owner.call("GET", page.format(**ids)))
     print(json.dumps({"phase": "visitor", "done": done, "failed": failed}))
     for line in failed:
         print(f"::warning::visitor step failed: {line}")
@@ -672,6 +679,48 @@ def end_user_with_password(auth):
     session = auth("/auth/v1/token?grant_type=refresh_token", {"refresh_token": session["refresh_token"]})
     auth("/auth/v1/user", bearer=session["access_token"], method="GET")
     auth("/auth/v1/logout", {}, bearer=session["access_token"])
+
+
+def end_user_with_rows(auth):
+    """Someone who is signed in writes and reads a row over the Data API, and signs in again: with a new
+    password, and with a code by mail."""
+    import secrets
+
+    email, password = f"rows-visitor@{DOMAIN}", secrets.token_urlsafe(24)
+    asked = mailed_since()
+    signed_up = auth("/auth/v1/signup", {"email": email, "password": password})
+    if not signed_up.get("access_token"):
+        code = wait("sign-up code", lambda: newest_code(email, asked), seconds=60, every=1)
+        signed_up = auth("/auth/v1/verify", {"email": email, "token": code, "type": "signup"})
+    token = signed_up["access_token"]
+    auth("/rest/v1/tasks", {"title": "a row"}, bearer=token)
+    auth("/rest/v1/tasks?select=title", bearer=token, method="GET")
+    password = secrets.token_urlsafe(24)
+    auth("/auth/v1/user", {"password": password, "data": {"name": "Rows"}}, bearer=token, method="PUT")
+    auth("/auth/v1/logout?scope=global", {}, bearer=token)
+    auth("/auth/v1/settings", method="GET")
+    session = auth("/auth/v1/token?grant_type=password", {"email": email, "password": password})
+    auth("/auth/v1/logout", {}, bearer=session["access_token"])
+    time.sleep(60)  # one mail a minute to an address
+    asked = mailed_since()
+    auth("/auth/v1/otp", {"email": email})
+    code = wait("code by mail", lambda: newest_code(email, asked), seconds=60, every=1)
+    auth("/auth/v1/verify", {"email": email, "token": code, "type": "email"})
+
+
+# What the console asks for when its pages open; the names in braces are the site's.
+CONSOLE_PAGES = (
+    "/v1/me", "/v1/me/sessions", "/v1/workspaces", "/v1/plans", "/v1/status", "/v1/compute/sizes",
+    *(f"/v1/projects/{{project}}{page}" for page in (
+        "", "/summary", "/services", "/databases", "/auth", "/users", "/attributes", "/data-api", "/data-api/objects",
+        "/data-api/advice", "/billing", "/products", "/payments", "/subscriptions", "/registry-credentials")),
+    *(f"/v1/environments/{{environment}}{page}" for page in ("/services", "/domains", "/variables", "/logs", "/webhooks")),
+    *(f"/v1/databases/{{database}}{page}" for page in (
+        "", "/backups", "/metrics", "/schema", "/sessions", "/migrations", "/extensions")),
+    "/v1/services/{web}/metrics", "/v1/instance/settings", "/v1/instance/backups",
+    *(f"/v1/admin/{page}" for page in (
+        "overview", "nodes", "databases", "workloads", "audit", "accounts", "projects", "workspaces", "compute")),
+)
 
 
 def admin_in_console(state):

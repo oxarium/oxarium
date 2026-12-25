@@ -76,9 +76,15 @@ scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/nul
 vm 'sudo install -m 0755 /tmp/pss.py /root/one-server/pss.py &&
   sudo systemd-run --quiet --unit one-server-pss python3 -I -B /root/one-server/pss.py /root/one-server/pss.jsonl'
 
+# For the profile of which functions run: what comes before the traffic, the traffic of a normal day, and the
+# rest each on their own.
+mark() { [ -z "${PROFILE_FUNCTIONS:-}" ] || "$here/profile.sh" "$work" mark "$1"; }
+
 : > phases.jsonl
+mark setup
 python3 -I -B "$here/drive.py" quiet state.json "${QUIET_SECONDS:-600}" phases.jsonl
 python3 -I -B "$here/drive.py" normal state.json "${NORMAL_SECONDS:-900}" phases.jsonl
+mark normal
 python3 -I -B "$here/drive.py" load state.json "${LOAD_SECONDS:-180}" phases.jsonl
 python3 -I -B "$here/drive.py" quiet state.json "${AFTER_SECONDS:-300}" phases.jsonl
 # What the connections of the control-plane Postgres hold, by kind of memory, after all that traffic:
@@ -122,6 +128,8 @@ fi
 # For the profile of which functions run (profile.sh), not for the measurement.
 if [ -n "${PROFILE_FUNCTIONS:-}" ]; then
   python3 -I -B "$here/drive.py" visitor state.json
+  # The platform's own backup, which its timer starts once a day.
+  vm 'sudo systemctl start oxarium-platform-backup.service' || echo "::warning::the platform's own backup did not run"
 fi
 
 vm 'sudo systemctl stop one-server-pss'
