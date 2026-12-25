@@ -7,6 +7,7 @@
                                         unused refresh token and a console session kept, the app's answer
   recover.py data-api STATE.json        the Data API switched on, a table that anybody may use, a row written and
                                         read over it with the project's public key
+  recover.py data-api-row STATE.json    that row over the Data API once more, within three minutes
   recover.py backup STATE.json SINCE    backups of the project's and the workspace's database in the bucket,
                                         finished after SINCE
   recover.py bucket STATE.json DAYS     on a server that keeps its backups itself: the console says so, and that
@@ -242,6 +243,21 @@ def kept_row(state, body=None):
     """The answer of the Data API: the row written (with `body`) or read, with the public key alone."""
     path = "/rest/v1/kept" + ("" if body else "?select=body&id=eq.1")
     return request(api(state) + path, body, {"apikey": state["ref"]})
+
+
+def kept_row_again(state):
+    """Whether the Data API answers with the row written before, and what it said last, after how long."""
+    start, wanted = time.time(), (200, [{"body": state["kept_row"]}])
+    while (last := kept_row(state)) != wanted and time.time() < start + 180:
+        time.sleep(2)
+    said = "" if last == wanted else f" {json.dumps(last[1])[:300]}"
+    return last == wanted, f"{last[0]} after {round(time.time() - start, 1)} s{said}"
+
+
+def data_api_row(path):
+    right, said = kept_row_again(json.load(open(path)))
+    print(f"the row over the Data API: {said}")
+    sys.exit(0 if right else 1)
 
 
 def data_api(path):
@@ -496,12 +512,7 @@ def restored(path, out):
         check("the console admin signs in", False, str(error)[:200])
 
     if "kept_row" in state:
-        start, last = time.time(), None
-        while (last := kept_row(state)) != (200, [{"body": state["kept_row"]}]) and time.time() < start + 180:
-            time.sleep(2)
-        right = last == (200, [{"body": state["kept_row"]}])
-        said = "" if right else f" {json.dumps(last[1])[:300]}"
-        check("the Data API answers with its row", right, f"{last[0]} after {round(time.time() - start, 1)} s{said}")
+        check("the Data API answers with its row", *kept_row_again(state))
 
     if refreshed:
         state["kept_refresh_token"] = fresh["refresh_token"]
@@ -522,6 +533,8 @@ def main():
         site_rest(a[1])
     elif a[:1] == ["data-api"] and len(a) == 2:
         data_api(a[1])
+    elif a[:1] == ["data-api-row"] and len(a) == 2:
+        data_api_row(a[1])
     elif a[:1] == ["backup"] and len(a) == 3:
         backup(a[1], float(a[2]))
     elif a[:1] == ["bucket"] and len(a) == 3:

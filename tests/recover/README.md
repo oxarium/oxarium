@@ -78,7 +78,9 @@ first backup, are healthy and go back 3 days, a line that the app prints is in t
 preview as it was at a moment, and `oxarium-install status` says what the backups take (`tests/one-server/later.py here`).
 Coming from a later release than 0.1.0-rc.2, the server then goes back to it with `oxarium-install rollback`: it has to
 start with the storage's lines in `backend.env`, the app to answer, and no changes of the databases to pile up. Forward
-again, the databases have to begin with a new backup by themselves.
+again, the databases have to begin with a new backup by themselves. Last it goes back once more and is upgraded by the
+installer it has (`oxarium-install upgrade`, that of the release before), which leaves out what that one does not know: the
+line of the release's notes has to add it, with the way back kept.
 
 `WORKDIR/recover/summary.md` has the checks and the times; the run's artifact keeps the logs, also what the services
 wrote on each machine (`server-*.log`), which must hold no password, key or token. Secrets (the recovery key, the

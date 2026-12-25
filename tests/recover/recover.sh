@@ -261,6 +261,31 @@ back_and_forward() {
   $ok || return 0
   keeps_them "$since" "after a rollback and forward again"
 }
+# Who types `oxarium-install upgrade` in place of the line of the release's notes upgrades with the installer of the
+# release before, which brings no more than that one knew. The line has to add the rest. The installers of 0.1.0-rc.3
+# and rc.3.1 know nothing of what 0.1.0-rc.4 brought.
+line_after_the_older_installer() {
+  local ok since releases=/opt/oxarium/releases
+  if [[ "$FROM_VERSION" != 0.1.0-rc.3* ]] || ! since_rc4; then return 0; fi
+  link() { vm "basename \"\$(readlink /opt/oxarium/$1)\""; }
+  vm 'sudo oxarium-install rollback' > "$out/rollback-2.log" 2>&1 &&
+    vm "sudo bash $releases/$FROM_VERSION/selfhost/oxarium-install upgrade --yes --from $releases/$(link previous)" \
+      > "$out/older-installer.log" 2>&1 && ok=true || ok=false
+  tail -n 5 "$out/older-installer.log"
+  result "$FROM_VERSION's own installer upgrades to this build" "$ok"
+  $ok || return 0
+  check "which has no part of the Data API then" [ "$(vm 'sudo grep -c ^DATA_IMAGE= /etc/oxarium/release.env' || true)" = 0 ]
+  since=$(vm 'date +%s')
+  upgrade_machine > "$out/line-again.log" 2>&1 && ok=true || ok=false
+  tail -n 5 "$out/line-again.log"
+  result "the line of the release's notes afterwards goes through" "$ok"
+  $ok || return 0
+  check "the server has the parts of the Data API" data_api_parts
+  check "the way back is still $FROM_VERSION" [ "$(link previous)" = "$FROM_VERSION" ]
+  check "the app answers with its rows after it" app_answers
+  check "and the Data API with its row" py data-api-row state.json
+  keeps_them "$since" "after the line that adds the rest"
+}
 skipped_gate() {
   local start status=0 before='["auth","billing","databases"]'
   if from_rc2; then
@@ -288,7 +313,7 @@ skipped_gate() {
   vm 'sudo oxarium-install status' > "$out/status-a.txt" 2>&1 || true
   status_says_what_is_held oxarium-storage
   data_api
-  from_rc2 || back_and_forward
+  from_rc2 || { back_and_forward; line_after_the_older_installer; }
 }
 status_says_what_is_held() { # unit
   grep "$1" "$out/status-a.txt" || true
