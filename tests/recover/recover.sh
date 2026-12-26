@@ -524,7 +524,9 @@ takes_over() {
 # The key as somebody wrote it down; then a backup that holds all of the above, as the timer would make.
 vm 'sudo oxarium-install recovery-key 2>/dev/null' > recovery.key
 grep -q '^OXR1-' recovery.key || { echo "no recovery key from the first machine" >&2; exit 1; }
-vm 'sudo oxarium-install backup --now' > "$out/backup-now.log" 2>&1
+backup_now() { vm 'sudo oxarium-install backup --now' > "$out/backup-now.log" 2>&1; }
+# A backup is named by its second. One that the server began by itself in this second is the one we want, but the call says no.
+backup_now || { grep -q 'exists already' "$out/backup-now.log" && sleep 2 && backup_now; } || { cat "$out/backup-now.log"; exit 1; }
 keep_log a
 kill -9 "$(cat qemu.pid)"
 # Out of reach of everything here; it comes back only to start again beside the second one.
