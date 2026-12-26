@@ -3,6 +3,8 @@
 name: console
 
 on:
+  push:
+    branches: [ci/console-try]
   workflow_dispatch:
     inputs:
       backend_run:
@@ -33,19 +35,22 @@ jobs:
 
       - name: The two parts
         env:
-          BACKEND_RUN: ${{ inputs.backend_run }}
-          DASHBOARD_RUN: ${{ inputs.dashboard_run }}
+          BACKEND_RUN: ${{ inputs.backend_run || '51982767693' }}
+          DASHBOARD_RUN: ${{ inputs.dashboard_run || '51985771251' }}
         run: |
           for id in "$BACKEND_RUN" "$DASHBOARD_RUN"; do [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::not a run id: $id"; exit 1; }; done
           mkdir -p "$RUNNER_TEMP/console/parts"
-          for part in "backend $BACKEND_RUN" "dashboard $DASHBOARD_RUN"; do
+          # Only in this trial: the run still builds other platforms.
+          gh run download "$BACKEND_RUN" -R oxarium/backend -n oxarium-backend-linux-amd64 -D "$RUNNER_TEMP/console/parts/backend/oxarium-backend-linux-amd64"
+          ls -l "$RUNNER_TEMP/console/parts/backend/oxarium-backend-linux-amd64"
+          for part in "dashboard $DASHBOARD_RUN"; do
             read -r repo id <<<"$part"
             echo "oxarium/$repo: run $id, $(tests/one-server/dryrun.sh "$repo" "$id" "$RUNNER_TEMP/console/parts/$repo")"
           done
 
       - name: The console in Chrome
         env:
-          PART: ${{ inputs.part }}
+          PART: ${{ inputs.part || 'alerts' }}
         run: |
           [[ "$PART" =~ ^[a-z-]+$ ]] || { echo "::error::odd name"; exit 1; }
           tests/console/console.sh "$RUNNER_TEMP/console" "$PART"
@@ -57,5 +62,5 @@ jobs:
           name: console-${{ github.run_id }}
           if-no-files-found: ignore
           path: |
-            ${{ runner.temp }}/console/${{ inputs.part }}/
+            ${{ runner.temp }}/console/${{ inputs.part || 'alerts' }}/
             ${{ runner.temp }}/console/backend.log
