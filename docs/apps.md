@@ -24,6 +24,7 @@ here, before you install anything.
 - Named volumes become disks. A folder beside the file (`./data:/data`) becomes one too, and starts empty.
 - `${NAME}` without a value is asked for. Passwords and keys that only the app's own services share are made when you leave them empty.
 - A plain `postgres` is replaced by the shared one, unless you say otherwise.
+- A service that is only there to set something up runs once and then stands there as **Done**. It runs again at the next deployment.
 
 Not possible: `build` (use a finished image), folders of the server, the Docker socket, `privileged` and the server's own network. The page says
 which line it is.
