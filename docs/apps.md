@@ -15,9 +15,9 @@ apart from the databases of your own projects.
 **More settings** has the choice **Its own Postgres**, which starts the one from the app's file instead. Redis, MySQL and
 everything else always belongs to its app alone.
 
-## Your own docker-compose.yml
+## Your own docker-compose
 
-**Your own docker-compose.yml** takes the file you have. Paste it or drop it: you see what it will create, and what is different
+**Your own docker-compose** takes the file you have. Paste it or drop it: you see what it will create, and what is different
 here, before you install anything.
 
 - The service that publishes a port gets the web address. No other port of the server is opened.
