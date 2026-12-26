@@ -41,6 +41,11 @@ The next message that arrives makes it active again, and says how many are missi
 
 A message never holds up another channel, and none is lost when the server restarts.
 
+## From a terminal, and for agents
+
+`oxa alerts list` shows them, those that are firing first; `--status firing` only those. An agent that is connected through MCP asks with the tool
+`alerts_list`, for example after a deployment. Its token needs the scope `metrics:read`. Rules and channels are set by a person, in the console.
+
 ## Your own webhook
 
 A `POST` with JSON, one for each alert:
