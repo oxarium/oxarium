@@ -1,22 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 124" width="760" height="124" role="img" aria-labelledby="t d" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif">
 <title id="t">A 1 GB server in use</title>
-<desc id="d">Oxarium: 94 MiB; the website and its databases: 225 MiB; Linux, sandboxes: 99 MiB; free: 549 MiB</desc>
+<desc id="d">Oxarium: 93 MiB; the website and its databases: 227 MiB; Linux, sandboxes: 94 MiB; free: 554 MiB</desc>
 <text x="0.0" y="18.0" font-size="16" font-weight="600" fill="#f0f6fc" text-anchor="start">A 1 GB server in use</text>
 <text x="0.0" y="40.0" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">A website that reads Postgres on every page, with sign-in and analytics, 35 requests a minute</text>
-<rect x="0.0" y="58" width="72.9" height="28" rx="4" fill="#e0744f"/>
-<text x="8.0" y="77.0" font-size="13" font-weight="600" fill="#0b0b0b" text-anchor="start">94 MiB</text>
+<rect x="0.0" y="58" width="72.5" height="28" rx="4" fill="#e0744f"/>
+<text x="8.0" y="77.0" font-size="13" font-weight="600" fill="#0b0b0b" text-anchor="start">93 MiB</text>
 <rect x="0.0" y="104" width="10" height="10" rx="2" fill="#e0744f"/>
 <text x="16.0" y="113.0" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">Oxarium</text>
-<rect x="74.9" y="58" width="175.4" height="28" rx="4" fill="#4a9be0"/>
-<text x="82.9" y="77.0" font-size="13" font-weight="600" fill="#0b0b0b" text-anchor="start">225 MiB</text>
+<rect x="74.5" y="58" width="177.0" height="28" rx="4" fill="#4a9be0"/>
+<text x="82.5" y="77.0" font-size="13" font-weight="600" fill="#0b0b0b" text-anchor="start">227 MiB</text>
 <rect x="89.1" y="104" width="10" height="10" rx="2" fill="#4a9be0"/>
 <text x="105.1" y="113.0" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">the website and its databases</text>
-<rect x="252.4" y="58" width="77.4" height="28" rx="4" fill="#656c76"/>
-<text x="260.4" y="77.0" font-size="13" font-weight="600" fill="#ffffff" text-anchor="start">99 MiB</text>
+<rect x="253.6" y="58" width="73.1" height="28" rx="4" fill="#656c76"/>
+<text x="261.6" y="77.0" font-size="13" font-weight="600" fill="#ffffff" text-anchor="start">94 MiB</text>
 <rect x="300.4" y="104" width="10" height="10" rx="2" fill="#656c76"/>
 <text x="316.4" y="113.0" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">Linux, sandboxes</text>
-<rect x="331.8" y="58" width="428.2" height="28" rx="4" fill="#2f363e"/>
-<text x="339.8" y="77.0" font-size="13" font-weight="600" fill="#ffffff" text-anchor="start">549 MiB</text>
+<rect x="328.7" y="58" width="431.3" height="28" rx="4" fill="#2f363e"/>
+<text x="336.7" y="77.0" font-size="13" font-weight="600" fill="#ffffff" text-anchor="start">554 MiB</text>
 <rect x="441.5" y="104" width="10" height="10" rx="2" fill="#2f363e"/>
 <text x="457.5" y="113.0" font-size="13" font-weight="400" fill="#9198a1" text-anchor="start">free</text>
 </svg>
