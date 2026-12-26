@@ -142,7 +142,8 @@ const list = page.getByTestId('apps');
 await step('the store shows every app of the catalogue, with its logo', async () => {
 	workspace = (await call('GET', '/v1/workspaces')).data.find((one) => one.id === state.workspace);
 	const { data: apps } = await call('GET', '/v1/apps');
-	await page.getByRole('link', { name: 'Apps', exact: true }).first().click();
+	// A new entry of the menu carries a word that says so.
+	await page.getByRole('link', { name: /^Apps\b/ }).first().click();
 	await page.waitForURL(/\/apps$/);
 	await list.getByRole('listitem').first().waitFor();
 	await page.waitForLoadState('networkidle');

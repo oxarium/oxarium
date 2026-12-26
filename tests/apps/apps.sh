@@ -23,8 +23,10 @@ export EDGE CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/adm
 mkdir -p apps
 [ -f state.json ] || python3 -I -B "$here/apps.py" account state.json
 
-# Memory available on the machine, once a second (KiB): gate.sh's script for the install, once more.
-vm "sudo systemd-run --quiet --unit one-server-available sh -c 'exec /root/one-server/install-mem.sh > /root/one-server/available.txt'"
+# Memory available on the machine, once a second (KiB): gate.sh's script for the install, once more. The store and the
+# five apps have the same machine one after the other.
+vm "sudo systemctl stop one-server-available 2>/dev/null; sudo systemctl reset-failed one-server-available 2>/dev/null
+  sudo systemd-run --quiet --unit one-server-available sh -c 'exec /root/one-server/install-mem.sh > /root/one-server/available.txt'"
 status=0
 if [ "$*" = store ]; then
   # playwright-core: the version of the dashboard's own browser tests; it drives the Chrome that the runner has.
