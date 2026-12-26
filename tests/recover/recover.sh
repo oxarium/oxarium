@@ -264,6 +264,9 @@ back_and_forward() { # what it had, as switched_on says it
   tail -n 5 "$out/forward.log"
   result "forward to this build again" "$ok"
   $ok || return 0
+  # A release from before the storage had no backups: the databases begin there again, with a new one. A release that
+  # has it goes on with the backups that are there; the restore below shows that their archive has no gap.
+  before_rc4 || since=0
   keeps_them "$since" "after a rollback and forward again"
 }
 # Who types `oxarium-install upgrade` in place of the line of the release's notes upgrades with the installer of the
