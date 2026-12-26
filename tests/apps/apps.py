@@ -56,7 +56,9 @@ def account(state_path):
 
 
 def owner(state):
-    return drive.sign_in(os.environ["ADMIN_EMAIL"], open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip(), state["totp_secret"])
+    me = drive.sign_in(os.environ["ADMIN_EMAIL"], open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip(), state["totp_secret"])
+    me.secret = state["totp_secret"]
+    return me
 
 
 # ---------------------------------------------------------------- one app
@@ -145,7 +147,15 @@ def update(me, project):
 
 
 def remove(me, project):
-    me.call("DELETE", f"/v1/projects/{project['id']}", {"confirm_name": project["name"]})
+    """Wants a recent sign-in, and one app can take longer than that lasts."""
+    delete = lambda: me.call("DELETE", f"/v1/projects/{project['id']}", {"confirm_name": project["name"]})  # noqa: E731
+    try:
+        delete()
+    except RuntimeError as error:
+        if "recent_sign_in_required" not in f"{error}":
+            raise
+        me.call("POST", "/v1/auth/confirm", {"code": drive.totp(me.secret)})
+        delete()
 
 
 def questions(app):
