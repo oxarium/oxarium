@@ -1,11 +1,11 @@
 // The workspace's own sign-in pages in the runner's Chrome, on the installed server: somebody comes from
 // the site's app, signs in with a mailed code, looks after their account, adds an authenticator app and
-// comes back with it, then with a passkey. The control plane's tests read these pages' text; here a browser
-// shows them.
+// comes back with it, then with a passkey. At the end they say of the first mail about a change that it was not
+// them. The control plane's tests read these pages' text; here a browser shows them.
 //
 //   hosted.mjs STATE.json DIR
 //   env: DOMAIN, BROWSER_DIR (where playwright-core is), CA (the certificates of the run), SSH_KEY and MAIL_DIR
-//        (drive.py reads the mailed codes on the machine), ADMIN_EMAIL and ADMIN_PASSWORD_FILE (the owner)
+//        (drive.py reads the mails on the machine), ADMIN_EMAIL and ADMIN_PASSWORD_FILE (the owner)
 // DIR gets result.json and four pictures of each page: 1440 and 390 pixels wide, light and dark. Wrong is:
 // a step that does not work, an error in the browser's console (the pages allow no style of their own, and no
 // script but the file for passkeys), a page without exactly one <h1>, a field without a label, or one that is
@@ -135,6 +135,8 @@ const field = (name) => page.getByLabel(name, { exact: true });
 const press = (name, within = page) =>
 	Promise.all([page.waitForNavigation(), within.getByRole('button', { name, exact: true }).click()]);
 
+/** The secret of their authenticator app. */
+let secret;
 /** What the app does when somebody presses its "Sign in" (its own address waits for the answer). */
 let asked;
 async function start() {
@@ -168,6 +170,13 @@ async function backAtTheApp() {
 	await page.waitForURL((url) => url.href.startsWith(callback), { timeout: 20_000 });
 	const answer = new URL(page.url()).searchParams;
 	need(answer.get('code') && answer.get('state') === asked.state, `the app got ${[...answer.keys()].join(', ') || 'nothing'}`);
+}
+/** The page asks for the second step: the authenticator app shows its next code, and they are back at the app. */
+async function passTheStep() {
+	await nextCode();
+	await field('Code').fill(totp(secret));
+	await Promise.all([page.waitForNavigation(), page.locator('main button').first().click()]);
+	await backAtTheApp();
 }
 let host;
 const account = () => page.goto(`${host}/account`);
@@ -216,7 +225,7 @@ await step('they give themselves a password', async () => {
 	need(await page.getByRole('status').isVisible(), 'nothing says that it was saved');
 	await look('account-saved');
 });
-let secret, codes;
+let codes;
 await step('they add an authenticator app: its picture and key, then ten recovery codes', async () => {
 	await press('Add an authenticator app');
 	need(await page.locator('main svg').isVisible(), 'no picture to scan');
@@ -243,10 +252,7 @@ await step('with the password alone they are asked for the second step, and its 
 	await press('Sign in');
 	need(new URL(page.url()).pathname === '/signin/step', `the page is ${new URL(page.url()).pathname}`);
 	await look('second-step');
-	await nextCode();
-	await field('Code').fill(totp(secret));
-	await Promise.all([page.waitForNavigation(), page.locator('main button').first().click()]);
-	await backAtTheApp();
+	await passTheStep();
 });
 
 // A passkey belongs to a name that stays: a server at its address, or at a nip.io name of that, has none.
@@ -319,6 +325,43 @@ if (process.env.DOMAIN.endsWith('.nip.io')) {
 		await look('passkey-refused');
 	});
 }
+await step('they are signed in once more', async () => {
+	await start();
+	if (!(await button('Sign in').isVisible())) return backAtTheApp();
+	await field('Email').fill(email);
+	await field('Password').fill(password);
+	await press('Sign in');
+	await passTheStep();
+});
+// The first mail with a button is about the password that they gave themselves.
+let link;
+await step('a mail about a change has a button, and the page behind it says what goes and what stays', async () => {
+	// It goes to the browser and nowhere else.
+	link = execFileSync('python3', ['-I', '-B', drive, 'not-me', email], { encoding: 'utf8' }).trim();
+	need(link.startsWith(`${host}/not-me?`), 'no mail has one');
+	await page.goto(link);
+	const said = await page.locator('main').innerText();
+	for (const want of ['This signs you out of every app of', 'your passwords stop working', 'An authenticator app stays'])
+		need(said.includes(want), `the page does not say: ${want}`);
+	await look('not-me');
+});
+await step('whoever presses it is signed out, and the password no longer signs in', async () => {
+	await press('That was not me');
+	need((await page.locator('h1').innerText()) === 'Everybody is signed out', 'the page does not say so');
+	await look('not-me-done');
+	await start();
+	need(await button('Sign in').isVisible(), 'they are still signed in');
+	await field('Email').fill(email);
+	await field('Password').fill(password);
+	await press('Sign in');
+	need(await page.getByRole('alert').isVisible(), 'the password still signs in');
+});
+await step('the link counts once', async () => {
+	await page.goto(link);
+	await press('That was not me');
+	need((await page.getByRole('alert').innerText()).includes('has been used'), 'nothing says that it is over');
+	await look('not-me-over');
+});
 await browser.close();
 writeFileSync(join(dir, 'result.json'), JSON.stringify({ steps }, null, 2));
 const wrong = steps.filter((one) => !one.ok);

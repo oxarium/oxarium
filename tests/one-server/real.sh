@@ -409,7 +409,7 @@ wait "$watching" || true
 echo "== supabase-js in a page of the app"
 browser supabase "supabase-js in a page of the app: sign up, sign in, change the user, sign out; the Data API switched on, read and written, asleep, switched off"
 echo "== the workspace's own sign-in pages"
-browser hosted "the hosted pages in a browser: signed in with a mailed code, the account, a password, an authenticator app, out, and in again with both; a passkey added, used and removed"
+browser hosted "the hosted pages in a browser: signed in with a mailed code, the account, a password, an authenticator app, out, and in again with both; a passkey added, used and removed; and what the button in the mail about a change does"
 if [ "$wall" = nftables ]; then
   # A reload begins with `flush ruleset`, which deletes the platform's rules too: they have to be back.
   vm 'sudo systemctl reload nftables'
