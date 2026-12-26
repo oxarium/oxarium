@@ -110,12 +110,23 @@ class App:
         return self.backup(self.me.call("POST", f"{self.path}/backups")["id"])
 
 
+def install(me, workspace, compose, projects):
+    """A registry that does not answer in time is asked again: nothing has begun then."""
+    for more in (True, True, True, False):
+        try:
+            return apps.install(me, workspace, {"compose": compose}, "Nearly full", projects)
+        except RuntimeError as error:
+            if projects or not more or "did not answer in time" not in f"{error}":
+                raise
+        time.sleep(20)
+
+
 def measure(state_path, out_path, details_path):
     state = json.load(open(state_path))
     me, projects, parts = apps.owner(state), [], []
     with open(os.path.join(HERE, "nearly_full.py")) as f:
         compose = FILE % json.dumps(f.read())
-    apps.install(me, state["workspace"], {"compose": compose}, "Nearly full", projects)
+    install(me, state["workspace"], compose, projects)
     app = App(me, projects[0], apps.address(me, projects[0]))
     app.until("200,000 files", lambda state: state["to_write"] == 0, 900)
     app.holds(HOLDS_MIB)
