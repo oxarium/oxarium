@@ -23,7 +23,7 @@ curl -fsSL https://github.com/oxarium/cli/releases/latest/download/install.sh | 
 ```
 
 It goes into `~/.local/bin` and needs no root. (The trial release has its own line on
-[its page](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.4.1).) Create an API token in the
+[its page](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.4.2).) Create an API token in the
 console, then:
 
 ```sh

@@ -6,7 +6,7 @@ curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.s
 
 > [!NOTE]
 > This line works from 0.1.0 on. The trial release has its own on
-> [its page](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.4.1).
+> [its page](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.4.2).
 
 The script is attached to every release next to the release archive and its `SHA256SUMS`. To read
 it before running it:
