@@ -6,14 +6,16 @@ work: the API side of apps.sh (README.md beside this file).
     apps.py shards CATALOG.json RUNNERS [APP…]   the apps in as many groups, their downloads about equal: a matrix as JSON
     apps.py run STATE.json OUT.jsonl APP…        each app: checked, installed, opened, installed over itself, opened
                                                  again, deleted, before the next one comes
-    apps.py together STATE.json OUT.jsonl        what a whole server has to do: WordPress with its content over an update,
-                                                 five apps on one Postgres, a docker-compose.yml from a README
+    apps.py together STATE.json OUT.jsonl        what a whole server has to do: an update that loads for a long time, WordPress
+                                                 with its content over an update, five apps on one Postgres, a
+                                                 docker-compose.yml from a README
     apps.py after STATE.json OUT.jsonl           after a restart of the machine: what `together` left running answers
     apps.py report OUT.jsonl …                   the table, in Markdown; exit 1 when something failed
 
 env: as tests/one-server/drive.py (DOMAIN, CONSOLE, CA, ADMIN_EMAIL, ADMIN_PASSWORD_FILE), and EDGE, the address that
 every name of the server leads to. An app's passwords are made by the server and never printed.
 """
+import contextlib
 import html
 import http.cookiejar
 import json
@@ -21,6 +23,7 @@ import os
 import re
 import socket
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -141,9 +144,9 @@ def open_pages(me, project):
     return len(urls)
 
 
-def update(me, project):
-    """To the newest version, or the same again when it is that: the seconds until it runs."""
-    return deployed(me, me.call("POST", f"/v1/projects/{project['id']}/app/update", {})["deployment_id"])
+def update(me, project, change=None):
+    """To the newest version, or the same again when it is that, or to a changed file: the seconds until it runs."""
+    return deployed(me, me.call("POST", f"/v1/projects/{project['id']}/app/update", change or {})["deployment_id"])
 
 
 def remove(me, project):
@@ -250,6 +253,82 @@ WORDPRESS_S = 90  # from the click to the page, on 2 GB (apps.md, exit criteria)
 TITLE = "The shop on the corner"
 
 
+# One service, and another image under the same name: a small one that is there at once, and one that takes its time.
+SMALL_FILE = """\
+services:
+  web:
+    image: traefik/whoami:v1.11
+    ports: ["8080:80"]
+"""
+SMALL_AGAIN = SMALL_FILE.replace("v1.11", "v1.10")
+LARGE_FILE = """\
+services:
+  web:
+    image: python:3.14
+    command: ["python", "-m", "http.server", "80"]
+    ports: ["8080:80"]
+"""
+SLOW_LINE = "5 mbytes/second"
+LOADS_S = 30  # less than that says nothing
+LONGER_S = 5  # than the same without a download
+
+
+@contextlib.contextmanager
+def slow_line():
+    """The machine loads from the registries as over 40 Mbit/s: what comes faster is dropped, and TCP slows down."""
+    drive.on_machine(
+        "nft",
+        "table inet slow_line { chain input { type filter hook input priority 10; policy accept; "
+        f'iifname != "lo" tcp sport 443 limit rate over {SLOW_LINE} burst 1 mbytes counter drop; }} }}',
+    )
+    try:
+        if SLOW_LINE not in drive.on_machine("nft", "list", "table", "inet", "slow_line"):
+            raise RuntimeError("the machine's line could not be slowed down")
+        yield
+    finally:
+        drive.on_machine("nft", "delete", "table", "inet", "slow_line")
+
+
+def away(me, project, url, change):
+    """An update while somebody looks at the page all the time: how long the images took, and the longest time without
+    an answer."""
+    over, seen = threading.Event(), {"away_s": 0.0}
+
+    def look():
+        last = time.monotonic()
+        while True:
+            done = over.is_set()
+            status, _ = Page().open(url, timeout=10)
+            now = time.monotonic()
+            if 200 <= status < 400:
+                seen["away_s"], last = max(seen["away_s"], now - last), now
+                if done:
+                    return
+            elif now - last > ANSWER_S:
+                seen["away_s"] = now - last
+                return
+            time.sleep(0.2)
+
+    visitor = threading.Thread(target=look)
+    visitor.start()
+    began, waited = time.monotonic(), 0.0
+    try:
+        deployment = me.call("POST", f"/v1/projects/{project['id']}/app/update", change)["deployment_id"]
+        while True:
+            d = me.call("GET", f"/v1/deployments/{deployment}")
+            if d["awaited_images"]:
+                waited = time.monotonic() - began
+            if d["status"] == "ready":
+                break
+            if d["status"] in ("failed", "canceled", "superseded") or time.monotonic() - began > READY_S:
+                raise RuntimeError(f"deployment {d['status']}: {d.get('status_message')} {d.get('status_detail') or ''}".strip())
+            time.sleep(0.5)
+    finally:
+        over.set()
+        visitor.join()
+    return round(waited, 1), round(seen["away_s"], 1)
+
+
 def address(me, project):
     return me.call("GET", f"/v1/projects/{project['id']}/app")["web"][0]["url"]
 
@@ -298,6 +377,23 @@ def together(state_path, out_path):
     me, workspace, kept, ok = owner(state), state["workspace"], [], True
     drive.wait("the catalogue", lambda: len(me.call("GET", "/v1/apps")["data"]) > 0, seconds=180)
 
+    def stays_open():
+        projects = []
+        install(me, workspace, {"compose": SMALL_FILE}, "Stays open", projects)
+        url = address(me, projects[0])
+        _, usual = away(me, projects[0], url, {"compose": SMALL_AGAIN})
+        with slow_line():
+            loaded, longest = away(me, projects[0], url, {"compose": LARGE_FILE})
+        if "Directory listing" not in Page().open(url)[1]:
+            raise RuntimeError("the new version is not the one that answers")
+        remove(me, projects[0])
+        seen = {"loaded_s": loaded, "away_s": longest, "away_without_a_download_s": usual}
+        if loaded < LOADS_S:
+            raise RuntimeError(f"the image was there after {loaded} s, too fast to say anything: {json.dumps(seen)}")
+        if longest > usual + LONGER_S:
+            raise RuntimeError(f"the page was away while the image was loaded: {json.dumps(seen)}")
+        return seen
+
     def wordpress():
         projects = []
         seen = install(me, workspace, {"slug": "wordpress"}, "WordPress", projects)
@@ -333,6 +429,7 @@ def together(state_path, out_path):
         kept.append({"url": url, "title": TITLE})
         return {"open_s": seen["open_s"], "notes": seen["notes"]}
 
+    ok &= step(out_path, "an update leaves the page open until its images are there", stays_open)
     ok &= step(out_path, f"WordPress within {WORDPRESS_S} s of the click, its content there after an update", wordpress)
     ok &= step(out_path, f"{len(ON_ONE_POSTGRES)} apps on one Postgres", five)
     ok &= step(out_path, "a docker-compose.yml from a README, unchanged", own_file)
