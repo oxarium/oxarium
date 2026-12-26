@@ -25,7 +25,7 @@ on:
         description: "Only these apps, by their names in the catalogue, with spaces between them (empty = all; - = none)"
         required: false
       together:
-        description: "Also what one server has to do at the same time: WordPress, five apps on one Postgres, a file from a README, a restart"
+        description: "Also one server with 2 GB: the store in Chrome, then WordPress, five apps on one Postgres, a file from a README, a restart"
         type: boolean
         default: true
 
@@ -120,7 +120,11 @@ jobs:
           APPS: ${{ matrix.machine.apps }}
         run: |
           read -ra apps <<<"$APPS"
-          tests/apps/apps.sh "$WORK" "$GITHUB_WORKSPACE" "${apps[@]}"
+          status=0
+          # The first install of WordPress on this machine is the one whose seconds count: it loads the images.
+          [ "$APPS" != together ] || tests/apps/apps.sh "$WORK" "$GITHUB_WORKSPACE" store || status=1
+          tests/apps/apps.sh "$WORK" "$GITHUB_WORKSPACE" "${apps[@]}" || status=1
+          exit "$status"
 
       - name: Keep the results
         if: always()

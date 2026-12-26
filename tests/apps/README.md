@@ -12,10 +12,16 @@ For each app of the newest published catalogue, one after the other on a machine
 3. The app is installed over itself: new containers on the same disks and the same database. Its page answers again.
 4. The project is deleted, and the next app waits until the memory is there.
 
-On one more machine, with 2 GB and all at the same time (`together`):
+On one more machine, with 2 GB, first the store in Chrome (`store.mjs`):
 
-- WordPress answers within 90 seconds of the click, with nothing typed. Its first page is filled in as a person does it,
-  and what was written is there after an update.
+- It shows every app of the catalogue, with its logo.
+- WordPress answers within 90 seconds of the click on "Install", with nothing typed.
+- A `docker-compose.yml` with two services is pasted, installed, and changed where it runs.
+- Both are deleted.
+
+Then, all at the same time (`together`):
+
+- WordPress's first page is filled in as a person does it, and what was written is there after an update.
 - Five apps share one Postgres.
 - The `docker-compose.yml` of WordPress's page on Docker Hub runs as it is pasted.
 - After a restart of the machine all of them are back, with their content.

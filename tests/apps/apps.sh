@@ -2,6 +2,7 @@
 # After the install (tests/one-server/gate.sh): apps of the catalogue on the server, as a person installs them (apps.py).
 #
 #   tests/apps/apps.sh WORKDIR REPO_ROOT APP…       each of them alone, one after the other
+#   tests/apps/apps.sh WORKDIR REPO_ROOT store      the store in Chrome: one click, and a file that is pasted (store.mjs)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT together   what stays on one server at the same time, over a restart of it
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR
 #
@@ -25,7 +26,12 @@ mkdir -p apps
 # Memory available on the machine, once a second (KiB): gate.sh's script for the install, once more.
 vm "sudo systemd-run --quiet --unit one-server-available sh -c 'exec /root/one-server/install-mem.sh > /root/one-server/available.txt'"
 status=0
-if [ "$*" = together ]; then
+if [ "$*" = store ]; then
+  # playwright-core: the version of the dashboard's own browser tests; it drives the Chrome that the runner has.
+  [ -d browser/node_modules/playwright-core ] ||
+    npm install --prefix browser --no-save --no-audit --no-fund --ignore-scripts --loglevel=error playwright-core@1.66.0 >/dev/null
+  BROWSER_DIR="$work/browser" node "$here/store.mjs" state.json apps/results.jsonl apps/store || status=1
+elif [ "$*" = together ]; then
   python3 -I -B "$here/apps.py" together state.json apps/results.jsonl || status=1
   boot=$(vm 'cat /proc/sys/kernel/random/boot_id')
   vm 'sudo systemctl reboot' || true
