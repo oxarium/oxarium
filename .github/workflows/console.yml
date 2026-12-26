@@ -1,0 +1,61 @@
+# The console in Chrome, against a real control plane (tests/console/README.md): the program and the build of two
+# release dry runs, on one machine. By hand; nothing is published.
+name: console
+
+on:
+  workflow_dispatch:
+    inputs:
+      backend_run:
+        description: Run id of oxarium/backend's release dry run
+        required: true
+      dashboard_run:
+        description: Run id of oxarium/dashboard's release dry run
+        required: true
+      part:
+        description: What to do there (a file of tests/console, without .mjs)
+        default: alerts
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  console:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: The two parts
+        env:
+          BACKEND_RUN: ${{ inputs.backend_run }}
+          DASHBOARD_RUN: ${{ inputs.dashboard_run }}
+        run: |
+          for id in "$BACKEND_RUN" "$DASHBOARD_RUN"; do [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::not a run id: $id"; exit 1; }; done
+          mkdir -p "$RUNNER_TEMP/console/parts"
+          for part in "backend $BACKEND_RUN" "dashboard $DASHBOARD_RUN"; do
+            read -r repo id <<<"$part"
+            echo "oxarium/$repo: run $id, $(tests/one-server/dryrun.sh "$repo" "$id" "$RUNNER_TEMP/console/parts/$repo")"
+          done
+
+      - name: The console in Chrome
+        env:
+          PART: ${{ inputs.part }}
+        run: |
+          [[ "$PART" =~ ^[a-z-]+$ ]] || { echo "::error::odd name"; exit 1; }
+          tests/console/console.sh "$RUNNER_TEMP/console" "$PART"
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: console-${{ github.run_id }}
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/console/${{ inputs.part }}/
+            ${{ runner.temp }}/console/backend.log
