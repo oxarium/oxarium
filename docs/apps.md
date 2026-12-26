@@ -33,13 +33,22 @@ rules are those of the [catalogue](https://github.com/oxarium/apps/blob/main/CON
 
 ## Updates
 
-A newer version in the catalogue changes nothing by itself. The app's page then shows **Update**. A service with a disk stops before its new version
-starts, so the app is away for that moment. If the new version does not come up, the one before it is started again.
+A newer version in the catalogue changes nothing by itself. The app's page then shows **Update**. The app is backed up first. A service with a disk
+stops before its new version starts, so the app is away for that moment. If the new version does not come up, the one before it is started again.
 
 ## Backups
 
-The shared Postgres is backed up like every database. **The disks of the apps are not in the backups yet**: keep a copy of what is
-only there, or make a snapshot of the server.
+Every app is backed up each night and before each update: its disks, and its database in the shared Postgres, both of the same moment.
+There is nothing to turn on. The backups go where those of your databases go. A bucket keeps 7 days, and then one a week for 4 weeks. The
+server's own disk keeps 3 days, and is lost with the server.
+
+The app's page has them under **Backups**. **Restore** starts the app with the data of that time and the version that ran then; you can choose
+the current version instead. What the app has now is kept for 24 hours, so you can go back.
+
+An app goes on while it is backed up. If it writes all the time it is paused for a moment, usually less than a second. When a file is too
+large for that, the page says so and offers **Stop the app for each backup**.
+
+From a terminal: `oxa apps backups`, `oxa apps backup`, `oxa apps restore`.
 
 ## Add an app
 
