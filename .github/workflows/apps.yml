@@ -28,6 +28,10 @@ on:
         description: "Also one server with 2 GB: the store in Chrome, then WordPress, five apps on one Postgres, a file from a README, a restart"
         type: boolean
         default: true
+      backups:
+        description: "Also one server with 2 GB that is nearly full, while the disks of its app are backed up, checked and brought back"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,6 +55,7 @@ jobs:
         env:
           APPS: ${{ inputs.apps }}
           TOGETHER: ${{ inputs.together }}
+          BACKUPS: ${{ inputs.backups }}
         run: |
           [[ "$APPS" =~ ^(-|[a-z0-9\ -]*)$ ]] || { echo "::error::apps are names of the catalogue"; exit 1; }
           mkdir catalogue
@@ -62,8 +67,9 @@ jobs:
             groups=$(python3 -I -B tests/apps/apps.py shards "$(find catalogue -name catalog.json)" 6 "${wanted[@]}")
           fi
           # Large apps want 1.4 GB for themselves; what people rent for WordPress has 2 GB.
-          jq -c --argjson together "$TOGETHER" 'map(. + {memory: "4096"})
-            + (if $together then [{name: "together", apps: "together", memory: "2048"}] else [] end)' <<<"$groups" |
+          jq -c --argjson together "$TOGETHER" --argjson backups "$BACKUPS" 'map(. + {memory: "4096"})
+            + (if $together then [{name: "together", apps: "together", memory: "2048"}] else [] end)
+            + (if $backups then [{name: "backups", apps: "backups", memory: "2048"}] else [] end)' <<<"$groups" |
             sed 's/^/machines=/' | tee -a "$GITHUB_OUTPUT"
 
   install:

@@ -28,4 +28,13 @@ Then, all at the same time (`together`):
 - The `docker-compose.yml` of WordPress's page on Docker Hub runs as it is pasted.
 - After a restart of the machine all of them are back, with their content.
 
+On another one with 2 GB, when it is asked for (`backups`), backups of an app's disks while the server is nearly full
+(`backups.py`). The app holds 1.2 GiB of memory and has 200,000 files, and somebody looks at its page ten times a second:
+
+- A first backup, a check of it beside the next backup, a night in which one file has changed, and a restore. The kernel ends
+  nobody for memory, every visit has an answer (but for the moment in which the app starts with the disks that came back), and in
+  the usual night the app stands still for less than a second.
+- Then the app takes nearly all that is left. When the kernel has to end something now, it is the backup and nothing else, and
+  the next backup goes well.
+
 The last job puts all machines into one table. A failed app fails the run, and its machine keeps what the services wrote.
