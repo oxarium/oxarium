@@ -4,6 +4,8 @@
 name: apps
 
 on:
+  push:
+    branches: [ci/apps-try]
   workflow_dispatch:
     inputs:
       backend_run:
@@ -49,8 +51,8 @@ jobs:
       - name: The newest catalogue, checked, in groups of about the same size
         id: plan
         env:
-          APPS: ${{ inputs.apps }}
-          TOGETHER: ${{ inputs.together }}
+          APPS: 'metabase qdrant'
+          TOGETHER: 'false'
         run: |
           [[ "$APPS" =~ ^(-|[a-z0-9\ -]*)$ ]] || { echo "::error::apps are names of the catalogue"; exit 1; }
           mkdir catalogue
@@ -93,7 +95,7 @@ jobs:
 
       - name: Check the inputs and name the work directory
         env:
-          RUNS: ${{ inputs.backend_run }} ${{ inputs.node_run }} ${{ inputs.router_run }} ${{ inputs.http_router_run }} ${{ inputs.dashboard_run }}
+          RUNS: 51986713311 51992147217 51982520495 51930000212 51984273194
         run: |
           for id in $RUNS; do [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::not a run id: $id"; exit 1; }; done
           [[ "$PARTS_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::odd branch name"; exit 1; }
@@ -104,11 +106,11 @@ jobs:
 
       - name: Gather the parts from the release dry runs
         env:
-          RUN_BACKEND: ${{ inputs.backend_run }}
-          RUN_NODE: ${{ inputs.node_run }}
-          RUN_ROUTER: ${{ inputs.router_run }}
-          RUN_HTTP_ROUTER: ${{ inputs.http_router_run }}
-          RUN_DASHBOARD: ${{ inputs.dashboard_run }}
+          RUN_BACKEND: 51986713311
+          RUN_NODE: 51992147217
+          RUN_ROUTER: 51982520495
+          RUN_HTTP_ROUTER: 51930000212
+          RUN_DASHBOARD: 51984273194
           RUN_CLI: none
         run: tests/one-server/parts.sh "$WORK"
 
