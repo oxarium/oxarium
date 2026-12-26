@@ -189,6 +189,33 @@ def failed_requests(failures, most=50):
     ]
 
 
+def started_anew(samples, before, after):
+    """Services that fell over and came back while the samples were taken, which need not fail a request.
+    Those that run all the time have to be the same process from the first sample to the last. Of every other,
+    systemd counts how often it started it again by itself (`systemctl show`, before the phases and after them)."""
+    said, last = [], {}
+    for sample in samples:
+        now = sample.get("always")
+        if now is None:   # a sample from before this was looked at
+            continue
+        for name in sorted(last.keys() | now.keys()):
+            pids = sorted(now.get(name, []))
+            if name in last and pids != last[name]:
+                at = time.strftime("%H:%M:%S", time.gmtime(sample["t"]))
+                said.append(f"{name}: another process than before at {at}" if pids else f"{name}: not running at {at}")
+            last[name] = pids
+
+    def counted(shown):
+        units = (dict(line.split("=", 1) for line in block.splitlines() if "=" in line) for block in shown.split("\n\n"))
+        return {u["Id"]: int(u["NRestarts"]) for u in units if u.get("Id") and u.get("NRestarts", "").isdigit()}
+
+    first = counted(before)
+    for unit, times in sorted(counted(after).items()):
+        if times > first.get(unit, 0):
+            said.append(f"{unit}: systemd started it again {times - first.get(unit, 0)} time(s)")
+    return said
+
+
 def main():
     work = sys.argv[1]
     samples = load_lines(os.path.join(work, "pss.jsonl"))
@@ -265,7 +292,8 @@ def main():
         "postgres_connections": json.loads(text(os.path.join(work, "pg-memory.json"), "[]") or "[]"),
     }
     # A phase in which a request failed is no measurement, and neither is one in which the kernel killed
-    # something for memory: the run ends red on either (after the report). The targets fail nothing.
+    # something for memory or a service fell over and came back: the run ends red on any of them (after the
+    # report). The targets fail nothing.
     reasons = []
     if "normal" not in per_phase:
         reasons.append("no normal phase was measured")
@@ -280,6 +308,7 @@ def main():
         whole = samples[-1]["mem"].get("oom_kill", 0) - samples[0]["mem"].get("oom_kill", 0)
         if whole and not any(ph["oom_kills"] for ph in per_phase.values()):
             reasons.append(f"between phases: the kernel killed {whole} process(es) for memory")
+    reasons += started_anew(samples, *(text(os.path.join(work, f"restarts-{when}.txt")) for when in ("before", "after")))
     wake = result["wake"]
     if wake and wake["error"]:
         reasons.append(f"wake: {wake['error']}")

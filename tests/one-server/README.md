@@ -184,7 +184,10 @@ run ends red, after the report and the upload, when:
 
 - any request failed, in `normal`, `load` or `wake`, or was still without its answer at the end of its phase;
 - something did not fall asleep in `wake`;
-- or the kernel killed a process for memory at any time.
+- the kernel killed a process for memory at any time;
+- or a service fell over and came back, even if no request failed: the control plane, its Postgres, the node
+  agent and both routers have to be the same processes from the first sample to the last, and systemd must not
+  have started any other service of the platform again by itself.
 
 **Counted** (the platform): the control plane, its Postgres (all its processes), containerd, the
 node agent, and both routers.

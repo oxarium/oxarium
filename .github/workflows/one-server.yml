@@ -286,6 +286,8 @@ jobs:
             ${{ runner.temp }}/one-server/images.txt
             ${{ runner.temp }}/one-server/machine.txt
             ${{ runner.temp }}/one-server/machine-after.txt
+            ${{ runner.temp }}/one-server/restarts-before.txt
+            ${{ runner.temp }}/one-server/restarts-after.txt
             ${{ runner.temp }}/one-server/install.log
             ${{ runner.temp }}/one-server/install-seconds.txt
             ${{ runner.temp }}/one-server/install-memory.json
@@ -306,8 +308,8 @@ jobs:
             ${{ runner.temp }}/one-server/real/
 
       # After the report and the upload, so that the numbers are kept: a phase in which a request
-      # failed, whichever it was, or one in which the kernel killed something for memory is no
-      # measurement, and the run ends red. The memory targets fail nothing.
+      # failed, whichever it was, or one in which the kernel killed something for memory or a service
+      # fell over and came back is no measurement, and the run ends red. The memory targets fail nothing.
       # An instrumented control plane is slower: its numbers measure nothing.
       # Whenever the measurement was reported, whatever the steps after it said.
       - name: Judge the measurement

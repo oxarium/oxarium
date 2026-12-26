@@ -93,6 +93,8 @@ def group(pid, me):
 
 # Services of one process each, whose own program file is split by what its pages hold.
 SINGLE = ("backend", "containerd", "node", "http_router", "router")
+# Those that run all the time. containerd stops when nothing needs it, the storage and the analytics too.
+ALWAYS = ("backend", "postgres", "node", "http_router", "router")
 
 
 def program_kib(pid):
@@ -170,6 +172,10 @@ def meminfo():
     return out
 
 
+def parent(pid):
+    return int((read(f"/proc/{pid}/stat") or ") ? 0").rsplit(")", 1)[1].split()[1])
+
+
 def postgres_role(pid):
     """What a process of the control-plane Postgres does, from its title: `checkpointer`,
     `walwriter`, ...; every connection of a client is `connection`; the parent is `postmaster`."""
@@ -183,7 +189,7 @@ def postgres_role(pid):
 
 
 def sample(me):
-    groups, parts, counts, pg, program = {}, {}, {}, [], {}
+    groups, parts, counts, pg, program, always = {}, {}, {}, [], {}, {}
     for name in os.listdir("/proc"):
         if not name.isdigit():
             continue
@@ -199,12 +205,16 @@ def sample(me):
         counts[g] = counts.get(g, 0) + 1
         if g == "postgres":
             pg.append({"role": postgres_role(pid), **{k: kib.get(k, 0) for k in PART_NAMES}})
+        if g in ALWAYS:
+            always.setdefault(g, {})[pid] = parent(pid)
         if g in SINGLE and (own := program_kib(pid)):
             mine = program.setdefault(g, dict.fromkeys(own, 0))
             for k, v in own.items():
                 mine[k] += v
     return {"t": time.time(), "kib": groups, "parts_kib": parts, "processes": counts, "postgres": pg,
-            "program_kib": program, "mem": meminfo()}
+            "program_kib": program, "mem": meminfo(),
+            # The process that systemd or the agent started, without those that it started itself.
+            "always": {g: sorted(pid for pid, up in own.items() if up not in own) for g, own in always.items()}}
 
 
 def page_out(me, exact):

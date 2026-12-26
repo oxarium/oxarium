@@ -76,6 +76,10 @@ scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/nul
 vm 'sudo install -m 0755 /tmp/pss.py /root/one-server/pss.py &&
   sudo systemd-run --quiet --unit one-server-pss python3 -I -B /root/one-server/pss.py /root/one-server/pss.jsonl'
 
+# How often systemd has started each service again by itself: the phases must add nothing (report.py).
+restarts() { vm "systemctl show --property=Id,NRestarts 'oxarium-*.service' 'postgresql@*.service'"; }
+restarts > restarts-before.txt
+
 : > phases.jsonl
 python3 -I -B "$here/drive.py" quiet state.json "${QUIET_SECONDS:-600}" phases.jsonl
 python3 -I -B "$here/drive.py" normal state.json "${NORMAL_SECONDS:-900}" phases.jsonl
@@ -124,6 +128,7 @@ if [ -n "${PROFILE_FUNCTIONS:-}" ]; then
   python3 -I -B "$here/drive.py" visitor state.json
 fi
 
+restarts > restarts-after.txt
 vm 'sudo systemctl stop one-server-pss'
 vm 'sudo cat /root/one-server/pss.jsonl' > pss.jsonl
 vm 'sudo systemctl --no-pager --failed; sudo journalctl --no-pager -k | grep -i -E "out of memory|oom" || true' > machine-after.txt
