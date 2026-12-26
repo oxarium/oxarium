@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# After the install (tests/one-server/gate.sh): apps of the catalogue on the server, as a person installs them (apps.py).
+#
+#   tests/apps/apps.sh WORKDIR REPO_ROOT APP…       each of them alone, one after the other
+#   tests/apps/apps.sh WORKDIR REPO_ROOT together   what stays on one server at the same time, over a restart of it
+#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR
+#
+# The machine loads the images from the registries that the compose files name, as any server does.
+set -euo pipefail
+work=${1:?usage: apps.sh WORKDIR REPO_ROOT APP…}
+repo=${2:?usage: apps.sh WORKDIR REPO_ROOT APP…}
+shift 2
+here="$repo/tests/apps" gate="$repo/tests/one-server"
+cd "$work"
+ssh_opts=(-i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+# The commands are written here and run on the machine: expanding them on this side is meant.
+# shellcheck disable=SC2029
+vm() { ssh "${ssh_opts[@]}" debian@127.0.0.1 "$@"; }
+
+EDGE=$("$gate/card.sh" "$work")
+export EDGE CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-password"
+mkdir -p apps
+[ -f state.json ] || python3 -I -B "$here/apps.py" account state.json
+
+# Memory available on the machine, once a second (KiB): gate.sh's script for the install, once more.
+vm "sudo systemd-run --quiet --unit one-server-available sh -c 'exec /root/one-server/install-mem.sh > /root/one-server/available.txt'"
+status=0
+if [ "$*" = together ]; then
+  python3 -I -B "$here/apps.py" together state.json apps/results.jsonl || status=1
+  boot=$(vm 'cat /proc/sys/kernel/random/boot_id')
+  vm 'sudo systemctl reboot' || true
+  for _ in $(seq 1 150); do
+    now=$(vm 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null || true)
+    [ -z "$now" ] || [ "$now" = "$boot" ] || break
+    sleep 2
+  done
+  "$gate/card.sh" "$work" >/dev/null
+  python3 -I -B "$here/apps.py" after state.json apps/results.jsonl || status=1
+else
+  python3 -I -B "$here/apps.py" run state.json apps/results.jsonl "$@" || status=1
+fi
+vm 'free -m; df -h /; sudo systemctl --no-pager --failed; sudo journalctl --no-pager -k | grep -iE "out of memory|oom" || true' > apps/machine.txt 2>&1 || true
+if [ "$status" -ne 0 ]; then
+  # What the services said, for whoever reads a red run.
+  # shellcheck source=../one-server/common.sh
+  . "$gate/common.sh"
+  server_log apps/services.log
+  python3 -I -B "$gate/check.py" secrets apps/services.log apps/log.jsonl || true   # a secret in it is replaced by its name
+fi
+exit "$status"
