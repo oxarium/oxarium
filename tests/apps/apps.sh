@@ -7,7 +7,8 @@
 #   tests/apps/apps.sh WORKDIR REPO_ROOT backups    backups of an app's disks while the server is nearly full (backups.py)
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR
 #
-# The machine loads the images from the registries that the compose files name, as any server does.
+# The machine loads the images from the registries that the compose files name, as any server does. With a
+# WORKDIR/catalogue/catalog.tar.gz it installs from that catalogue, and otherwise from the one that it brings.
 set -euo pipefail
 work=${1:?usage: apps.sh WORKDIR REPO_ROOT APP…}
 repo=${2:?usage: apps.sh WORKDIR REPO_ROOT APP…}
@@ -22,6 +23,25 @@ vm() { ssh "${ssh_opts[@]}" debian@127.0.0.1 "$@"; }
 EDGE=$("$gate/card.sh" "$work")
 export EDGE CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-password"
 mkdir -p apps
+if [ -f catalogue/catalog.tar.gz ]; then
+  export CATALOGUE="$work/catalogue/catalog.tar.gz"
+  if [ ! -f catalogue.log ]; then
+    # Served here, as GitHub serves the published one. The console asks now, and not a day after its own was made.
+    python3 -I -B -m http.server 8099 --bind 127.0.0.1 --directory catalogue > catalogue.log 2>&1 &
+    vm 'sudo sh -eus' <<'ASK'
+if grep -q '^OUTBOUND_ALLOW_HOSTS=' /etc/oxarium/backend.env; then echo "the console calls another host already" >&2; exit 1; fi
+printf 'APPS_CATALOG_URL=http://10.0.2.2:8099/catalog.tar.gz\nOUTBOUND_ALLOW_HOSTS=10.0.2.2:8099\n' >> /etc/oxarium/backend.env
+cd / && sudo -u postgres psql -XqAt -v ON_ERROR_STOP=1 -d oxarium -c \
+  'INSERT INTO app_catalogue (ask_at) VALUES (now()) ON CONFLICT (singleton) DO UPDATE SET ask_at = now()' </dev/null
+systemctl restart oxarium-backend </dev/null
+ASK
+    host=${CONSOLE:-console.$DOMAIN}
+    for _ in $(seq 1 60); do
+      ! curl -fsS --cacert ca.pem --resolve "$host:443:$EDGE" "https://$host/healthz" >/dev/null 2>&1 || break
+      sleep 2
+    done
+  fi
+fi
 [ -f state.json ] || python3 -I -B "$here/apps.py" account state.json
 
 # Memory available on the machine, once a second (KiB): gate.sh's script for the install, once more. The store and the

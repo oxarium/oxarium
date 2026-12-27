@@ -4,13 +4,29 @@ The workflow `apps` (`.github/workflows/apps.yml`, run by hand) installs Oxarium
 `one-server` does (`tests/one-server/README.md`), and then the apps of [oxarium/apps](https://github.com/oxarium/apps) on
 them, through the console's own API. It needs release dry runs of the components with the app store in them.
 
-For each app of the newest published catalogue, one after the other on a machine with 4 GB:
+With `catalogue` a run installs from the catalogue of a branch of oxarium/apps, which is made in the run as the
+repository's own workflow makes it, and `apps` names some of its apps, or with `new` those that are not published yet:
+
+```sh
+gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f catalogue=<branch of oxarium/apps> -f apps=new \
+  -f machines=10 -f together=false -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
+```
+
+For each app of the newest published catalogue, or of that branch, one after the other on a machine with 4 GB (12 GB for
+those that take more than 2.4 GB):
 
 1. The check of the install has no error, and only the questions that have no default are answered.
 2. The click. The seconds count until the app's page answers through the server's HTTPS edge, the images loaded from
    their registries included. A page that asks for a password is a page that answers.
 3. The app is installed over itself: new containers on the same disks and the same database. Its page answers again.
-4. The project is deleted, and the next app waits until the memory is there.
+4. For 20 seconds nothing of it stops or starts again and again, and the kernel has ended nothing because there was no
+   memory. Then the memory of its containers is counted as Docker counts it.
+5. The project is deleted. Its containers go, and once the day is over in which it could be taken back, its disks and its
+   database: nothing on the machine has one of their ids in its name, and its address answers nobody.
+6. The next app waits until the memory is there.
+
+The summary has one line for each app, those that failed first, with what the page calls itself. An app of the branch that the
+rules refuse, or whose image is not there, has its line too, and the last lines of a failed app's services are below the table.
 
 On one more machine, with 2 GB, first the store in Chrome (`store.mjs`):
 

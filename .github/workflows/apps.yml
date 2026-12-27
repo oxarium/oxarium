@@ -21,9 +21,16 @@ on:
       dashboard_run:
         description: Run id of oxarium/dashboard's release dry run (empty = as for backend)
         required: false
-      apps:
-        description: "Only these apps, by their names in the catalogue, with spaces between them (empty = all; - = none)"
+      catalogue:
+        description: "Branch, tag or commit of oxarium/apps whose catalogue is installed from (empty = the newest that is published)"
         required: false
+      apps:
+        description: "Only these apps, by their names in the catalogue, with spaces between them (empty = all; new = those that the published catalogue does not have; - = none)"
+        required: false
+      machines:
+        description: "How many machines beside each other have these apps (1 to 16)"
+        required: false
+        default: "6"
       together:
         description: "Also one server with 2 GB: the store in Chrome, then WordPress, five apps on one Postgres, a file from a README, a restart"
         type: boolean
@@ -50,24 +57,59 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: The newest catalogue, checked, in groups of about the same size
+      - name: Check the inputs
+        env:
+          CATALOGUE: ${{ inputs.catalogue }}
+          APPS: ${{ inputs.apps }}
+          MACHINES: ${{ inputs.machines }}
+        run: |
+          [[ "$CATALOGUE" =~ ^[A-Za-z0-9._/-]*$ ]] || { echo "::error::catalogue is a branch, a tag or a commit"; exit 1; }
+          [[ "$APPS" =~ ^(-|[a-z0-9\ -]*)$ ]] || { echo "::error::apps are names of the catalogue"; exit 1; }
+          [[ "$MACHINES" =~ ^([1-9]|1[0-6])$ ]] || { echo "::error::machines is a number from 1 to 16"; exit 1; }
+      - name: The apps of that branch
+        if: inputs.catalogue != ''
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: oxarium/apps
+          ref: ${{ inputs.catalogue }}
+          path: branch
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Its catalogue, as its own workflow makes it
+        if: inputs.catalogue != ''
+        run: |
+          python3 -m pip install --quiet --break-system-packages -r branch/requirements.txt
+          python3 -I -B tests/apps/apps.py catalogue branch catalogue
+      - name: Keep it for the machines
+        if: inputs.catalogue != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apps-catalogue
+          path: catalogue/
+          retention-days: 7
+      - name: Its apps, in groups of about the same size
         id: plan
         env:
+          CATALOGUE: ${{ inputs.catalogue }}
           APPS: ${{ inputs.apps }}
+          MACHINES: ${{ inputs.machines }}
           TOGETHER: ${{ inputs.together }}
           BACKUPS: ${{ inputs.backups }}
         run: |
-          [[ "$APPS" =~ ^(-|[a-z0-9\ -]*)$ ]] || { echo "::error::apps are names of the catalogue"; exit 1; }
-          mkdir catalogue
-          gh release download -R oxarium/apps -D catalogue -p catalog.tar.gz -p SHA256SUMS
-          (cd catalogue && sha256sum -c --strict --ignore-missing SHA256SUMS && tar -xzf catalog.tar.gz --no-same-owner --no-same-permissions)
-          groups='[]'
-          if [ "$APPS" != - ]; then
-            read -ra wanted <<<"$APPS"
-            groups=$(python3 -I -B tests/apps/apps.py shards "$(find catalogue -name catalog.json)" 6 "${wanted[@]}")
+          mkdir published
+          gh release download -R oxarium/apps -D published -p catalog.tar.gz -p SHA256SUMS
+          (cd published && sha256sum -c --strict --ignore-missing SHA256SUMS)
+          from=published
+          [ -z "$CATALOGUE" ] || from=catalogue
+          for each in published "$from"; do tar -xzf "$each/catalog.tar.gz" -C "$each" --no-same-owner --no-same-permissions; done
+          if [ "$APPS" = new ]; then
+            APPS=$(jq -rn --slurpfile all "$from/catalog.json" --slurpfile old published/catalog.json \
+              '[$all[0].apps[].slug] - [$old[0].apps[].slug] | if . == [] then "-" else join(" ") end')
           fi
-          # Large apps want 1.4 GB for themselves; what people rent for WordPress has 2 GB.
-          jq -c --argjson together "$TOGETHER" --argjson backups "$BACKUPS" 'map(. + {memory: "4096"})
+          read -ra wanted <<<"$APPS"
+          groups=$(python3 -I -B tests/apps/apps.py shards "$from/catalog.json" "$MACHINES" "${wanted[@]}")
+          # What people rent for WordPress has 2 GB.
+          jq -c --argjson together "$TOGETHER" --argjson backups "$BACKUPS" '.
             + (if $together then [{name: "together", apps: "together", memory: "2048"}] else [] end)
             + (if $backups then [{name: "backups", apps: "backups", memory: "2048"}] else [] end)' <<<"$groups" |
             sed 's/^/machines=/' | tee -a "$GITHUB_OUTPUT"
@@ -121,6 +163,10 @@ jobs:
       - name: Install Oxarium
         run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
 
+      - name: The catalogue of the branch
+        if: inputs.catalogue != ''
+        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n apps-catalogue -D "$WORK/catalogue"
+
       - name: Install the apps, open them, install them over themselves
         env:
           APPS: ${{ matrix.machine.apps }}
@@ -156,5 +202,6 @@ jobs:
         run: |
           set -o pipefail
           gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p 'apps-*' -D results
-          mapfile -t files < <(find results -name results.jsonl | sort)
+          # Apps of the branch that are not in its catalogue have a line in left-out.jsonl.
+          mapfile -t files < <(find results -name results.jsonl -o -name left-out.jsonl | sort)
           python3 -I -B tests/apps/apps.py report "${files[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
