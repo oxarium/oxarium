@@ -17,8 +17,6 @@ database themselves.
 **More settings** has the choice **Its own Postgres**, which starts the one from the app's file instead. Redis, MySQL and
 everything else always belongs to its app alone.
 
-Beside the memory of the app itself, Oxarium takes about 35 MiB more while an app runs whose file has a `healthcheck`, once for all of them.
-
 ## Your own docker-compose
 
 **Your own docker-compose** takes the file you have. Paste it or drop it: you see what it will create, and what is different
