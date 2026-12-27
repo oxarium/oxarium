@@ -20,8 +20,6 @@ umask 077
 export DOMAIN CONSOLE
 trap ended EXIT
 results=next/results.jsonl
-run() { python3 -I -B "$here/upgrade.py" "$@"; }
-py() { run "$@" || failed=1; }   # it has written down what was wrong: the next step comes
 
 restarted() {
   local boot start=$SECONDS
@@ -42,25 +40,6 @@ measured() { # what runs
   check "$1: the machine restarts, and the site is back" restarted
   py open state.json "$results" "$1, after the restart"
   run measure state.json next/rounds.jsonl "$1" "${QUIET_SECONDS:-240}" || result "$1: memory and speed are measured, no request is refused" false
-}
-
-# Somebody looks at the pages from before the command until the agent has replaced what it replaces, and a while more.
-while_visited() { # name, command…
-  local name=$1 visitor ok=true
-  shift
-  python3 -I -B "$here/upgrade.py" visitor state.json "$results" "$name" &   # not by `run`: the signal is for this one
-  visitor=$!
-  sleep 5
-  py processes > "next/processes-$name.json"
-  "$@" > "next/$name.log" 2>&1 || ok=false
-  tail -n 15 "next/$name.log"
-  result "the installer ends well: $name" "$ok" "$(jq -nc --rawfile log "next/$name.log" '{said: ($log | split("\n") | map(select(. != "")) | .[-3:])}')"
-  py settled "$results" "$name" "next/processes-$name.json"
-  sleep 15
-  kill -TERM "$visitor"
-  # shellcheck disable=SC2034  # lib.sh reads it at the end
-  wait "$visitor" || failed=1
-  grep -qF "nobody who visits gets an error: $name" "$results" || result "the visitor writes down what they saw: $name" false
 }
 
 walk() { # when, and the walk that it is compared with
