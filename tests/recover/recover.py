@@ -8,6 +8,8 @@
   recover.py data-api STATE.json        the Data API switched on, a table that anybody may use, a row written and
                                         read over it with the project's public key
   recover.py data-api-row STATE.json    that row over the Data API once more, within three minutes
+  recover.py issuer STATE.json          the app has its project's issuer: at once, or it is shown as behind and has
+                                        it after a restart
   recover.py backup STATE.json SINCE    backups of the project's and the workspace's database in the bucket,
                                         finished after SINCE
   recover.py bucket STATE.json DAYS     on a server that keeps its backups itself: the console says so, and that
@@ -283,6 +285,25 @@ def data_api(path):
     print(json.dumps({"data_api": "on", "switched_s": switched, "answers": answers}))
 
 
+def issuer(path):
+    """An app that started before 0.2.0 was told the address of the sign-in pages: that stays until it starts again."""
+    state = json.load(open(path))
+    owner = drive.sign_in(os.environ["ADMIN_EMAIL"], admin_password(), state["totp_secret"])
+    environment, right = f"/v1/environments/{state['environment']}", f"{api(state)}/auth/v1"
+
+    def told():
+        status, body = request(app(state) + "/")
+        return body["issuer"] if status == 200 else None
+
+    before, start = drive.wait("the app", told, 60, 2), time.time()
+    if before != right:
+        behind = lambda: all(s["config_stale"] for s in owner.call("GET", environment + "/services")["data"])  # noqa: E731
+        drive.wait("the app shown as behind", behind, 60, 2)
+        owner.call("POST", environment + "/restart", {})
+        drive.wait("its project's issuer in the app", lambda: told() == right, 300, 2)
+    print(json.dumps({"issuer": "at once" if before == right else "after a restart", "seconds": round(time.time() - start, 1)}))
+
+
 def backup(path, since, ask=True):
     state = json.load(open(path))
     owner = drive.sign_in(os.environ["ADMIN_EMAIL"], admin_password(), state["totp_secret"])
@@ -536,6 +557,8 @@ def main():
         data_api(a[1])
     elif a[:1] == ["data-api-row"] and len(a) == 2:
         data_api_row(a[1])
+    elif a[:1] == ["issuer"] and len(a) == 2:
+        issuer(a[1])
     elif a[:1] == ["backup"] and len(a) == 3:
         backup(a[1], float(a[2]))
     elif a[:1] == ["bucket"] and len(a) == 3:

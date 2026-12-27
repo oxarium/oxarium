@@ -462,6 +462,7 @@ upgrade() {
 if ! at_address; then
   upgrade
   data_api
+  check "an app from before the upgrade is shown as behind, and has its project's issuer once it is restarted" py issuer state.json
   # The row has to be in the bucket too.
   py backup state.json "$(date +%s)" | tee "$out/database-backups-after.json"
 fi
