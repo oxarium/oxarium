@@ -26,6 +26,8 @@ import datetime
 import hashlib
 import html
 import http.cookiejar
+import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -371,9 +373,13 @@ def run(state_path, out_path, slugs):
             pages, ids = result["pages"], ids_of(me, projects[0])
             if slug in MORE:
                 result["notes"] = [*result["notes"], MORE[slug](next(iter(pages)), ids[0])]
+            signed_in = signs_in(me, projects[0], slug, next(iter(pages)))
             # The same again over itself: new containers on the same disks and the same database.
             result["again_s"] = update(me, projects[0])
             result["pages_again"] = open_pages(me, projects[0])
+            if signed_in:
+                signs_in(me, projects[0], slug, next(iter(pages)), again=True)
+                result["notes"] = [*result["notes"], "signed in, closed without, its data there after the update"]
             result["took_mb"] = watched(me, projects[0])
             if ended := ended_for_memory(began):
                 raise RuntimeError(f"the kernel has ended {', '.join(ended)}: there was no memory left")
@@ -825,6 +831,33 @@ def audiobookshelf(url, containers):
 
 # Apps that are asked for more than their page, before they get new containers.
 MORE = {"audiobookshelf": audiobookshelf}
+
+
+def signs_in(me, project, slug, url, again=False):
+    """Signs in as a person does with what the store shows after the install, and looks that nothing opens without that
+    (signin.py). What it leaves in the app has to be there after an update. False: it does not know this app."""
+    # The checker trusts what the system trusts.
+    os.environ["SSL_CERT_FILE"] = os.environ["CA"]
+    spec = importlib.util.spec_from_file_location("signin", os.path.join(os.path.dirname(os.path.abspath(__file__)), "signin.py"))
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+    known = getattr(checker, slug.replace("-", "_"), None)
+    if known is None or getattr(known, "__code__", None) is None or known.__code__.co_varnames[:1] != ("me",):
+        return False
+    login = me.call("GET", f"/v1/projects/{project['id']}/app")["login"] or {}
+    checker.again, checker.BASE, said = again, url.rstrip("/"), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(said):
+            known((login.get("user") or "", login.get("password") or ""))
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - it says what it saw until then
+        checker.bad.append(f"{type(error).__name__} {error}")
+    if checker.bad:
+        lines = "\n".join(f"     {one[:300]}" for one in said.getvalue().splitlines()[-30:])
+        for secret in filter(None, (login.get("password"),)):
+            lines = lines.replace(secret, "(the password)")
+        print(lines, flush=True)
+        raise RuntimeError(f"the sign-in{' after the update' if again else ''}: {'; '.join(checker.bad)}"[:600])
+    return True
 
 
 def line(r):
