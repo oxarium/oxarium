@@ -55,10 +55,13 @@ def sample():
             "now": int(now), "most": int(most or now), "anon": parts.get("anon", 0), "file": parts.get("file", 0),
             "names": parts.get("slab_reclaimable", 0), "ended": table(f"{folder}/memory.events").get("oom_kill", 0),
             "cpu_us": table(f"{folder}/cpu.stat").get("usage_usec", 0), "stalled": stalled(f"{folder}/memory.pressure"),
+            # What the kernel may not take from it, and pages that it has read again.
+            "kept": read(f"{folder}/memory.min").strip(), "again": parts.get("workingset_refault_file", 0),
         }
     parts = table(f"{ALL}/memory.stat")
     together = {
-        "now": int(read(f"{ALL}/memory.current") or 0), "max": read(f"{ALL}/memory.max").strip(),
+        "now": int(read(f"{ALL}/memory.current") or 0), "max": read(f"{ALL}/memory.max").strip(), "high": read(f"{ALL}/memory.high").strip(),
+        "held_back": table(f"{ALL}/memory.events.local"),
         # What the kernel can take back: files that were read, and their names.
         "cache": parts.get("file", 0) - parts.get("shmem", 0), "names": parts.get("slab_reclaimable", 0),
         "stalled": stalled(f"{ALL}/memory.pressure") or [0, 0],

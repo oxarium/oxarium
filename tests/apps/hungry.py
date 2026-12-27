@@ -120,10 +120,16 @@ def on_server(script):
     return drive.on_machine("sh", "-c", script)
 
 
+def limit_all(most):
+    """The limit of all containers as the agent sets it: the last thirty-second, and at least 32 MiB, comes bit by bit."""
+    on_server(f"echo {most - max(32 * MIB, most // 32)} > {ALL}/memory.high && echo {most} > {ALL}/memory.max")
+
+
 def left_mib():
-    """What all containers may still take before the kernel ends one of them: files that were read do not count."""
+    """What all containers may still take before the kernel holds them back: files that were read do not count."""
     stat = dict(line.split() for line in on_server(f"cat {ALL}/memory.stat").splitlines())
-    now, most = on_server(f"cat {ALL}/memory.current {ALL}/memory.max").split()
+    now, most, end = on_server(f"cat {ALL}/memory.current {ALL}/memory.high {ALL}/memory.max").split()
+    most = end if most == "max" else most
     if most == "max":
         raise RuntimeError("the containers have no limit together")
     held = int(now) - (int(stat["file"]) - int(stat["shmem"])) - int(stat["slab_reclaimable"])
@@ -185,7 +191,7 @@ def ended_by_the_kernel(start):
 
 def ended_by_the_agent(start):
     said = drive.on_machine("journalctl", "--no-pager", "-b", start, "-u", "oxarium-node", "-o", "short-unix", timeout=60).splitlines()
-    words = ("is out of memory", "stand still", "have used up their memory")
+    words = ("is out of memory", "stand still", "have used up their memory", "containerd started", "cannot start containerd", "a task was ended")
     return [(float(line.split()[0]), " ".join(line.split()[3:])[:300]) for line in said if any(word in line for word in words)]
 
 
@@ -282,7 +288,7 @@ def measure(state_path, out_path, details_path, *reserves):
         these = []
         for name, work in ((AT_REST, at_rest), ("they take all", take_all), ("hardly anything left", hardly_anything_left)):
             if reserve and work is take_all:
-                on_server(f"echo {total - int(reserve) * MIB} > {ALL}/memory.max")
+                limit_all(total - int(reserve) * MIB)
             time.sleep(5)
             part = {"name": name, "reserve": reserve and int(reserve), "from": time.time()}
             part |= Work(work, visits).over()
