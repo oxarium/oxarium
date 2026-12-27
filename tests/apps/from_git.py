@@ -279,12 +279,16 @@ def private(state, me, workspace, out_path, projects):
         deployment = project.of(sha)
         over = lambda: (lambda d: d["status"] in ("failed", "ready") and d)(me.call("GET", f"/v1/deployments/{deployment['id']}"))  # noqa: E731
         ended = drive.wait("its end", over, 600, 1)
-        if (ended["status"], ended["status_message"]) != ("failed", "build_failed") or "no-such-package-of-oxarium" not in (ended["status_detail"] or ""):
-            raise RuntimeError(f"it is {ended['status']}: {ended['status_message']} {ended['status_detail']}")
         project.keeps("The second version", words, "after a push that cannot be built")
-        if project.runs() != before:
+        again = project.runs() != before
+        # What comes after this goes on from here, whatever was wrong until now.
+        repaired = live(project, code, "The third version", words, requirements_txt=lambda text: text.replace("no-such-package-of-oxarium==1\n", ""))
+        why = f"{ended['status']}: {ended['status_message']} {ended['status_detail']}"
+        if (ended["status"], ended["status_message"]) != ("failed", "build_failed") or "no-such-package-of-oxarium was not found" not in why:
+            raise RuntimeError(f"it is {why}")
+        if again:
             raise RuntimeError("what was live has started again")
-        return live(project, code, "The third version", words, requirements_txt=lambda text: text.replace("no-such-package-of-oxarium==1\n", ""))
+        return {**repaired, "why": ended["status_detail"]}
 
     def another_branch():
         project, code, before = them["project"], them["code"], len(them["project"].deployments())
