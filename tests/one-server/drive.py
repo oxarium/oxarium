@@ -44,8 +44,10 @@ edge only (with the installer's own CA; nothing is fetched without checking the 
                                  signed-in people (row level security, own rows only) and a function
   drive.py asleep STATE.json     for supabase.mjs: the app and its database sleep after a minute from
                                  here on; ends when they do
-  drive.py code ADDRESS SINCE    for supabase.mjs: the code of the newest mail to ADDRESS written after
-                                 SINCE (epoch milliseconds), or nothing
+  drive.py passkeys STATE.json   for hosted.mjs: the owner allows passkeys on the sign-in pages; prints `on`,
+                                 or why the server has none
+  drive.py code ADDRESS SINCE    for supabase.mjs and hosted.mjs: the code of the newest mail to ADDRESS written
+                                 after SINCE (epoch milliseconds), or nothing
 
 env: DOMAIN, CONSOLE (the console's host; console.DOMAIN unless set), ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA (the installer's ca.pem), APP_IMAGE
 (the web app as 10.0.2.2:5000/...@sha256:...), SSH_KEY (the machine's throwaway key), MAIL_DIR
@@ -188,6 +190,11 @@ def make_site(owner, workspace, name):
     return project, env, database
 
 
+# End-user sign-in for the workspace's apps: open sign-up, an emailed code; the comparisons (speed.py) also
+# sign in with a password.
+SIGN_IN = {"enabled": True, "signup": "open", "methods": {"email_code": True, "password": True}}
+
+
 def setup(state_path):
     email = os.environ["ADMIN_EMAIL"]
     password = open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip()
@@ -205,13 +212,7 @@ def setup(state_path):
 
     project, env, database = make_site(owner, workspace, "Site")
     owner.call("PATCH", f"/v1/projects/{project['id']}/analytics/settings", {"enabled": True})
-    # End-user sign-in for the workspace's apps: open sign-up, an emailed code; the comparisons
-    # (speed.py) also sign in with a password.
-    owner.call(
-        "PUT",
-        f"/v1/workspaces/{workspace}/auth",
-        {"enabled": True, "signup": "open", "methods": {"email_code": True, "password": True}},
-    )
+    owner.call("PUT", f"/v1/workspaces/{workspace}/auth", SIGN_IN)
     wait(
         "sign-in",
         lambda: owner.call("GET", f"/v1/workspaces/{workspace}/auth")["state"] == "ready",
@@ -772,6 +773,13 @@ def asleep(state_path):
     )
 
 
+def passkeys(state_path):
+    state = json.load(open(state_path))
+    auth = {**SIGN_IN, "methods": {**SIGN_IN["methods"], "passkey": True}}
+    said = owner_of(state).call("PUT", f"/v1/workspaces/{state['workspace']}/auth", auth, expect=(200, 422))
+    print(" ".join(error["code"] for error in said.get("errors", [])) or "on")
+
+
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "setup":
         setup(sys.argv[2])
@@ -789,6 +797,8 @@ def main():
         data_api(sys.argv[2], sys.argv[3] == "on")
     elif len(sys.argv) == 3 and sys.argv[1] == "asleep":
         asleep(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "passkeys":
+        passkeys(sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == "code":
         print(newest_code(sys.argv[2], int(sys.argv[3])) or "")
     else:
