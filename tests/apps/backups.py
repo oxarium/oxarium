@@ -164,10 +164,11 @@ def measure(state_path, out_path, details_path, *more):
     app.until("200,000 files", lambda state: state["to_write"] == 0, 900)
     holds = HOLDS_MIB
     if more:
-        shared = me.call("GET", f"{app.path}")["databases"]
-        if [one["shared"] for one in shared] != [True]:
-            raise RuntimeError(f"the app's database is not on the shared Postgres: {shared}")
-        drive.wait("a million rows", lambda: (me.call("GET", app.path)["databases"][0]["bytes_used"] or 0) > 100 * MIB, 900, 5)
+        # The service that writes the rows has a Postgres image too, and no database.
+        database = lambda: next(one for one in me.call("GET", app.path)["databases"] if one["service"] == "db")  # noqa: E731
+        if not database()["shared"]:
+            raise RuntimeError(f"the app's database is not on the shared Postgres: {database()}")
+        drive.wait("a million rows", lambda: (database()["bytes_used"] or 0) > 100 * MIB, 900, 5)
         # The Postgres takes some of it: as much is left as without.
         app.holds(HOLDS_MIB - 200)
         holds = min(HOLDS_MIB, HOLDS_MIB - 200 + left_mib() - LEFT_MIB)
