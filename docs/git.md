@@ -89,7 +89,7 @@ server finds data in a file beside the code, the project's page says so and offe
 | 8 GB and more | 3 GB | all |
 
 A build that needs more ends, and says so. Build such a project somewhere else: in [GitHub Actions](usage.md#deploy-from-github-actions), or with
-`oxa deploy` on your machine.
+`oxa deploy` on your machine. Or [give the server more memory](install.md#a-larger-server): its builds have more from the next start on.
 
 One build runs at a time, and your apps go first. They still feel it a little: on a server with two processors, a WordPress page that takes 100 ms
 took 140 ms for the minute in which a Next.js site was built.

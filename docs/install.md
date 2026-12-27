@@ -181,6 +181,17 @@ sh install.sh uninstall --purge         # also removes them (asks you to type 'd
 `oxarium-install rollback` goes back one release. A release before 0.1.0 has no app store: apps from it cannot be opened
 there until you upgrade again, and their data stay.
 
+## A larger server
+
+When the server becomes too small, give it more memory, processors or disk at your provider and start it again. There is
+nothing to set. From 0.2.0 on the console sees what the server has as soon as it is back: there is room for more apps, a
+database or an app may be given more, and a server that was too small to build [from a Git repository](git.md) builds.
+Your apps and data are as they were, and each has the memory that it had until you change it.
+
+It goes the other way too, with less memory or fewer processors. What is on the server stays there and gets its next
+versions; only what it really uses has to fit. New apps, and more memory for one that is there, are refused until something
+has made room.
+
 ## The platform's own backup, and a lost server
 
 With a bucket, the server backs itself up every 10 minutes when something changed (and at least
