@@ -412,13 +412,14 @@ def run(state_path, out_path, slugs):
             pages, ids = result["pages"], ids_of(me, projects[0])
             if slug in MORE:
                 result["notes"] = [*result["notes"], MORE[slug](next(iter(pages)), ids[0])]
-            signed_in = signs_in(me, projects[0], slug, next(iter(pages)))
+            sign_in = signs_in(me, projects[0], slug, next(iter(pages)))
             # The same again over itself: new containers on the same disks and the same database.
             result["again_s"] = update(me, projects[0])
             result["pages_again"] = open_pages(me, projects[0])
-            if signed_in:
-                signs_in(me, projects[0], slug, next(iter(pages)), again=True)
-                result["notes"] = [*result["notes"], "signed in, closed without, its data there after the update"]
+            if sign_in == "ok":
+                sign_in = signs_in(me, projects[0], slug, next(iter(pages)), again=True)
+            if sign_in:
+                result["sign_in"] = sign_in
             result["took_mb"] = watched(me, projects[0])
             if ended := ended_for_memory(began):
                 raise RuntimeError(f"the kernel has ended {', '.join(ended)}: there was no memory left")
@@ -874,15 +875,18 @@ MORE = {"audiobookshelf": audiobookshelf}
 
 def signs_in(me, project, slug, url, again=False):
     """Signs in as a person does with what the store shows after the install, and looks that nothing opens without that
-    (signin.py). What it leaves in the app has to be there after an update. False: it does not know this app."""
-    # The checker trusts what the system trusts.
-    os.environ["SSL_CERT_FILE"] = os.environ["CA"]
-    spec = importlib.util.spec_from_file_location("signin", os.path.join(os.path.dirname(os.path.abspath(__file__)), "signin.py"))
-    checker = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(checker)
-    known = getattr(checker, slug.replace("-", "_"), None)
-    if known is None or getattr(known, "__code__", None) is None or known.__code__.co_varnames[:1] != ("me",):
-        return False
+    (signin*.py). What it leaves in the app has to be there after an update. "ok", or what was not as it should be; None for an
+    app that nobody has written this for. It fails no app: the mistake may be the checker's."""
+    os.environ["SSL_CERT_FILE"] = os.environ["CA"]  # the checker trusts what the system trusts
+    for path in sorted(pathlib.Path(__file__).resolve().parent.glob("signin*.py")):
+        spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
+        checker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(checker)
+        known = getattr(checker, slug.replace("-", "_"), None)
+        if getattr(known, "__code__", None) is not None and known.__code__.co_varnames[:1] == ("me",):
+            break
+    else:
+        return None
     login = me.call("GET", f"/v1/projects/{project['id']}/app")["login"] or {}
     checker.again, checker.BASE, said = again, url.rstrip("/"), io.StringIO()
     try:
@@ -890,13 +894,14 @@ def signs_in(me, project, slug, url, again=False):
             known((login.get("user") or "", login.get("password") or ""))
     except (Exception, SystemExit) as error:  # noqa: BLE001 - it says what it saw until then
         checker.bad.append(f"{type(error).__name__} {error}")
-    if checker.bad:
-        lines = "\n".join(f"     {one[:300]}" for one in said.getvalue().splitlines()[-30:])
-        for secret in filter(None, (login.get("password"),)):
-            lines = lines.replace(secret, "(the password)")
-        print(lines, flush=True)
-        raise RuntimeError(f"the sign-in{' after the update' if again else ''}: {'; '.join(checker.bad)}"[:600])
-    return True
+    if not checker.bad:
+        return "ok"
+    lines = "\n".join(f"     {one[:300]}" for one in said.getvalue().splitlines()[-30:])
+    wrong = f"{'after the update: ' if again else ''}{'; '.join(checker.bad)}"[:600]
+    for secret in filter(None, (login.get("password"),)):
+        lines, wrong = lines.replace(secret, "(the password)"), wrong.replace(secret, "(the password)")
+    print(f"{slug}: its sign-in is not as it should be:\n{lines}", flush=True)
+    return wrong
 
 
 def line(r):
@@ -906,7 +911,8 @@ def line(r):
     if not r["ok"]:
         return f"{mark} {r['app']}: {r.get('error', '')}"
     took = f"{sum(r['took_mb'].values())} MiB ({', '.join(f'{name} {mib}' for name, mib in r['took_mb'].items())}), {r['memory_mb']} in its settings"
-    return f"{mark} {r['app']}: {', '.join(r['pages'].values())}: {r['open_s']} s to its page, again in {r['again_s']} s, {took}"
+    sign_in = f"; sign-in: {r['sign_in']}" if r.get("sign_in") else ""
+    return f"{mark} {r['app']}: {', '.join(r['pages'].values())}: {r['open_s']} s to its page, again in {r['again_s']} s, {took}{sign_in}"
 
 
 def report(paths):

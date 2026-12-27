@@ -6,7 +6,7 @@
 It leaves a little test data in the app; with --again it looks for that data (after a restart or an update).
 Exit 0: all right. For an app that has a password only, give "" as the user. INSECURE=1 skips the check of the certificate.
 """
-import base64, http.client, json, os, socket, ssl, sys, time, urllib.parse
+import base64, hashlib, http.client, io, json, os, socket, ssl, sys, tarfile, time, urllib.parse
 
 again, bad = False, []
 FORM = {"Content-Type": "application/x-www-form-urlencoded"}
@@ -27,6 +27,8 @@ def ask(method, path, body=None, headers=None, auth=None, timeout=60, raw=False)
     if isinstance(body, (dict, list)):
         body = json.dumps(body)
         h.setdefault("Content-Type", "application/json")
+    if method != "GET":
+        h.setdefault("Origin", BASE)  # as a browser does
     c = connect(timeout)
     c.request(method, path, body=body, headers=h)
     r = c.getresponse()
@@ -37,6 +39,24 @@ def ask(method, path, body=None, headers=None, auth=None, timeout=60, raw=False)
 
 def status(method, path, **how):
     return ask(method, path, **how)[0]
+
+
+def live(path, headers=None, auth=None):
+    """The answer to a WebSocket handshake: 101 when it opens."""
+    u = urllib.parse.urlsplit(BASE)
+    s = socket.create_connection((u.hostname, u.port or (443 if u.scheme == "https" else 80)), 30)
+    if u.scheme == "https":
+        trust = ssl._create_unverified_context() if os.environ.get("INSECURE") else ssl.create_default_context()
+        s = trust.wrap_socket(s, server_hostname=u.hostname)
+    h = {"Host": u.netloc, "Origin": BASE, "Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
+    h |= headers or {}
+    if auth:
+        h["Authorization"] = "Basic " + base64.b64encode(":".join(auth).encode()).decode()
+    s.sendall((f"GET {path} HTTP/1.1\r\n" + "".join(f"{n}: {v}\r\n" for n, v in h.items()) + "\r\n").encode())
+    answer = s.recv(200).decode("utf-8", "replace")
+    s.close()
+    print("  WebSocket", path[:80], "->", answer.split("\r\n")[0], flush=True)
+    return int((answer.split() + ["0", "0"])[1])
 
 
 def wait(path="/", seconds=300, ok=lambda s: s < 500):
@@ -81,6 +101,7 @@ def gotify(me):
     check("nobody else can register", status("POST", "/user", body={"name": "x", "pass": "xxxxxxxx", "admin": False}) in (401, 403))
     s, b = ask("GET", "/application", auth=me)
     check("sign-in", s == 200, b)
+    check("live connection", live("/stream", auth=me) == 101 and live("/stream") != 101)
     if again:
         check("still there", "Kept app" in b, b)
     else:
@@ -98,6 +119,8 @@ def siyuan(me):
     cookie = {"Cookie": "; ".join(c.split(";")[0] for c in r.headers.get_all("Set-Cookie") or [])}
     s, b = ask("POST", "/api/notebook/lsNotebooks", body={}, headers=cookie)
     check("open with it", s == 200, b)
+    way = "/ws?app=check&id=check&type=main"
+    check("live connection", live(way, headers=cookie) == 101 and live(way) != 101)
     if again:
         check("still there", "Kept notes" in b, b)
     else:
@@ -132,9 +155,10 @@ def node_red(me):
     h = bearer(json.loads(b)["access_token"])
     s, b = ask("GET", "/flows", headers=h)
     check("open with it", s == 200, b)
+    check("live connection", live("/comms") == 101)
     if again:
         check("still there", "Kept flow" in b, b)
-        s, b = ask("GET", "/credentials/http%20request/c1", headers=h)
+        s, b = ask("GET", "/credentials/http-request/c1", headers=h)
         check("stored password still readable", '"user":"u"' in b.replace(" ", ""), b)
     else:
         flow = [{"id": "t1", "type": "tab", "label": "Kept flow"},
@@ -144,17 +168,33 @@ def node_red(me):
 
 def syncthing(me):
     wait("/rest/noauth/health")
-    closed("/rest/system/status", "/rest/config", "/rest/system/browse")
-    check("wrong password", status("GET", "/rest/config", auth=(me[0], "x")) in (401, 403))
-    s, b = ask("POST", "/rest/noauth/auth/password", body={"username": me[0], "password": me[1], "stayLoggedIn": False})
+    _, _, r = ask("GET", "/", raw=True)
+    jar = {}
+
+    def keep(r):
+        jar.update(c.split(";")[0].split("=", 1) for c in r.headers.get_all("Set-Cookie") or [])
+
+    def rest(method, path, body=None):  # as the page does it: every call carries the token from the cookie
+        head = {"X-" + n: v for n, v in jar.items() if n.startswith("CSRF-Token")}
+        return ask(method, path, body=body, headers=head | {"Cookie": "; ".join(f"{n}={v}" for n, v in jar.items())}, raw=True)
+
+    keep(r)
+    check("the page hands out its token", any(n.startswith("CSRF-Token") for n in jar), jar)
+    for path in ("/rest/system/status", "/rest/config", "/rest/system/browse"):
+        s, b, _ = rest("GET", path)
+        check("closed without a sign-in: " + path, s in (401, 403) and "CSRF" not in b, (s, b))
+    s, b, _ = rest("POST", "/rest/noauth/auth/password", {"username": me[0], "password": "x", "stayLoggedIn": False})
+    check("wrong password", s == 403, (s, b))
+    s, b, r = rest("POST", "/rest/noauth/auth/password", {"username": me[0], "password": me[1], "stayLoggedIn": False})
     check("sign-in", s == 204, (s, b))
-    s, b = ask("GET", "/rest/config", auth=me)
-    check("open with it", s == 200, b)
+    keep(r)
+    s, b, _ = rest("GET", "/rest/config")
+    check("open with it", s == 200, (s, b))
     if again:
         check("still there", "kept-folder" in b, b)
     else:
-        s, b = ask("POST", "/rest/config/folders", auth=me, body={"id": "kept-folder", "label": "Kept", "path": "~/Kept"})
-        check("test data", s == 200, b)
+        s, b, _ = rest("POST", "/rest/config/folders", {"id": "kept-folder", "label": "Kept", "path": "~/Kept"})
+        check("test data", s == 200, (s, b))
 
 
 def anythingllm(me):
@@ -202,10 +242,16 @@ def verdaccio(me):
     if again:
         check("still there", status("GET", "/kept-package", headers=h) == 200)
     else:
-        one = {"name": "kept-package", "version": "1.0.0", "dist": {"tarball": "http://x/kept-package-1.0.0.tgz", "shasum": "0" * 40}}
+        text, out = json.dumps({"name": "kept-package", "version": "1.0.0"}).encode(), io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w:gz") as archive:
+            info = tarfile.TarInfo("package/package.json")
+            info.size = len(text)
+            archive.addfile(info, io.BytesIO(text))
+        pack, file = out.getvalue(), "kept-package-1.0.0.tgz"
+        one = {"name": "kept-package", "version": "1.0.0", "dist": {"tarball": f"{BASE}/kept-package/-/{file}", "shasum": hashlib.sha1(pack).hexdigest()}}
         s, b = ask("PUT", "/kept-package", headers=h, body={
             "_id": "kept-package", "name": "kept-package", "dist-tags": {"latest": "1.0.0"}, "versions": {"1.0.0": one},
-            "_attachments": {"kept-package-1.0.0.tgz": {"content_type": "application/octet-stream", "data": base64.b64encode(b"x" * 200).decode(), "length": 200}}})
+            "_attachments": {file: {"content_type": "application/octet-stream", "data": base64.b64encode(pack).decode(), "length": len(pack)}}})
         check("test data", s == 201, (s, b))
 
 
@@ -219,6 +265,7 @@ def photoprism(me):
     h = {"X-Auth-Token": got.get("access_token") or got.get("session_id") or got.get("id")}
     s, b = ask("GET", "/api/v1/photos?count=5", headers=h)
     check("open with it", s == 200, b)
+    check("live connection", live("/api/v1/ws") == 101)
     if again:
         check("still there", len(json.loads(b)) == 1, b)
         return
@@ -233,12 +280,33 @@ def photoprism(me):
     check("test data", len(json.loads(b)) == 1, b)
 
 
+def mealie(me):
+    wait("/api/app/about", ok=lambda s: s == 200)
+    closed("/api/users/self", "/api/recipes")
+    s, b = ask("POST", "/api/users/register", body={"group": "Home", "household": "Family", "email": "v@example.com", "username": "visitor",
+                                                    "fullName": "V", "password": "a-long-password", "passwordConfirm": "a-long-password"})
+    check("nobody else can register", s in (401, 403), (s, b))
+    get = lambda name, password: ask("POST", "/api/auth/token", headers=FORM, body=form(username=name, password=password))
+    check("the makers' password is gone", get("changeme@example.com", "MyPassword")[0] == 401 and get("admin", "MyPassword")[0] == 401)
+    s, b = get(*me)
+    check("sign-in", s == 200, (s, b))
+    h = bearer(json.loads(b)["access_token"])
+    s, b = ask("GET", "/api/users/self", headers=h)
+    check("open with it", s == 200 and json.loads(b)["admin"], b)
+    if again:
+        check("still there", status("GET", "/api/recipes/kept-soup", headers=h) == 200)
+    else:
+        s, b = ask("POST", "/api/recipes", headers=h, body={"name": "Kept soup"})
+        check("test data", s == 201, (s, b))
+
+
 def metube(me):
     wait()
     closed("/", "/version", "/history", "/socket.io/?EIO=4&transport=polling")
     check("open with it", status("GET", "/", auth=me) == 200 and status("GET", "/history", auth=me) == 200)
     s, b = ask("GET", "/socket.io/?EIO=4&transport=polling", auth=me)
-    check("live updates", '"sid"' in b, b)
+    way = "/socket.io/?EIO=4&transport=websocket"
+    check("live connection", '"sid"' in b and live(way, auth=me) == 101 and live(way) == 401, b)
 
 
 def web_check(me):
