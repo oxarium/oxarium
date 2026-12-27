@@ -1,4 +1,5 @@
 # What stands together here (README.md): the run ids of the release dry runs (`release`, by hand, on main or on a ci/
 # branch), the published releases that a server comes from (from=…,…), and the version that this build calls itself.
-# Where they are wanted: catalogue=, a branch of oxarium/apps for the store, and only=upgrade,commands, some of the machines.
+# Where they are wanted: catalogue=, a branch of oxarium/apps for the store; only=upgrade,commands, some of the machines;
+# quiet=0, neither memory nor speed is measured, which is half of the time.
 backend=52022784498 node=52022029039 router=52003473533 http_router=52014024848 dashboard=52025435703 cli=52025045669 from=0.1.0-rc.4.4 version=0.2.0-rc.1
