@@ -48,7 +48,7 @@ measured() { # what runs
 while_visited() { # name, command…
   local name=$1 visitor ok=true
   shift
-  run visitor state.json "$results" "$name" &
+  python3 -I -B "$here/upgrade.py" visitor state.json "$results" "$name" &   # not by `run`: the signal is for this one
   visitor=$!
   sleep 5
   py processes > "next/processes-$name.json"
@@ -60,6 +60,7 @@ while_visited() { # name, command…
   kill -TERM "$visitor"
   # shellcheck disable=SC2034  # lib.sh reads it at the end
   wait "$visitor" || failed=1
+  grep -qF "nobody who visits gets an error: $name" "$results" || result "the visitor writes down what they saw: $name" false
 }
 
 walk() { # when, and the walk that it is compared with
