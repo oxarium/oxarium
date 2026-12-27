@@ -91,6 +91,14 @@ def tls():
     return ssl.create_default_context(cafile=os.environ["CA"])
 
 
+class Refused(RuntimeError):
+    """An answer that was not expected. `again`: after how many seconds the console wants to be asked again, if it says so."""
+
+    def __init__(self, said, status, again=None):
+        super().__init__(said)
+        self.status, self.again = status, int(again) if again and again.isdigit() else None
+
+
 class Client:
     """JSON over HTTPS with a cookie jar (the admin's session) or a bearer token."""
 
@@ -113,13 +121,14 @@ class Client:
         else:
             # Cookie requests that change something name the console as their origin (CSRF).
             req.add_header("Origin", CONSOLE)
+        again = None
         try:
             with self.opener.open(req, timeout=60) as resp:
                 status, raw = resp.status, resp.read()
         except urllib.error.HTTPError as error:
-            status, raw = error.code, error.read()
+            status, raw, again = error.code, error.read(), error.headers.get("Retry-After")
         if status not in expect:
-            raise RuntimeError(f"{method} {path}: {status} {raw[:2000]!r}")
+            raise Refused(f"{method} {path}: {status} {raw[:2000]!r}", status, again)
         return json.loads(raw) if raw else None
 
 
