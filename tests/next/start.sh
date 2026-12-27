@@ -12,7 +12,7 @@
 #     person      the install as a person does it, the sign-in pages and the console in Chrome (one-server)
 #     commands    commands in containers, and alerts (next)
 #     numbers     how fast it answers beside the newest release in `from` (next)
-#     rest        memory and CPU of a server with 1 GB that nobody uses, three times (compare)
+#     rest        memory and CPU before anybody uses it, three times, on the machine of docs/benchmarks.md: 4 GB (compare)
 #   env: PARTS (a line in place of the one in the file), GH_TOKEN or a signed-in gh
 set -euo pipefail
 branch=${1:?usage: start.sh BRANCH [GATE…]}
@@ -50,7 +50,7 @@ for gate in "$@"; do
     store) go apps.yml "${runs[@]}" "${version[@]}" -f "catalogue=$(of catalogue)" -f apps=- -f together=true -f backups=both ;;
     person) go "${one_server[@]}" -f real=true ;;
     commands | numbers) next "$gate" ;;
-    rest) go compare.yml "${runs[@]}" -f 'platforms=["oxarium"]' -f 'rounds=[1,2,3]' -f memory_mb=1024 ;;
+    rest) go compare.yml "${runs[@]}" -f 'platforms=["oxarium"]' -f 'rounds=[1,2,3]' -f memory_mb=4096 ;;
     *) echo "no gate is called $gate" >&2; exit 1 ;;
   esac
 done
