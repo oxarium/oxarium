@@ -229,7 +229,7 @@ def code_server(me):
 
 
 def directus(me):
-    wait("/server/health", ok=lambda s: s == 200)
+    wait("/server/ping", ok=lambda s: s == 200)  # its health is told to nobody who has not signed in
     closed("/users")
     check("wrong password", visit("POST", "/auth/login", body={"email": me[0], "password": "not-this-one"})[0] == 401)
     s, b = visit("POST", "/auth/login", body={"email": me[0], "password": me[1]})
@@ -335,7 +335,7 @@ def forgejo(me):
         p = Person()
         s, b = p.ask("GET", "/user/login")
         p.ask("POST", "/user/login", headers=FORM, body=urllib.parse.urlencode({**fields(b), "user_name": "someone", "password": password}))
-        return p.ask("GET", "/admin")[0]
+        return p.ask("GET", "/admin", follow=0)[0]  # anybody else is sent to the sign-in
 
     check("wrong password", login("not-this-one") != 200)
     check("sign-in, and it is the admin", login(SECRET) == 200)
