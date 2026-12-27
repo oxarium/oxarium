@@ -10,8 +10,7 @@ report from a scanner. Test only on servers that are yours.
 
 ## Which versions get fixes
 
-The newest release gets the fixes. Until 0.1.0 that is the newest
-[trial release](https://github.com/oxarium/oxarium/releases). Reports about the `main` branches are welcome too.
+The [newest release](https://github.com/oxarium/oxarium/releases/latest) gets the fixes. Reports about the `main` branches are welcome too.
 
 ## How Oxarium protects a server
 

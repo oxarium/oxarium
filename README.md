@@ -8,6 +8,7 @@
 **The open-source Vercel and Supabase alternative, built with Rust.** Apps, Postgres, auth, payments and analytics on one server you own. [Battle-tested](#battle-tested) in public.
 
 [![ci](https://github.com/oxarium/oxarium/actions/workflows/ci.yml/badge.svg)](https://github.com/oxarium/oxarium/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/oxarium/oxarium?color=c65129)](https://github.com/oxarium/oxarium/releases/latest)
 [![licence: AGPL-3.0 and Apache-2.0](https://img.shields.io/badge/licence-AGPL--3.0%20%2F%20Apache--2.0-c65129)](#licence)
 ![written in Rust](https://img.shields.io/badge/written%20in-Rust-59636e)
 
@@ -21,9 +22,6 @@
     <td align="center"><b>0.7 s</b><br><sub>until a sleeping app<br>answers</sub></td>
   </tr>
 </table>
-
-> [!NOTE]
-> **A trial release is out: [v0.1.0-rc.4.4](https://github.com/oxarium/oxarium/releases/tag/v0.1.0-rc.4.4)**, with its own two install commands. The ones below work from 0.1.0 on.
 
 ## What you get
 
@@ -130,7 +128,7 @@ Memory and CPU are [measured](docs/benchmarks.md#next-to-other-platforms), three
 - **3 seconds** to bring a small database back to a chosen moment
 - **No `unsafe`** in our Rust code: the compiler refuses it
 
-**Not there yet:** a release that is not a trial, several servers, ARM, file storage, realtime, a security audit by somebody else.
+**Not there yet:** several servers, ARM, file storage, realtime, a security audit by somebody else.
 
 ## How it works
 
