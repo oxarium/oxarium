@@ -121,11 +121,47 @@ def answers(url, seconds=ANSWER_S):
     raise RuntimeError(f"{url} does not answer within {seconds} s: {status} {' '.join(said.split())[:200]}")
 
 
+# Of each container: its programs, the ports that they listen on, and the last lines of what they write into files of their own.
+INSIDE = """
+import glob, json, os, time
+out = {}
+for folder in glob.glob("/sys/fs/cgroup/oxarium/i-*"):
+    said = []
+    try:
+        pids = open(folder + "/cgroup.procs").read().split()
+        root = f"/proc/{pids[0]}/"
+        of = lambda pid: open(f"/proc/{pid}/stat").read().rpartition(")")[2].split()
+        said.append("programs: " + ", ".join(f"{open(f'/proc/{p}/comm').read().strip()} {of(p)[0]} {of(p)[17]} threads" for p in pids[:12]))
+        rows = [line.split() for name in ("tcp", "tcp6") for line in open(root + "net/" + name).read().splitlines()[1:]]
+        said.append("listens on: " + (", ".join(sorted({str(int(r[1].rsplit(":")[-1], 16)) for r in rows if r[3] == "0A"})) or "nothing"))
+        for where, _, names in os.walk(root + "root/var/log"):
+            for path in (os.path.join(where, name) for name in names):
+                if not os.path.islink(path) and os.path.isfile(path) and os.path.getsize(path) and time.time() - os.path.getmtime(path) < 900:
+                    with open(path, "rb") as f:
+                        f.seek(max(0, os.path.getsize(path) - 6000))
+                        lines = f.read().decode("utf-8", "replace").splitlines()[-14:]
+                    said += [path.removeprefix(root + "root")] + ["  " + line[:400] for line in lines]
+    except (OSError, IndexError, ValueError) as error:
+        said.append(f"not readable: {error}")
+    out[os.path.basename(folder)] = said[:80]
+print(json.dumps(out))
+"""
+inside = {}  # what was seen last of an app that takes long
+
+
 def deployed(me, deployment, seconds=READY_S):
     """Seconds until the deployment runs."""
-    began = time.monotonic()
+    began = looked = time.monotonic()
+    inside.clear()
 
     def over():
+        nonlocal looked
+        if time.monotonic() - looked > 100:
+            looked = time.monotonic()
+            with contextlib.suppress(Exception):  # it is for whoever repairs the app, and no part of the test
+                seen = json.loads(drive.on_machine("python3", "-I", "-B", "-c", INSIDE))
+                inside.clear()
+                inside.update(seen)
         d = me.call("GET", f"/v1/deployments/{deployment}")
         if d["status"] in ("failed", "canceled", "superseded"):
             raise RuntimeError(f"deployment {d['status']}: {d.get('status_message')} {d.get('status_detail') or ''}".strip())
@@ -250,6 +286,9 @@ def last_words(me, project, lines=12):
         of = out.setdefault(one.get("service_name") or "?", [])
         if len(of) < lines:
             of.insert(0, one["line"][:300])
+    names = {i["id"]: s["service_name"] for s in me.call("GET", f"/v1/environments/{environment_of(me, project)}/services")["data"] for i in s["instances"]}
+    for folder, said in inside.items():
+        out[f"in {next((name for i, name in names.items() if folder.startswith(f'i-{i}-')), folder)}"] = said
     return out
 
 
