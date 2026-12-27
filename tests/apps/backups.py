@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Backups of an app's disks on a server with 2 GB that is nearly full (apps.sh, `backups`; README.md beside this file).
 
-    backups.py STATE.json OUT.jsonl DETAILS.json    does it, and writes a line for each part of it
-    backups.py report DETAILS.json                  the table, in Markdown
+    backups.py STATE.json OUT.jsonl DETAILS.json [database]    does it, and writes a line for each part of it
+    backups.py report DETAILS.json                             the table, in Markdown
 
 One app holds 1.2 GiB of memory and has 200,000 files (nearly_full.py). Somebody looks at its page ten times a second while
 its disk is backed up, checked beside another backup, and brought back. Nobody may be ended for memory by that. Then the
-app takes nearly all that is left: now the kernel may have to end something, and that is the backup and nothing else.
+app takes nearly all that is left, first without a backup and then with one: now the kernel may have to end something, and
+that is the backup and nothing else.
+
+With `database` the app has one too, on the Postgres that the server provides for its apps: a million rows, and one more each
+second. Its dump and what brings it back run beside that Postgres, which nobody may end.
 
 env: as apps.py; SSH_KEY. The watcher (watch_memory.py) runs on the machine already and writes WATCHED there.
 """
@@ -22,7 +26,7 @@ sys.path[:0] = [HERE, os.path.join(HERE, "..", "one-server")]
 import apps  # noqa: E402 - the client of the store
 import drive  # noqa: E402 - the gate's own client
 
-HOLDS_MIB, LEAVES_MIB = 1229, 64
+HOLDS_MIB, LEFT_MIB, LEAVES_MIB = 1229, 270, 128
 QUIET_S = 60
 WATCHED = "/root/one-server/memory.jsonl"
 MIB = 1 << 20
@@ -35,6 +39,28 @@ services:
     volumes: ["data:/data"]
 volumes:
   data:
+"""
+# Beside `app`: the server provides `db`, and `rows` writes to it. A volume of its own keeps the image from making one.
+WITH_DATABASE = """\
+  rows:
+    image: postgres:18.7-alpine
+    command: ["sh", "-c", %s]
+    environment: {PGHOST: db, PGUSER: rows, PGPASSWORD: only-for-this-test, PGDATABASE: rows}
+    depends_on: [db]
+    tmpfs: ["/var/lib/postgresql"]
+  db:
+    image: postgres:18.7-alpine
+    environment: {POSTGRES_USER: rows, POSTGRES_PASSWORD: only-for-this-test}
+    volumes: ["db:/var/lib/postgresql"]
+volumes:
+  db:
+"""
+ROWS = """
+until psql -qc 'SELECT 1' >/dev/null 2>&1; do sleep 1; done
+psql -qc 'CREATE TABLE IF NOT EXISTS rows (id bigserial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), what text NOT NULL)'
+[ "$(psql -Atc 'SELECT count(*) FROM rows')" -gt 0 ] || psql -qc "INSERT INTO rows (what)
+  SELECT md5(n::text) || md5((n * 7)::text) || md5((n * 31)::text) FROM generate_series(1, 1000000) n"
+while :; do psql -qc "INSERT INTO rows (what) VALUES ('one more')"; sleep 1; done
 """
 
 
@@ -121,15 +147,31 @@ def install(me, workspace, compose, projects):
         time.sleep(20)
 
 
-def measure(state_path, out_path, details_path):
+def left_mib():
+    return int(re.search(r"MemAvailable: *(\d+)", drive.on_machine("cat", "/proc/meminfo"))[1]) >> 10
+
+
+def measure(state_path, out_path, details_path, *more):
     state = json.load(open(state_path))
     me, projects, parts = apps.owner(state), [], []
     with open(os.path.join(HERE, "nearly_full.py")) as f:
         compose = FILE % json.dumps(f.read())
+    if more == ("database",):
+        # A `$` of a compose file is written twice.
+        compose = compose.replace("volumes:\n  data:\n", WITH_DATABASE % json.dumps(ROWS).replace("$", "$$") + "  data:\n")
     install(me, state["workspace"], compose, projects)
     app = App(me, projects[0], apps.address(me, projects[0]))
     app.until("200,000 files", lambda state: state["to_write"] == 0, 900)
-    app.holds(HOLDS_MIB)
+    holds = HOLDS_MIB
+    if more:
+        shared = me.call("GET", f"{app.path}")["databases"]
+        if [one["shared"] for one in shared] != [True]:
+            raise RuntimeError(f"the app's database is not on the shared Postgres: {shared}")
+        drive.wait("a million rows", lambda: (me.call("GET", app.path)["databases"][0]["bytes_used"] or 0) > 100 * MIB, 900, 5)
+        # The Postgres takes some of it: as much is left as without.
+        app.holds(HOLDS_MIB - 200)
+        holds = min(HOLDS_MIB, HOLDS_MIB - 200 + left_mib() - LEFT_MIB)
+    app.holds(holds)
 
     def quiet():
         time.sleep(QUIET_S)
@@ -161,20 +203,20 @@ def measure(state_path, out_path, details_path):
         return {"state": "done", "restored_s": seconds}
 
     def no_memory():
-        app.holds(HOLDS_MIB)
-        left = int(re.search(r"MemAvailable: *(\d+)", drive.on_machine("cat", "/proc/meminfo"))[1]) >> 10
-        app.holds(HOLDS_MIB + max(0, left - LEAVES_MIB))
-        return app.back_up()
+        app.holds(holds)
+        app.holds(holds + max(0, left_mib() - LEAVES_MIB))
+        quiet()
 
     def after():
-        app.holds(HOLDS_MIB)
+        app.holds(holds)
         return app.back_up()
 
     began, bad = {}, 0
     with Visitor(app.url) as visitor:
         for name, work in (
             ("nothing is done", quiet), ("the first backup", first), ("a check beside a backup", beside), ("a night as any other", app.back_up),
-            ("a restore", restore), ("a backup with nearly no memory left", no_memory), ("the backup after that", after),
+            ("a restore", restore), ("nearly no memory left", no_memory), ("a backup with nearly no memory left", app.back_up),
+            ("the backup after that", after),
         ):
             part = {"name": name, "from": time.time()}
             try:
@@ -187,7 +229,10 @@ def measure(state_path, out_path, details_path):
             print(f"{name}: {part['to'] - part['from']:.0f} s {part.get('error', '')}", flush=True)
     samples = [json.loads(line) for line in drive.on_machine("cat", WATCHED, timeout=120).splitlines()]
     kernel = drive.on_machine("journalctl", "--no-pager", "-k", "-o", "short-unix", timeout=60).splitlines()
-    ended = [(float(line.split()[0]), re.search(r"task_memcg=([^,]*)", line)[1]) for line in kernel if "oom-kill:" in line and "task_memcg=" in line]
+    ended = [
+        (float(line.split()[0]), "{}/{}".format(*re.search(r"task_memcg=([^,]*),task=([^,]*)", line).groups()))
+        for line in kernel if "oom-kill:" in line and "task_memcg=" in line
+    ]
     for part in parts:
         look(part, samples, ended, visitor.seen)
     # The app begins anew once, with the disks that came back.
@@ -229,8 +274,9 @@ def look(part, samples, ended, seen):
         "ended": whom,
     }
     faults = [part["error"]] if "error" in part else []
-    short = name == "a backup with nearly no memory left"
-    others = [who for who in whom if "/disks-" not in who]
+    short = name.endswith("nearly no memory left")
+    # What makes a dump of the app's database belongs to the backup, and the Postgres beside it does not.
+    others = [who for who in whom if "/disks-" not in who and who.rsplit("/", 1)[-1] not in ("pg_dump", "pg_restore")]
     if others or (whom and not short):
         faults.append(f"the kernel has ended {', '.join(whom)}")
     if part.get("state", "done") != "done" and not short:
@@ -256,7 +302,7 @@ def report(details_path):
             p["name"], f"{p['to'] - p['from']:.0f} s", f"{p['least_available_mib']} MiB", f"{p['helper_most_mib']} MiB" if p["helpers_at_once"] else "",
             f"{p['helper_own_mib']} MiB" if p["helpers_at_once"] else "", f"{some} %, {full} %", f"{p['typical_ms']}, {p['slow_ms']}, {p['slowest_ms']} ms",
             f"{p['no_answer']} of {p['asked']}", "" if still is None else f"{still} ms", "" if sent is None else f"{sent / MIB:.1f} MiB",
-            ", ".join(who.rsplit("/", 1)[-1] for who in p["ended"]) or "nobody",
+            ", ".join(who.split("/", 2)[-1] for who in p["ended"]) or "nobody",
         ]
         print("| " + " | ".join(cells) + " |")
     for p in said["parts"]:

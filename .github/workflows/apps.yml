@@ -39,9 +39,10 @@ on:
         type: boolean
         default: true
       backups:
-        description: "Also one server with 2 GB that is nearly full, while the disks of its app are backed up, checked and brought back"
-        type: boolean
-        default: false
+        description: "Also one server with 2 GB that is nearly full, while the disks of its app are backed up, checked and brought back (true), or its disks and its database (database), or one of each (both)"
+        type: choice
+        options: ["false", "true", database, both]
+        default: "false"
 
 permissions:
   contents: read
@@ -112,9 +113,10 @@ jobs:
           read -ra wanted <<<"$APPS"
           groups=$(python3 -I -B tests/apps/apps.py shards "$from/catalog.json" "$MACHINES" "${wanted[@]}")
           # What people rent for WordPress has 2 GB.
-          jq -c --argjson together "$TOGETHER" --argjson backups "$BACKUPS" '.
+          jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" '.
             + (if $together then [{name: "together", apps: "together", memory: "2048"}] else [] end)
-            + (if $backups then [{name: "backups", apps: "backups", memory: "2048"}] else [] end)' <<<"$groups" |
+            + (if $backups == "true" or $backups == "both" then [{name: "backups", apps: "backups", memory: "2048"}] else [] end)
+            + (if $backups == "database" or $backups == "both" then [{name: "backups-database", apps: "backups database", memory: "2048"}] else [] end)' <<<"$groups" |
             sed 's/^/machines=/' | tee -a "$GITHUB_OUTPUT"
 
   install:

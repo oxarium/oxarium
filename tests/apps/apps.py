@@ -8,8 +8,8 @@ work: the API side of apps.sh (README.md beside this file).
                                                  is not in it: OUT/left-out.jsonl says why
     apps.py shards CATALOG.json MACHINES [APP…]  the apps in as many groups, their downloads about equal: a matrix as JSON
     apps.py run STATE.json OUT.jsonl APP…        each app: checked, installed, opened, installed over itself, opened
-                                                 again, watched for a while, deleted with all that it kept, before the
-                                                 next one comes
+                                                 again, watched for a while and deleted, before the next one comes; and
+                                                 at the end that nothing of any of them is left
     apps.py together STATE.json OUT.jsonl        what a whole server has to do: an update that loads for a long time, WordPress
                                                  with its content over an update, five apps on one Postgres, a
                                                  docker-compose.yml from a README
@@ -45,8 +45,8 @@ import drive  # noqa: E402 - the gate's own client
 
 READY_S = 900  # an install loads the images first
 ANSWER_S = 300  # from "ready" to a page
-WATCHED_S = 20  # after the second start: nothing may start again and again
-GONE_S = 180  # from the click on "Delete": containers have their time to stop
+WATCHED_S = 20  # after the second start nothing may start again and again: one of three such times in a row is quiet
+GONE_S = 240  # after the last app was deleted: containers have their time to stop
 MORE_THAN_SAID = 1.1  # a start is never twice the same (scripts/try.py of oxarium/apps)
 SAMPLES = {"email": "someone@example.com", "url": "https://example.com", "number": "1", "secret": "a-long-secret", "text": "text"}
 
@@ -205,21 +205,27 @@ print(json.dumps(out))
 
 def watched(me, project):
     """The MiB of each service, a while after its start. None of them may have stopped for no good reason until then, or
-    start again and again."""
+    start again and again. One that had to wait for another may have done so once or twice."""
     path = f"/v1/environments/{environment_of(me, project)}/services"
     seen = lambda: {s["service_name"]: s for s in me.call("GET", path)["data"]}  # noqa: E731
     starts = lambda service: sum(i["restarts"] for i in service["instances"])  # noqa: E731
-    before = seen()
-    time.sleep(WATCHED_S)
-    services, bad = seen(), []
-    for name, service in services.items():
+
+    def wrong(before, service):
         # A job that has ended well is `stopped`, without a word why.
-        well = service["status"] in ("running", "sleeping", "scheduled") or (service["status"], service["status_message"]) == ("stopped", None)
-        if not well:
-            bad.append(f"{name} is {service['status']} {service['status_message'] or ''}".strip())
-        elif name in before and starts(service) > starts(before[name]):
-            bad.append(f"{name} starts again and again")
-    if bad:
+        name, status, why = service["service_name"], service["status"], service["status_message"]
+        if status not in ("running", "sleeping", "scheduled") and (status, why) != ("stopped", None):
+            return f"{name} is {status} {why or ''}".strip()
+        return f"{name} starts again and again" if name in before and starts(service) > starts(before[name]) else None
+
+    services = seen()
+    for _ in range(3):
+        before = services
+        time.sleep(WATCHED_S)
+        services = seen()
+        bad = [said for said in (wrong(before, service) for service in services.values()) if said]
+        if not bad:
+            break
+    else:
         raise RuntimeError("its page answers, but " + ", ".join(bad))
     groups = json.loads(drive.on_machine("python3", "-I", "-B", "-c", MEMORY))
     of = lambda service: [b for g, b in groups.items() for i in service["instances"] if g.startswith(f"i-{i['id']}-")]  # noqa: E731
@@ -268,29 +274,30 @@ KEPT = """SELECT (SELECT count(*) FROM service_volumes WHERE deleted_at IS NOT N
              + (SELECT count(*) FROM app_databases WHERE delete_after IS NOT NULL AND deleted_at IS NULL)"""
 
 
-def gone(me, project, urls, containers, disks):
-    """Deletes it, and says how many seconds later nothing of it was left. Its disks and its database are kept for a day, in
-    case somebody wants them back: here that day is over at once."""
-    with contextlib.suppress(Exception):  # whatever became of it, it is deleted
-        now = ids_of(me, project)
-        containers, disks = containers | now[0], disks | now[1]
-    remove(me, project)
+def nothing_is_left(deleted):
+    """Whether anything of the deleted apps is left: a list of (result, ids of its containers, of its disks, its addresses).
+    Their disks and databases are kept for a day, in case somebody wants them back: here that day is over at once."""
+    def until(what, ids, kept=lambda: 0):
+        """What is left of them when it has taken too long."""
+        with contextlib.suppress(RuntimeError):
+            drive.wait(what, lambda: not kept() and not left_over(ids), GONE_S, 2)
+            return [], 0
+        return left_over(ids), kept()
+
     began = time.monotonic()
-
-    def until(what, ids, over=lambda: True):
-        try:
-            drive.wait(what, lambda: over() and not left_over(ids), GONE_S, 1)
-        except RuntimeError as error:
-            raise RuntimeError(f"{error}: {', '.join(left_over(ids)[:5]) or 'the console still has them'}") from None
-
-    until("its containers are gone", containers)
+    containers, _ = until("the containers are gone", {id for _, of, _, _ in deleted for id in of})
+    after = time.monotonic()
     platform("UPDATE service_volumes SET delete_after = now() WHERE deleted_at IS NOT NULL")
     platform("UPDATE app_databases SET delete_after = now() WHERE delete_after IS NOT NULL AND deleted_at IS NULL")
-    until("its disks and its database are gone", containers | disks, lambda: platform(KEPT) == "0")
-    still = [url for url in urls if is_there(Page().open(url)[0])]
-    if still:
-        raise RuntimeError(f"it is deleted, and {still[0]} still answers")
-    return round(time.monotonic() - began, 1)
+    disks, kept = until("the disks and databases are gone", {id for _, _, of, _ in deleted for id in of}, lambda: int(platform(KEPT)))
+    print(f"after the last app: its containers {after - began:.0f} s, all disks and databases {time.monotonic() - after:.0f} s", flush=True)
+    for result, containers_of, disks_of, urls in deleted:
+        left = [path for path in containers + disks if any(id in path for id in containers_of | disks_of)]
+        left += [f"{url} still answers" for url in urls if is_there(Page().open(url)[0])]
+        if left:
+            result |= {"ok": False, "error": f"{result.get('error', '')} It is deleted, and there is still {', '.join(left[:5])}".strip()}
+    # A database has no name that says whose it was.
+    return f"the console still has {kept} of their disks and databases" if kept else None
 
 
 def questions(app):
@@ -341,8 +348,14 @@ def why_left_out(slug):
 
 def run(state_path, out_path, slugs):
     state = json.load(open(state_path))
-    me, workspace, bad = owner(state), state["workspace"], 0
+    me, workspace, results, deleted = owner(state), state["workspace"], [], []
     known = catalogue_is_there(me)
+
+    def note(result):
+        """The last line of an app is the one that counts."""
+        with open(out_path, "a") as f:
+            f.write(json.dumps(result) + "\n")
+
     for slug in slugs:
         result, projects, pages, ids, began = {"app": slug, "ok": False}, [], {}, (set(), set()), time.time()
         try:
@@ -367,17 +380,30 @@ def run(state_path, out_path, slugs):
             if not result["ok"]:
                 with contextlib.suppress(Exception):
                     result["last_words"] = last_words(me, project)
+            with contextlib.suppress(Exception):  # whatever became of it, it is deleted
+                now = ids_of(me, project)
+                ids = (ids[0] | now[0], ids[1] | now[1])
             try:
-                result["gone_s"] = gone(me, project, pages, *ids)
+                remove(me, project)
+                deleted.append((result, *ids, pages))
             except Exception as error:  # noqa: BLE001
                 result |= {"ok": False, "error": f"{result.get('error', '')} not deleted: {error}".strip()[:1500]}
-        bad += not result["ok"]
-        with open(out_path, "a") as f:
-            f.write(json.dumps(result) + "\n")
+        results.append(result)
+        note(result)
         print(line(result), flush=True)
         for service, lines in result.get("last_words", {}).items():
             print("\n".join(f"     {service} | {one}" for one in lines), flush=True)
-    return bad
+    were = [result["ok"] for result in results]
+    more = nothing_is_left(deleted) if deleted else None
+    for was, result in zip(were, results):
+        if was and not result["ok"]:
+            note(result)
+            print(line(result), flush=True)
+    if deleted:
+        rest = {"test": f"nothing is left of {len(deleted)} deleted apps", "ok": not more and were == [r["ok"] for r in results], "seconds": 0}
+        note(rest | ({"error": more} if more else {}))
+        print(line(rest), flush=True)
+    return bool(more) or not all(result["ok"] for result in results)
 
 
 # ---------------------------------------------------------------- the whole server
@@ -699,12 +725,14 @@ def line(r):
     if not r["ok"]:
         return f"{mark} {r['app']}: {r.get('error', '')}"
     took = f"{sum(r['took_mb'].values())} MiB ({', '.join(f'{name} {mib}' for name, mib in r['took_mb'].items())}), {r['memory_mb']} in its settings"
-    return f"{mark} {r['app']}: {', '.join(r['pages'].values())}: {r['open_s']} s to its page, again in {r['again_s']} s, {took}, all gone after {r['gone_s']} s"
+    return f"{mark} {r['app']}: {', '.join(r['pages'].values())}: {r['open_s']} s to its page, again in {r['again_s']} s, {took}"
 
 
 def report(paths):
     rows = [json.loads(each) for path in paths for each in open(path)]
-    apps, tests = [r for r in rows if "app" in r], [r for r in rows if "test" in r]
+    # An app of which something was left has a second line.
+    apps, tests = list({r["app"]: r for r in rows if "app" in r}.values()), [r for r in rows if "test" in r]
+    rows = apps + tests
     if tests:
         print("### The whole server\n")
         for r in tests:
@@ -717,8 +745,8 @@ def report(paths):
         for what, slugs in (("Fail", fails), ("Work", works)):
             if slugs:
                 print(f"{what}: `{' '.join(slugs)}`\n")
-        print("| App | | Its page | From the click to its page | Update | Memory: took, in its settings | Download | Postgres | Deleted, all of it | Notes |")
-        print("| --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: | --- |")
+        print("| App | | Its page | From the click to its page | Update | Memory: took, in its settings | Download | Postgres | Notes |")
+        print("| --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- |")
         for r in sorted(apps, key=lambda r: (r["ok"], r["app"])):
             def cell(key, unit):
                 return f"{r[key]} {unit}" if key in r else ""
@@ -734,7 +762,7 @@ def report(paths):
             print(
                 f"| {r['app']} | {'ok' if r['ok'] else '**FAIL** ' + plain(r.get('error', ''))} | {plain(', '.join(pages))} | {cell('open_s', 's')} |"
                 f" {cell('again_s', 's')} | {memory} | {cell('download_mb', 'MB')} | {'shared' if r.get('shared_postgres') else ''} |"
-                f" {cell('gone_s', 's')} | {', '.join(r.get('notes', []))} |"
+                f" {', '.join(r.get('notes', []))} |"
             )
         for r in apps:
             for service, lines in r.get("last_words", {}).items():
