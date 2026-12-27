@@ -1,4 +1,4 @@
-# Large files on a real server with 2 GB, as somebody has it with 0.1.1.
+# Large files on a real server with 2 GB, as somebody has it with 0.1.1, and then with the next agent.
 name: try
 
 on:
@@ -13,9 +13,43 @@ env:
   GH_TOKEN: ${{ github.token }}
 
 jobs:
+  # As node's release.yml builds it.
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUST_VERSION: "1.100.1"
+      TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: oxarium/node
+          ref: 6307315318a77d9f4d6503bd1cf8f0707e6b40cd
+          persist-credentials: false
+      - run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TARGET"
+          rustup default "$RUST_VERSION"
+          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools >/dev/null
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: |
+          touch THIRD-PARTY-NOTICES.md
+          cargo build --release --locked --target "$TARGET" --bin oxarium-node
+          "target/$TARGET/release/oxarium-node" version
+          mkdir next && cp "target/$TARGET/release/oxarium-node" next/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: next, path: next/, retention-days: 7 }
+
   look:
+    name: Large files on ${{ matrix.os }}${{ matrix.kernel }}
+    needs: agent
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: debian13, kernel: "" }
+          - { os: ubuntu2404, kernel: " with its newer kernel" }
     env:
       DOMAIN: one-server.test
       CONSOLE: console.one-server.test
@@ -26,8 +60,7 @@ jobs:
       DISK_GB: "40"
       DISK_CACHE: none
       SCAN_NET: "1"
-      # The dry run of the agent that takes the place of the installed one.
-      NEXT_NODE: ""
+      OS: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -40,6 +73,17 @@ jobs:
       - run: echo "WORK=$RUNNER_TEMP/one-server" >> "$GITHUB_ENV"
       - name: Boot the machine
         run: tests/one-server/vm.sh "$WORK"
+      - name: A newer kernel
+        if: matrix.kernel
+        run: |
+          there() { ssh -i "$WORK/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR debian@127.0.0.1 "$@"; }
+          there 'sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq linux-virtual-hwe-24.04 >/dev/null'
+          there 'sudo poweroff' || true
+          pid=$(cat "$WORK/qemu.pid")
+          timeout 60 bash -c "while sudo kill -0 $pid 2>/dev/null; do sleep 1; done"
+          sudo ip link delete oxa-speed || true
+          AGAIN=1 tests/one-server/vm.sh "$WORK"
+          there 'uname -r; sudo cat /sys/kernel/mm/lru_gen/enabled'
       - name: Gather the parts from the release dry runs
         env:
           RUN_BACKEND: "52091700758"
@@ -51,15 +95,10 @@ jobs:
         run: tests/one-server/parts.sh "$WORK"
       - name: Install Oxarium
         run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: next, path: next }
       - name: Large files
-        run: |
-          next=()
-          if [ -n "$NEXT_NODE" ]; then
-            gh run download "$NEXT_NODE" -R oxarium/node -D "$RUNNER_TEMP/next"
-            find "$RUNNER_TEMP/next" -type f | head -n 40
-            next=("$(find "$RUNNER_TEMP/next" -type f -name 'oxarium-node*' ! -name '*.*' | head -n 1)")
-          fi
-          tests/apps/apps.sh "$WORK" "$GITHUB_WORKSPACE" large "$GITHUB_WORKSPACE/catalogue-files" "${next[@]}"
+        run: tests/apps/apps.sh "$WORK" "$GITHUB_WORKSPACE" large "$GITHUB_WORKSPACE/catalogue-files" "$GITHUB_WORKSPACE/next/oxarium-node"
       - name: What it said
         if: ${{ !cancelled() }}
         run: cat "$WORK/apps/large.jsonl" "$WORK/apps/machine.txt" | cut -c1-600

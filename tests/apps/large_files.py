@@ -284,6 +284,7 @@ CREATE TABLE IF NOT EXISTS look (part bytea);
 ALTER TABLE look ALTER part SET STORAGE EXTERNAL;
 INSERT INTO look SELECT decode(string_agg(md5(random()::text || i::text), ''), 'hex')
   FROM generate_series(1, 40000) n, generate_series(1, 1024) i GROUP BY n;
+ALTER TABLE look OWNER TO oxarium_owner;
 SQL
 """
 HELD = {"oxarium-registry.service": (128, 136), "oxarium-storage.service": (128, 136), "oxarium-platform-backup.service": (96, 102)}
