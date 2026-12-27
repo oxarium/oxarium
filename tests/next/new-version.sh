@@ -99,6 +99,7 @@ fi
 not_me after
 not_me restored
 if [ -n "$visited" ]; then
+  # shellcheck disable=SC2034  # as above
   wait "$visited" || failed=1
   cat next/visited.log
 fi
