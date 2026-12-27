@@ -124,7 +124,8 @@ systemctl list-unit-files --no-legend "oxarium*" | sed "s/^/unit: /"
 getent passwd oxarium oxarium-registry oxarium-storage oxarium-garage oxarium-analytics | sed "s/^/user: /"
 for d in /opt/oxarium /etc/oxarium /etc/oxarium-node /var/lib/oxarium /var/lib/oxarium-node /usr/local/sbin/oxarium-install \
   /var/tmp/oxarium-install.* /run/oxarium-setup.* /run/oxarium-install.* /tmp/oxarium-setup.*; do
-  [ ! -e "$d" ] || echo "path: $d"
+  # The lock that lets one installer work at a time is an empty file, and gone with the machine's next start.
+  [ ! -e "$d" ] || { [ "$d" = /run/oxarium-install.lock ] && [ ! -s "$d" ]; } || echo "path: $d"
 done
 true
 LEFT
