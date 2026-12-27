@@ -1,9 +1,10 @@
-# Large files into apps that may use 256 MiB, on a real server with 2 GB, with the agent that is tried.
+# Nextcloud with a limit of 256 MiB and nobody who sends it large files: whether it ends for its own memory, with the agent
+# of v0.1.1 and with the one that is tried.
 name: try
 
 on:
   push:
-    branches: ["try/large-files"]
+    branches: ["try/nextcloud-alone"]
 
 permissions:
   contents: read
@@ -13,43 +14,18 @@ env:
   GH_TOKEN: ${{ github.token }}
 
 jobs:
-  # As node's release.yml builds it.
-  agent:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      RUST_VERSION: "1.100.1"
-      TARGET: x86_64-unknown-linux-musl
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: oxarium/node
-          ref: 85f2a9699efc1f844f0ddd22fbf46b8f474fa620
-          persist-credentials: false
-      - run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TARGET"
-          rustup default "$RUST_VERSION"
-          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools >/dev/null
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: |
-          touch THIRD-PARTY-NOTICES.md
-          cargo build --release --locked --target "$TARGET" --bin oxarium-node
-          "target/$TARGET/release/oxarium-node" version
-          mkdir next && cp "target/$TARGET/release/oxarium-node" next/
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: next, path: next/, retention-days: 7 }
-
   look:
-    name: Large files on ${{ matrix.os }}${{ matrix.kernel }}
-    needs: agent
+    name: ${{ matrix.os }}${{ matrix.kernel }}, ${{ matrix.agent }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu2404, kernel: " with its newer kernel" }
-          - { os: debian13, kernel: "" }
+          - { os: ubuntu2404, kernel: " with its newer kernel", agent: "v0.1.1" }
+          - { os: ubuntu2404, kernel: " with its newer kernel", agent: "tried" }
+          - { os: debian13, kernel: "", agent: "v0.1.1" }
+          - { os: debian13, kernel: "", agent: "tried" }
     env:
       DOMAIN: one-server.test
       CONSOLE: console.one-server.test
@@ -61,7 +37,8 @@ jobs:
       DISK_CACHE: none
       SCAN_NET: "1"
       OS: ${{ matrix.os }}
-      ROUNDS: "5"
+      ROUNDS: "1"
+      MINUTES: "16"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -97,9 +74,11 @@ jobs:
       - name: Install Oxarium
         run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { name: next, path: next }
-      - name: Large files
-        run: tests/apps/apps.sh "$WORK" "$GITHUB_WORKSPACE" large "$GITHUB_WORKSPACE/catalogue-files" "$GITHUB_WORKSPACE/next/oxarium-node"
+        if: matrix.agent == 'tried'
+        # Of 85f2a96, as the run with the large files has built it.
+        with: { name: next, path: next, run-id: "52136309771", github-token: "${{ github.token }}" }
+      - name: Nextcloud alone
+        run: tests/apps/apps.sh "$WORK" "$GITHUB_WORKSPACE" alone "$GITHUB_WORKSPACE/catalogue-files" ${{ matrix.agent == 'tried' && '"$GITHUB_WORKSPACE/next/oxarium-node"' || '' }}
       - name: What it said
         if: ${{ !cancelled() }}
-        run: cat "$WORK/apps/large.jsonl" "$WORK/apps/machine.txt" | cut -c1-900
+        run: cat "$WORK/apps/alone.jsonl" "$WORK/apps/machine.txt" | cut -c1-6000

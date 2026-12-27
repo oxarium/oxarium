@@ -69,6 +69,8 @@ elif [ "$*" = together ]; then
   python3 -I -B "$here/apps.py" after state.json apps/results.jsonl || status=1
 elif [ "$1" = large ]; then
   python3 -I -B "$here/proof.py" state.json apps/large.jsonl "${@:2}" || status=1
+elif [ "$1" = alone ]; then
+  python3 -I -B "$here/alone.py" state.json apps/alone.jsonl "${@:2}" || status=1
 elif [ "$1" = backups ]; then
   vm 'sudo tee /root/one-server/watch_memory.py >/dev/null' < "$here/watch_memory.py"
   vm 'sudo systemd-run --quiet --unit one-server-memory python3 -I -B /root/one-server/watch_memory.py /root/one-server/memory.jsonl'
