@@ -1,11 +1,11 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.webp">
-    <img src="docs/images/hero-light.webp" width="100%" alt="Oxarium. Your entire infrastructure, under 100 MB. A highly optimized, lightweight infrastructure platform built for performance. Deploy, manage, and scale your entire stack through AI agents.">
+    <img src="docs/images/hero-light.webp" width="100%" alt="Oxarium. Your entire infrastructure, under 100 MB. Apps, Postgres, auth and payments, run by your AI agents.">
   </picture>
 </h1>
 
-**The open-source Vercel and Supabase alternative, built with Rust.** Apps, Postgres, auth, payments and analytics on one server you own. [Battle-tested](#battle-tested) in public.
+**The open-source Vercel and Supabase alternative for your own server, built with Rust.** [Battle-tested](#battle-tested) in public.
 
 [![ci](https://github.com/oxarium/oxarium/actions/workflows/ci.yml/badge.svg)](https://github.com/oxarium/oxarium/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/oxarium/oxarium?color=c65129)](https://github.com/oxarium/oxarium/releases/latest)
