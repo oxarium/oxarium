@@ -267,6 +267,8 @@ def dolibarr(me):
         f = {**fields(b), "username": me[0], "password": password}
         return p.ask("POST", "/index.php?mainmenu=home", headers=FORM, body=urllib.parse.urlencode(f))
 
+    s, b = visit("GET", "/install/")
+    check("nobody else can set it up", s >= 400 or "install.lock" in b, (s, b))
     check("wrong password", "logout.php" not in login("not-this-one")[1])
     s, b = login(me[1])
     check("sign-in", s == 200 and "logout.php" in b, (s, b))
@@ -681,6 +683,122 @@ def wordpress(me):
     check("wrong password", MAIL not in login("not-this-one")[1])
     s, b = login(SECRET)
     check("sign-in", s == 200 and MAIL in b, (s, b))
+
+
+class Socket:
+    """socket.io with plain requests, the way a browser begins."""
+
+    def __init__(self):
+        self.person, self.path, self.count = Person(), "/socket.io/?EIO=4&transport=polling", 0
+        s, b = self.person.ask("GET", self.path, headers={"Origin": site()})
+        self.path += "&sid=" + str(of(b[1:], "sid"))
+        self.send("40")
+
+    def send(self, text):
+        return self.person.ask("POST", self.path, headers={"Content-Type": "text/plain;charset=UTF-8"}, body=text)
+
+    def call(self, *words, seconds=60):
+        mark, self.count, end = f"43{self.count}[", self.count + 1, time.time() + seconds
+        self.send("42" + mark[2:-1] + json.dumps(words))
+        while time.time() < end:
+            s, b = self.person.ask("GET", self.path, headers={"Origin": site()})
+            for one in b.split("\x1e"):
+                if one == "2":
+                    self.send("3")
+                if one.startswith(mark):
+                    return json.loads(one[len(mark) - 1:])[0]
+            if s != 200:
+                return {"ok": False, "msg": f"{s} {b[:200]}"}
+        return {"ok": False, "msg": "no answer"}
+
+
+def uptime_kuma(me):
+    b = wait("/api/entry-page", ok=lambda s: s == 200)
+    if of(b, "type") == "setup-database":
+        s, b = visit("POST", "/setup-database", body={"dbConfig": {"type": "sqlite"}})
+        check("the first visitor picks the database", s == 200, (s, b))
+        for _ in range(60):  # it starts again with it
+            time.sleep(5)
+            s, b = visit("GET", "/api/entry-page")
+            if s == 200 and of(b, "type") != "setup-database":
+                break
+    if not again:
+        got = Socket().call("setup", "someone", SECRET)
+        check("the first visitor makes the account", got.get("ok"), got)
+    got = Socket().call("setup", "visitor", SECRET)
+    check("nobody else can set it up", not got.get("ok"), got)
+    way = {"username": "someone", "password": "not-this-one", "token": ""}
+    got = Socket().call("login", way)
+    check("wrong password", not got.get("ok") and got.get("msg") != "no answer", got)
+    them = Socket()
+    got = them.call("login", {**way, "password": SECRET})
+    check("sign-in", got.get("ok"), got)
+    got = them.call("getSettings")
+    check("it stays signed in", got.get("ok"), got)
+
+
+def vaultwarden(me):
+    wait("/alive", ok=lambda s: s == 200)
+    proof, sealed = base64.b64encode(b"Kept-Password-2026-Kept-Password").decode(), "2." + "|".join(base64.b64encode(b"\1" * n).decode() for n in (16, 32, 32))
+    if not again:
+        s, b = visit("POST", "/identity/accounts/register/send-verification-email", body={"email": MAIL, "name": "Someone", "receiveMarketingEmails": False})
+        s, b = visit("POST", "/identity/accounts/register/finish", body={
+            "email": MAIL, "emailVerificationToken": b.strip().strip('"'), "masterPasswordHash": proof, "masterPasswordHint": None, "userSymmetricKey": sealed,
+            "userAsymmetricKeys": {"encryptedPrivateKey": sealed, "publicKey": base64.b64encode(b"\2" * 294).decode()}, "kdf": 0, "kdfIterations": 600000})
+        check("a new account", s == 200, (s, b))
+
+    def login(password):
+        return visit("POST", "/identity/connect/token", headers=FORM, body=form(
+            grant_type="password", username=MAIL, password=password, scope="api offline_access", client_id="web", device_type="10",
+            device_identifier="5f0c2a4e-7d53-4c3a-9b59-3b2b7c1f6a10", device_name="chrome"))
+
+    check("wrong password", login(base64.b64encode(b"not-this-one").decode())[0] == 400)
+    s, b = login(proof)
+    check("sign-in", s == 200, (s, b))
+    s, b = visit("GET", "/api/accounts/profile", headers=bearer(str(of(b, "access_token"))))
+    check("it is me", MAIL in b, (s, b))
+
+
+def odoo(me):
+    at = "/web/database/"
+    wait(at + "manager", ok=lambda s: s == 200)
+    s, b = visit("POST", at + "backup", headers=FORM, body=form(master_pwd="not-this-one", name="kept", backup_format="zip"))
+    check("the database manager wants its password", s >= 400 and "bad admin password" in b, (s, re.sub(r"\s+", " ", b)[-600:]))
+    if not again:
+        s, b = visit("POST", at + "create", headers=FORM, timeout=600, body=form(
+            master_pwd=me[1], name="kept", login=MAIL, password=SECRET, phone="", lang="en_US", country_code=""))
+        check("the first page makes the database", s == 200, (s, re.sub(r"\s+", " ", b)[-600:]))
+
+    def login(password):
+        p = Person()
+        s, b = p.ask("GET", "/web/login")
+        p.ask("POST", "/web/login", headers=FORM, timeout=300, body=form(csrf_token=token(b, "csrf_token"), login=MAIL, password=password, redirect=""))
+        return p.ask("POST", "/web/session/get_session_info", body={"jsonrpc": "2.0", "method": "call", "params": {}})
+
+    check("wrong password", of(login("not-this-one")[1], "result", "username") != MAIL)
+    s, b = login(SECRET)
+    check("sign-in", of(b, "result", "username") == MAIL, (s, b))
+
+
+def changedetection(me):
+    wait("/", ok=lambda s: s == 200)
+    if not again:
+        p = Person()
+        s, b = p.ask("GET", "/settings")
+        s, b = p.ask("POST", "/settings", headers=FORM, body=urllib.parse.urlencode({**fields(b), "application-password": SECRET}))
+        check("a password is set", s == 200, (s, b))
+
+    def login(password):
+        p = Person()
+        s, b = p.ask("GET", "/login")
+        p.ask("POST", "/login", headers=FORM, body=urllib.parse.urlencode({**fields(b), "password": password}))
+        return p.ask("GET", "/settings")
+
+    s, b = visit("GET", "/settings")
+    check("closed without a sign-in", "application-password" not in b, (s, re.sub(r"\s+", " ", b)[:600]))
+    check("wrong password", "application-password" not in login("not-this-one")[1])
+    s, b = login(SECRET)
+    check("sign-in", s == 200 and "application-password" in b, (s, re.sub(r"\s+", " ", b)[:600]))
 
 
 if __name__ == "__main__":

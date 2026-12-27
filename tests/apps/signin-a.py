@@ -574,7 +574,7 @@ def matomo(me):
         s, b = p.ask("GET", at + "setupSuperUser")
         f = {**fields(b), "login": "someone", "password": SECRET, "password_bis": SECRET, "email": MAIL}
         s, b = p.ask("POST", at + "setupSuperUser", headers=FORM, body=urllib.parse.urlencode(f))
-        f = {**fields(b), "siteName": "Kept site", "url": "https://example.com"}
+        f = {**fields(b), "siteName": "Kept site", "url": "https://example.com", "timezone": "Asia/Jakarta"}
         check("the first account", "siteName" in fields(b), (s, b))
         s, b = p.ask("POST", at + "firstWebsiteSetup", headers=FORM, body=urllib.parse.urlencode(f))
         s, b = p.ask("GET", at + "finished")
