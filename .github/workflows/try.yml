@@ -1,0 +1,65 @@
+# Large files on a real server with 2 GB, as somebody has it with 0.1.1.
+name: try
+
+on:
+  push:
+    branches: ["try/large-files"]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      DOMAIN: one-server.test
+      CONSOLE: console.one-server.test
+      ADMIN_EMAIL: owner@one-server.test
+      MAIL_DIR: /run/oxarium-backend/mail
+      MEMORY_MB: "2048"
+      CPUS: "2"
+      DISK_GB: "40"
+      DISK_CACHE: none
+      SCAN_NET: "1"
+      # The dry run of the agent that takes the place of the installed one.
+      NEXT_NODE: ""
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: oxarium/apps
+          path: catalogue-files
+          persist-credentials: false
+      - run: echo "WORK=$RUNNER_TEMP/one-server" >> "$GITHUB_ENV"
+      - name: Boot the machine
+        run: tests/one-server/vm.sh "$WORK"
+      - name: Gather the parts from the release dry runs
+        env:
+          RUN_BACKEND: "52091700758"
+          RUN_NODE: "52085515399"
+          RUN_ROUTER: "52035288004"
+          RUN_HTTP_ROUTER: "52077850380"
+          RUN_DASHBOARD: "52083482995"
+          RUN_CLI: none
+        run: tests/one-server/parts.sh "$WORK"
+      - name: Install Oxarium
+        run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
+      - name: Large files
+        run: |
+          next=()
+          if [ -n "$NEXT_NODE" ]; then
+            gh run download "$NEXT_NODE" -R oxarium/node -D "$RUNNER_TEMP/next"
+            find "$RUNNER_TEMP/next" -type f | head -n 40
+            next=("$(find "$RUNNER_TEMP/next" -type f -name 'oxarium-node*' ! -name '*.*' | head -n 1)")
+          fi
+          tests/apps/apps.sh "$WORK" "$GITHUB_WORKSPACE" large "$GITHUB_WORKSPACE/catalogue-files" "${next[@]}"
+      - name: What it said
+        if: ${{ !cancelled() }}
+        run: cat "$WORK/apps/large.jsonl" "$WORK/apps/machine.txt" | cut -c1-600
