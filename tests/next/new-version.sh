@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A server with a published release becomes this build by its command. From then on its operator upgrades it in the
 # console: to a release that works, and to one that never answers. Somebody visits its pages all the time. In between, the
-# button "That was not me" of the mails to an app's users (not_me.py). README.md says what is looked at.
+# button "That was not me" of the mails to an app's users (not_me.py), and an app that is awake while it has visitors
+# (visited.py). README.md says what is looked at.
 #
 #   tests/next/new-version.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, FROM_VERSION (the published release)
@@ -87,9 +88,20 @@ healthy || { result "the console answers after the upgrade" false; exit 1; }
 check "the upgrade has brought the unit that waits for an operator" \
   vm 'systemctl is-enabled -q oxarium-upgrade.path && systemctl is-active -q oxarium-upgrade.path && [ ! -e /run/oxarium-upgrade/state ]'
 
-# --- "That was not me" in the mails about changes ---------------------------------------------------
+# --- "That was not me" in the mails about changes, and beside it an app that closes after each answer --------
+visited=""
+if python3 -I -B "$here/visited.py" there state.json "$results"; then
+  python3 -I -B "$here/visited.py" visits state.json "$results" > next/visited.log 2>&1 &
+  visited=$!
+else
+  failed=1
+fi
 not_me after
 not_me restored
+if [ -n "$visited" ]; then
+  wait "$visited" || failed=1
+  cat next/visited.log
+fi
 
 # --- one click --------------------------------------------------------------------------------------
 py apps state.json "$results"   # from now on the visitor asks for their pages too

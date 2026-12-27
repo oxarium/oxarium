@@ -60,6 +60,12 @@ first of the two mails is tried as the world tries it:
 
 The backend's own tests know the rules (`tests/not_me.rs`), and Chrome looks at the page in `tests/one-server/hosted.mjs`.
 
+## An app that closes after each answer (`visited.py`)
+
+Beside those steps, on the same server: an app with Python's own server, which sleeps after a minute without a visitor and has its
+health asked for every ten seconds. With a visit every ten seconds it is never put to sleep in five minutes; without one it sleeps,
+and wakes for the next. Its connections are open for milliseconds, so the agent has to know who has just gone.
+
 ## How fast it answers beside the release before (`numbers.sh`)
 
 On a machine with 1 GB and on one with 2 GB the installer goes from the published release to this build and back, five times. Each
