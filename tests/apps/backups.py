@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Backups of an app's disks on a server with 2 GB that is nearly full (apps.sh, `backups`; README.md beside this file).
 
-    backups.py STATE.json OUT.jsonl DETAILS.json [database]    does it, and writes a line for each part of it
-    backups.py report DETAILS.json                             the table, in Markdown
+    backups.py STATE.json OUT.jsonl DETAILS.json [database|memory]    does it, and writes a line for each part of it
+    backups.py report DETAILS.json                                    the table, in Markdown
 
 One app holds 1.2 GiB of memory and has 200,000 files (nearly_full.py). Somebody looks at its page ten times a second while
 its disk is backed up, checked beside another backup, and brought back. Nobody may be ended for memory by that. Then the
@@ -13,8 +13,11 @@ ended in the middle: the next one deletes what nobody needs of it, as it deletes
 With `database` the app has one too, on the Postgres that the server provides for its apps: a million rows, and one more each
 second. Its dump and what brings it back run beside that Postgres, which nobody may end.
 
+With `memory` there is no backup: the app takes all the memory six times, up to the first time that something is wrong.
+
 env: as apps.py; SSH_KEY. The watcher (watch_memory.py) runs on the machine already and writes WATCHED there.
 """
+import datetime
 import json
 import os
 import re
@@ -35,10 +38,31 @@ STILL_MS = 4000
 # With no memory left at all the server reads its own programs from the disk again and again. A visit may wait too long then,
 # and the app's health check as well, after which the app is started again; and the console may say that it is busy. All of it
 # is said and does not count.
+SHORT = "nearly no memory left"
 STARVED = ("a backup with nearly no memory left", "the backup after that")
 INTERRUPTED = "a backup that is ended in the middle, and the next one"
+# Three times, as the kernel may be quicker than the agent. 0.1.0 and 0.1.1 took up to twenty minutes.
+ALL_TAKEN, TIMES, ONLY_THAT, BACK_S = "an app takes all the memory", 3, 6, 300
+# The first process of every container and service that goes on running, and what a container holds. A backup's come and go,
+# and the storage ends by itself while nobody needs it.
+RUNNING = '''
+for group in /sys/fs/cgroup/oxarium/*/; do
+  name=$(basename "$group")
+  case $name in disks-*) continue ;; esac
+  pid=$(find "$group" -name cgroup.procs -exec cat {} + | sort -n | head -n 1)
+  [ -z "$pid" ] || echo "$name $pid $(cat "$group/memory.current")"
+done
+systemctl list-units --plain --no-legend --type=service --state=running "oxarium-*" "postgresql@*" | while read -r unit _; do
+  [ "$unit" != oxarium-storage.service ] || continue
+  [ "$(systemctl show -p Type --value "$unit")" = oneshot ] || echo "$unit $(systemctl show -p MainPID --value "$unit") 0"
+done
+'''
 # What is too old and could not be deleted is tried again the next night. The services say it in their journal, and nobody else does.
 STAYED = "could not be deleted|were not deleted|next time again"
+# The agent has ended an app by itself, as containerd could not start.
+BY_THE_AGENT = "had taken the server's memory"
+# What it says, beside its warnings, on the way from an app that does not answer to one that does.
+STEPS = ("health check failed", "containerd started", "app instance ready")
 WATCHED = "/root/one-server/memory.jsonl"
 MIB = 1 << 20
 FILE = """\
@@ -51,6 +75,25 @@ services:
 volumes:
   data:
 """
+# Another app, which does nothing: whether it is still the same process.
+BESIDE = '''
+import http.server, json, time
+
+began = time.time()
+
+
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps({"began": began}).encode())
+
+    def log_message(self, *_):
+        pass
+
+
+http.server.ThreadingHTTPServer(("", 8080), Page).serve_forever()
+'''
 # Beside `app`: the server provides `db`, and `rows` writes to it. A volume of its own keeps the image from making one.
 WITH_DATABASE = """\
   rows:
@@ -105,6 +148,11 @@ class Visitor:
         self.over.set()
         self.thread.join()
 
+    def unreached_s(self, since, to):
+        """The longest time without an answer."""
+        good = [at + took for at, took, status in self.seen if status == 200 and since <= at <= to]
+        return round(max(b - a for a, b in zip([since, *good], [*good, to])), 1)
+
 
 class App:
     """The one app, as its owner has it."""
@@ -136,6 +184,19 @@ class App:
             return state["held_mib"] == mib
 
         drive.wait(f"{mib} MiB", over, 600, 1)
+
+    def take_all(self, mib):
+        """Holds so much, and a little more after every answer, until it is ended and there again."""
+        began, over = self.ask()["began"], time.monotonic() + 1800
+        while time.monotonic() < over:
+            status, said = apps.Page().open(self.url, timeout=10)
+            if status == 200 and json.loads(said)["began"] != began:
+                return
+            if status == 200:
+                apps.Page().open(f"{self.url.rstrip('/')}/hold/{mib}", timeout=10)
+                mib += 8
+            time.sleep(5)
+        raise RuntimeError("nobody has ended the app within half an hour")
 
     def write_some(self):
         """Always the same files."""
@@ -184,11 +245,11 @@ class App:
         return self.backup(self.begin())
 
 
-def install(me, workspace, compose, projects):
+def install(me, workspace, compose, projects, name="Nearly full"):
     """A registry that does not answer in time is asked again: nothing has begun then."""
     for more in (True, True, True, False):
         try:
-            return apps.install(me, workspace, {"compose": compose}, "Nearly full", projects)
+            return apps.install(me, workspace, {"compose": compose}, name, projects)
         except RuntimeError as error:
             if projects or not more or "did not answer in time" not in f"{error}":
                 raise
@@ -198,6 +259,21 @@ def install(me, workspace, compose, projects):
 def stored(id):
     """How many objects with the content of this backup lie in the server's own storage."""
     return int(drive.on_machine("sh", "-c", 'find /var/lib/oxarium/storage/objects -path "*/packs~/$1~/*" -type f | wc -l', "sh", id))
+
+
+def said_by_the_agent():
+    """By its own clock: the journal gets a line late on a server without memory."""
+    lines = drive.on_machine("journalctl", "--no-pager", "-o", "cat", "-u", "oxarium-node", timeout=60).splitlines()
+    said = [json.loads(line) for line in lines if line.startswith("{")]
+    return [
+        (datetime.datetime.fromisoformat(one["timestamp"]).timestamp(), {name: one[name] for name in one if name not in ("timestamp", "level", "target")})
+        for one in said if one["level"] == "WARN" or one["message"] in STEPS
+    ]
+
+
+def running():
+    lines = drive.on_machine("sh", "-c", RUNNING, timeout=60).splitlines()
+    return {name: (pid, int(held)) for name, pid, held in map(str.split, lines)}
 
 
 def left_mib():
@@ -216,7 +292,7 @@ def measure(state_path, out_path, details_path, *more):
     app = App(me, projects[0], apps.address(me, projects[0]))
     app.until("200,000 files", lambda state: state["to_write"] == 0, 900)
     holds = HOLDS_MIB
-    if more:
+    if more == ("database",):
         # The service that writes the rows has a Postgres image too, and no database.
         database = lambda: next(one for one in me.call("GET", app.path)["databases"] if one["service"] == "db")  # noqa: E731
         if not database()["shared"]:
@@ -281,13 +357,36 @@ def measure(state_path, out_path, details_path, *more):
             raise RuntimeError(f"nobody needs what a backup left that was ended, and {deleted} of its {left} objects were deleted")
         return {**made, "left": left, "deleted": deleted}
 
+    neighbour = []
+
+    def all_taken():
+        app.holds(holds - 200)
+        if not neighbour:
+            there = []
+            install(me, state["workspace"], FILE % json.dumps(BESIDE), there, "Beside it")
+            neighbour.append(App(me, there[0], apps.address(me, there[0])))
+        [other] = neighbour
+        was, ran, since = other.ask()["began"], running(), time.time()
+        hungry = max(ran, key=lambda name: ran[name][1])
+        with Visitor(other.url) as visits:
+            app.take_all(app.ask()["held_mib"] + left_mib() - LEAVES_MIB)
+        unreached, runs = visits.unreached_s(since, time.time()), running()
+        others = sorted(name for name, (pid, _) in ran.items() if name != hungry and runs.get(name, (None,))[0] != pid)
+        return {"beside": {"unreached_s": unreached, "same": other.ask()["began"] == was}, "others": others}
+
+    only_that = more == ("memory",)
+    steps = [("nothing is done", quiet)]
+    if not only_that:
+        steps += [
+            ("the first backup", first), ("a check beside a backup", beside), ("a night as any other", app.back_up),
+            ("a restore", restore), (SHORT, no_memory), ("a backup with nearly no memory left", app.back_up),
+            ("the backup after that", after), (INTERRUPTED, interrupted),
+        ]
+    if not more or only_that:
+        steps += [(f"{ALL_TAKEN}, {n}", all_taken) for n in range(1, 1 + (ONLY_THAT if only_that else TIMES))]
     began, bad = {}, 0
     with Visitor(app.url) as visitor:
-        for name, work in (
-            ("nothing is done", quiet), ("the first backup", first), ("a check beside a backup", beside), ("a night as any other", app.back_up),
-            ("a restore", restore), ("nearly no memory left", no_memory), ("a backup with nearly no memory left", app.back_up),
-            ("the backup after that", after), (INTERRUPTED, interrupted),
-        ):
+        for name, work in steps:
             part = {"name": name, "from": time.time()}
             try:
                 part |= work() or {}
@@ -297,17 +396,24 @@ def measure(state_path, out_path, details_path, *more):
             part["to"] = time.time()
             parts.append(part)
             print(f"{name}: {part['to'] - part['from']:.0f} s {part.get('error', '')}", flush=True)
+            if only_that and (part.get("error") or part.get("others") or not part.get("beside", {"same": True})["same"]
+                              or visitor.unreached_s(part["from"], part["to"]) > BACK_S):
+                break   # What the machine says now is about this one.
     samples = [json.loads(line) for line in drive.on_machine("cat", WATCHED, timeout=120).splitlines()]
     kernel = drive.on_machine("journalctl", "--no-pager", "-k", "-o", "short-unix", timeout=60).splitlines()
     ended = [
         (float(line.split()[0]), "{}/{}".format(*re.search(r"task_memcg=([^,]*),task=([^,]*)", line).groups()))
         for line in kernel if "oom-kill:" in line and "task_memcg=" in line
     ]
+    agent = said_by_the_agent()
     for part in parts:
+        part["unreached_s"] = visitor.unreached_s(part["from"], part["to"])
+        part["agent"] = [{"at": at, **what} for at, what in agent if part["from"] <= at <= part["to"]]
         look(part, samples, ended, visitor.seen, app.busy)
-    # The app begins anew once, with the disks that came back.
+    # The app begins anew once, with the disks that came back, and once more when the agent had to end it.
+    began = {name: at for name, at in began.items() if not name.startswith(ALL_TAKEN)}
     calm = {at for name, at in began.items() if name not in (*STARVED, INTERRUPTED)}
-    if len(calm) > 2 or began.get("the first backup") != began.get("a night as any other"):
+    if len(calm) > 2 + any(ended_by_the_agent(part) for part in parts if part["name"] == SHORT) or began.get("the first backup") != began.get("a night as any other"):
         parts[-1].setdefault("faults", []).append("the app has started again in between")
     elif len(set(began.values())) > len(calm):
         parts[-1].setdefault("said", []).append("the app has started again after there was no memory left")
@@ -319,7 +425,7 @@ def measure(state_path, out_path, details_path, *more):
         json.dump({"parts": parts, "before": samples[0]}, f, indent=1)
     with open(out_path, "a") as f:
         for part in parts:
-            told = ("least_available_mib", "slowest_ms", "left", "deleted", "said")
+            told = ("least_available_mib", "slowest_ms", "unreached_s", "left", "deleted", "said")
             said = {name: part[name] for name in told if part.get(name) not in (None, [])}
             row = {"test": f"backups on a nearly full server: {part['name']}", "ok": not part["faults"], "seconds": round(part["to"] - part["from"], 1), **said}
             if part["faults"]:
@@ -334,6 +440,10 @@ def took_it_all(at, who, samples):
     """Whether nobody held more memory when the kernel ended this one."""
     groups = [s for s in samples if s["at"] <= at][-1]["groups"]
     return who.split("/")[-2] == max(groups, key=lambda id: groups[id]["now"])
+
+
+def ended_by_the_agent(part):
+    return any(BY_THE_AGENT in one["message"] for one in part["agent"])
 
 
 def look(part, samples, ended, seen, busy):
@@ -360,7 +470,9 @@ def look(part, samples, ended, seen, busy):
         "ended": [who for _, who in whom],
     }
     faults = [part["error"]] if "error" in part else []
-    short, starved = name.endswith("nearly no memory left"), name in STARVED
+    # An app that has taken the memory is ended, by the agent if the kernel does not, and is back soon after.
+    taken = name.startswith(ALL_TAKEN) or (name == SHORT and ended_by_the_agent(part))
+    short, starved = name.endswith(SHORT), taken or name in STARVED
     # What makes a dump of the app's database belongs to the backup, and the Postgres beside it does not.
     others = [
         who for at, who in whom
@@ -375,6 +487,13 @@ def look(part, samples, ended, seen, busy):
         faults.append(f"{part['state']}: {part['problem']} {part['problem_detail'] or ''}".strip())
     if part["no_answer"] and name != "a restore":
         (part["said"] if starved else faults).append(f"{part['no_answer']} of {len(asked)} visits had no answer")
+    if taken:
+        if part["unreached_s"] > BACK_S:
+            faults.append(f"nobody reached the app for {part['unreached_s']} s")
+        if not part.get("beside", {"same": True})["same"]:
+            faults.append("the app beside it was started again")
+        if part.get("others"):
+            faults.append(f"not the same process any more: {', '.join(part['others'])}")
     if name == "a check beside a backup" and (part["helpers_at_once"] < 2 or not part.get("check", {}).get("ok")):
         faults.append(f"at most {part['helpers_at_once']} at once, the check says {part.get('check')}")
     if name == "a night as any other" and (part.get("stood_still_ms") or 0) >= STILL_MS:
@@ -385,16 +504,16 @@ def look(part, samples, ended, seen, busy):
 def report(details_path):
     said = json.load(open(details_path))
     print("### Backups on a nearly full server with 2 GB\n")
-    print("| | Time | Memory left, at the least | The backup's containers, at the most | of that their own | Programs waited for memory: some, all | The page: typical, 95 %, slowest | Without an answer | The app stood still | Sent | Ended |")
-    print("| --- | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | --- |")
+    print("| | Time | Memory left, at the least | The backup's containers, at the most | of that their own | Programs waited for memory: some, all | The page: typical, 95 %, slowest | Without an answer | for at most | The app stood still | Sent | Ended |")
+    print("| --- | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | --- |")
     for p in (p for p in said["parts"] if "waited_for_memory" in p):
         some, full = p["waited_for_memory"]
         still, sent = p.get("stood_still_ms"), p.get("new_bytes")
         cells = [
             p["name"], f"{p['to'] - p['from']:.0f} s", f"{p['least_available_mib']} MiB", f"{p['helper_most_mib']} MiB" if p["helpers_at_once"] else "",
             f"{p['helper_own_mib']} MiB" if p["helpers_at_once"] else "", f"{some} %, {full} %", f"{p['typical_ms']}, {p['slow_ms']}, {p['slowest_ms']} ms",
-            f"{p['no_answer']} of {p['asked']}", "" if still is None else f"{still} ms", "" if sent is None else f"{sent / MIB:.1f} MiB",
-            ", ".join(who.split("/", 2)[-1] for who in p["ended"]) or "nobody",
+            f"{p['no_answer']} of {p['asked']}", f"{p['unreached_s']} s", "" if still is None else f"{still} ms", "" if sent is None else f"{sent / MIB:.1f} MiB",
+            ", ".join([who.split("/", 2)[-1] for who in p["ended"]] + ["by the agent"] * ended_by_the_agent(p)) or "nobody",
         ]
         print("| " + " | ".join(cells) + " |")
     for p in said["parts"]:

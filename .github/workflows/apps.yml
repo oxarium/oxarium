@@ -39,9 +39,9 @@ on:
         type: boolean
         default: true
       backups:
-        description: "Also one server with 2 GB that is nearly full, while the disks of its app are backed up, checked and brought back (true), or its disks and its database (database), or one of each (both)"
+        description: "Also one server with 2 GB that is nearly full, while the disks of its app are backed up, checked and brought back (true), or its disks and its database (database), or one of each (both). Without a backup: an app that takes all the memory, six times (memory)"
         type: choice
-        options: ["false", "true", database, both]
+        options: ["false", "true", database, both, memory]
         default: "false"
       addons:
         description: "Also one server with 4 GB: everything that can be added to a project (Redis, MySQL and others), added to one"
@@ -151,6 +151,7 @@ jobs:
             + (if $together then [{name: "together", apps: "together", memory: "2048"}] else [] end)
             + (if $backups == "true" or $backups == "both" then [{name: "backups", apps: "backups", memory: "2048"}] else [] end)
             + (if $backups == "database" or $backups == "both" then [{name: "backups-database", apps: "backups database", memory: "2048"}] else [] end)
+            + (if $backups == "memory" then [{name: "backups-memory", apps: "backups memory", memory: "2048"}] else [] end)
             + (if $addons then [{name: "addons", apps: "addons", memory: "4096"}] else [] end)
             + (if $git then [{name: "git", apps: "git", memory: "2048"}, {name: "git-small", apps: "git", memory: "1024"}] else [] end)
             + [$building | splits(" +") | select(. != "") / ":" | {name: "building-\(.[0])", apps: (["building"] + .[1:] | join(" ")), memory: .[0]}]' <<<"$groups" |

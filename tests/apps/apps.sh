@@ -6,9 +6,9 @@
 #   tests/apps/apps.sh WORKDIR REPO_ROOT together   what stays on one server at the same time, over a restart of it
 #   tests/apps/apps.sh WORKDIR REPO_ROOT addons     what can be added to a project, used by a project's own code, over a restart
 #                                                   of the server too (addons.py)
-#   tests/apps/apps.sh WORKDIR REPO_ROOT backups [database]
+#   tests/apps/apps.sh WORKDIR REPO_ROOT backups [database|memory]
 #                                                   backups of an app's disks, and of its database, while the server is nearly
-#                                                   full (backups.py)
+#                                                   full, or only an app that takes all the memory (backups.py)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT git        projects from their Git repositories: a public one, and a private one in the
 #                                                   server's own Forgejo, over a restart of the server too (from_git.py)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT building [MILLIS …]

@@ -415,6 +415,7 @@ def run(state_path, compare_path, out_path):
             "api": (f"{drive.CONSOLE}/v1/projects/{state['project']}", {"Authorization": f"Bearer {state['token']}"}),
             "user": (f"{state['api_host']}/auth/v1/user", {"apikey": state["ref"], "Authorization": f"Bearer {token}"}),
             "meta": (f"{drive.CONSOLE}/v1/meta", {}),
+            "page": (f"{drive.CONSOLE}/login", {}),
             "connect": (f"{drive.CONSOLE}/v1/meta", {"Connection": "close"}),
         }[workload]
         return wrk(url, headers, clients, seconds, say=workload == "user")
