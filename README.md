@@ -29,7 +29,7 @@
   <tr>
     <td width="50%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/today-dark.webp"><img src="docs/images/today-light.webp" alt="An AI agent's change waits for a person's approval"></picture>
-      <p><b>AI agents.</b> 62 MCP tools. What an agent ships to production waits for your yes.</p>
+      <p><b>AI agents.</b> 67 MCP tools. What an agent ships to production waits for your yes.</p>
     </td>
     <td width="50%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/compute-dark.webp"><img src="docs/images/compute-light.webp" alt="The services of a project: state, memory, last deployment"></picture>
