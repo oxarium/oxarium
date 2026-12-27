@@ -10,9 +10,9 @@ work: the API side of apps.sh (README.md beside this file).
     apps.py run STATE.json OUT.jsonl APP…        each app: checked, installed, opened, installed over itself, opened
                                                  again, watched for a while and deleted, before the next one comes; and
                                                  at the end that nothing of any of them is left
-    apps.py together STATE.json OUT.jsonl        what a whole server has to do: an update that loads for a long time, WordPress
-                                                 with its content over an update, five apps on one Postgres, a
-                                                 docker-compose.yml from a README
+    apps.py together STATE.json OUT.jsonl        what a whole server has to do: an update that loads for a long time, an
+                                                 install whose download breaks off, WordPress with its content over an
+                                                 update, five apps on one Postgres, a docker-compose.yml from a README
     apps.py after STATE.json OUT.jsonl           after a restart of the machine: what `together` left running answers
     apps.py report OUT.jsonl …                   the table, in Markdown; exit 1 when something failed
 
@@ -549,6 +549,47 @@ def slow_line():
         drive.on_machine("nft", "delete", "table", "inet", "slow_line")
 
 
+# Runs on the machine. As soon as a layer is coming in, every connection that root has to a registry is reset, and every
+# new one is refused, for some seconds: to containerd it is the same as a registry that goes away.
+CUT = """
+import glob, os, subprocess, sys, time
+def coming():
+    try:
+        return sum(map(os.path.getsize, glob.glob("/var/lib/containerd/io.containerd.content.v1.content/ingest/*/data")))
+    except FileNotFoundError:  # that layer was there a moment ago
+        return 0
+until = time.monotonic() + 300
+while coming() < 1 << 20:
+    if time.monotonic() > until:
+        sys.exit("nothing was loaded")
+    time.sleep(0.02)
+subprocess.run(["nft", "table inet cut_line { chain output { type filter hook output priority 10; policy accept; "
+    "meta skuid 0 tcp dport 443 counter reject with tcp reset; }; }"], check=True)
+time.sleep(4)
+print(subprocess.run(["nft", "list", "table", "inet", "cut_line"], capture_output=True, text=True).stdout)
+subprocess.run(["nft", "delete", "table", "inet", "cut_line"], check=True)
+"""
+BROKE_OFF = "the image's transfer broke off"
+
+
+@contextlib.contextmanager
+def cut_line(seen):
+    """The machine's line to the registries is cut for four seconds in the middle of a download. `seen` says afterwards
+    how many packets met nobody, and how often the agent asked for an image once more."""
+    began = drive.on_machine("date", "+@%s")
+    drive.on_machine("systemctl", "reset-failed", "cut-line.service")
+    drive.on_machine("systemd-run", "--quiet", "--unit", "cut-line", "python3", "-I", "-B", "-c", CUT)
+    try:
+        yield
+        said = drive.on_machine("journalctl", "--no-pager", "-u", "cut-line", "-o", "cat", "--since", began)
+        refused = re.search(r"counter packets (\d+)", said)
+        agent = drive.on_machine("journalctl", "--no-pager", "-u", "oxarium-node", "-o", "cat", "--since", began)
+        seen |= {"refused": int(refused[1]) if refused else 0, "asked_again": agent.count(BROKE_OFF)}
+    finally:
+        drive.on_machine("systemctl", "stop", "cut-line.service")
+        drive.on_machine("nft", "delete", "table", "inet", "cut_line")
+
+
 def away(me, project, url, change):
     """An update while somebody looks at the page all the time: how long the images took, and the longest time without
     an answer."""
@@ -654,6 +695,16 @@ def together(state_path, out_path):
             raise RuntimeError(f"the page was away while the image was loaded: {json.dumps(seen)}")
         return seen
 
+    def breaks_off():
+        app, projects, seen = me.call("GET", "/v1/apps/changedetection"), [], {}
+        with cut_line(seen):
+            made = install(me, workspace, {"slug": "changedetection", "values": questions(app)}, app["name"], projects)
+        remove(me, projects[0])
+        seen["open_s"] = made["open_s"]
+        if not seen["refused"] or not seen["asked_again"]:
+            raise RuntimeError(f"nothing broke off: {json.dumps(seen)}")
+        return seen
+
     def wordpress():
         projects = []
         seen = install(me, workspace, {"slug": "wordpress"}, "WordPress", projects)
@@ -690,6 +741,7 @@ def together(state_path, out_path):
         return {"open_s": seen["open_s"], "notes": seen["notes"]}
 
     ok &= step(out_path, "an update leaves the page open until its images are there", stays_open)
+    ok &= step(out_path, "an app is there although the download of its image broke off", breaks_off)
     ok &= step(out_path, f"WordPress within {WORDPRESS_S} s of the click, its content there after an update", wordpress)
     ok &= step(out_path, f"{len(ON_ONE_POSTGRES)} apps on one Postgres", five)
     ok &= step(out_path, "a docker-compose.yml from a README, unchanged", own_file)

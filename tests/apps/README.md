@@ -44,6 +44,8 @@ Then, all at the same time (`together`):
 
 - An update to an image that takes more than half a minute to load: the page answers until the new version starts, and is
   away no longer than with an image that is there at once.
+- While an app's image is loading, every connection to its registry is cut and refused for four seconds. The app is there
+  all the same: the agent asks for the image once more.
 - WordPress's first page is filled in as a person does it, and what was written is there after an update.
 - Five apps share one Postgres.
 - The `docker-compose.yml` of WordPress's page on Docker Hub runs as it is pasted.
