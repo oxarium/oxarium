@@ -185,7 +185,8 @@ def ended_by_the_kernel(start):
 
 def ended_by_the_agent(start):
     said = drive.on_machine("journalctl", "--no-pager", "-b", start, "-u", "oxarium-node", "-o", "short-unix", timeout=60).splitlines()
-    return [(float(line.split()[0]), " ".join(line.split()[3:])[:300]) for line in said if "is out of memory" in line or "stand still" in line]
+    words = ("is out of memory", "stand still", "have used up their memory")
+    return [(float(line.split()[0]), " ".join(line.split()[3:])[:300]) for line in said if any(word in line for word in words)]
 
 
 class Work(threading.Thread):
@@ -330,11 +331,14 @@ def label(part):
 def look(part, during, kernel, agent, visits, hungry):
     """What the machine and the visitors say of one part."""
     faults = []
-    part["visits"], part["took_ms"] = {}, {}
+    part["visits"], part["took_ms"], part["away_s"] = {}, {}, {}
     for visit in visits:
         asked = sorted((took, good) for at, took, good in visit.seen if part["from"] <= at <= part["to"])
         good = [took * 1000 for took, good in asked if good]
         part["took_ms"][visit.who] = [round(took) for took in good]
+        # The longest time from one answer to the next: a visit that got none, or that the one before it held up, is in it.
+        answers = [part["from"], *sorted(at + took for at, took, good in visit.seen if good and part["from"] <= at <= part["to"])]
+        part["away_s"][visit.who] = round(max(b - a for a, b in zip(answers, [*answers[1:], part["to"]])), 1)
         part["visits"][visit.who] = {"asked": len(asked), "no_answer": len(asked) - len(good)} | (
             {"typical_ms": round(good[len(good) // 2]), "slow_ms": round(good[len(good) * 95 // 100]), "slowest_ms": round(good[-1])} if good else {}
         )
@@ -344,9 +348,11 @@ def look(part, during, kernel, agent, visits, hungry):
             faults.append(f"{visit.who}: one answer took {good[-1] / 1000:.1f} s")
     part["by_the_kernel"] = [who for at, who in kernel if part["from"] <= at <= part["to"] + 1]
     part["by_the_agent"] = [what for at, what in agent if part["from"] <= at <= part["to"] + 1]
-    part["others"] = [who for who in part["by_the_kernel"] if not any(id in who for id in hungry)]
+    # Of what the agent says, "instance" is who ends for it.
+    chosen = [re.search(r'"instance":"([^"]+)"', what) for what in part["by_the_agent"]]
+    part["others"] = [who for who in (*part["by_the_kernel"], *(f"{who[1]} (by the agent)" for who in chosen if who)) if not any(id in who for id in hungry)]
     if part["others"]:
-        faults.append(f"the kernel has ended {', '.join(part['others'])}")
+        faults.append(f"ended without having taken too much: {', '.join(part['others'])}")
     if len(during) < 2:
         faults.append("the watcher has seen nothing of it")
     else:
@@ -364,7 +370,7 @@ def look(part, during, kernel, agent, visits, hungry):
 
 def by_reserve(parts, whom):
     """One line for each size of the server's part, over all its times: what decides about that size."""
-    print("| For the server | Times | " + " | ".join(f"{who}: 95 %, slowest" for who in whom) + " | Longer than a second | Without an answer | The watcher waited, at the most | Others that ended | Nobody had an answer |")
+    print("| For the server | Times | " + " | ".join(f"{who}: 95 %, slowest, longest away" for who in whom) + " | Longer than a second | Without an answer | The watcher waited, at the most | Others that ended | Nobody had an answer |")
     print("| ---: | ---: | " + "--- | " * len(whom) + "---: | ---: | ---: | --- | --- |")
     # At rest it is the same for all of them.
     for reserve in (AT_REST, *dict.fromkeys(p["reserve"] for p in parts)):
@@ -372,11 +378,12 @@ def by_reserve(parts, whom):
         if not same:
             continue
         times = [sorted(took for p in same for took in p["took_ms"][who]) for who in whom]
+        away = [max(p.get("away_s", {}).get(who, 0) for p in same) for who in whom]
         asked = [sum(p["visits"][who][n] for p in same for who in whom) for n in ("asked", "no_answer")]
         slow = sum(1 for of in times for took in of if took > SLOWEST_S * 1000)
         cells = [
             AT_REST if reserve == AT_REST else f"{reserve} MiB" if reserve else "the agent's own",
-            f"{sum(1 for p in same if p['name'] == same[0]['name'])}", *(f"{of[len(of) * 95 // 100]}, {of[-1]} ms" if of else "none" for of in times),
+            f"{sum(1 for p in same if p['name'] == same[0]['name'])}", *(f"{of[len(of) * 95 // 100]}, {of[-1]} ms, {gone} s" if of else "none" for of, gone in zip(times, away)),
             f"{slow} of {asked[0]}", f"{asked[1]} of {asked[0]}", f"{max(p.get('longest_gap_s', 0) for p in same)} s",
             ", ".join(sorted({who for p in same for who in p["others"]})) or "nobody",
             f"{sum(1 for p in same if p.get('nobody'))} times, for more than {NOBODY_S} s" if any(p.get("nobody") for p in same) else "never",
