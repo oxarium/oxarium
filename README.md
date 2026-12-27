@@ -33,7 +33,7 @@
     </td>
     <td width="50%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/compute-dark.webp"><img src="docs/images/compute-light.webp" alt="The services of a project: state, memory, last deployment"></picture>
-      <p><b>Apps.</b> Any container image, in a gVisor sandbox. Previews, cron, custom domains. Idle apps sleep.</p>
+      <p><b>Apps.</b> Paste the address of a Git repository: your server builds it and runs it in a gVisor sandbox. Previews, cron, custom domains. <a href="docs/git.md">From Git</a></p>
     </td>
   </tr>
   <tr>
@@ -80,7 +80,7 @@ curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.s
 
 It asks for your account and how people reach the server: its address (Enter), a free nip.io name or your domain. New versions install from the console, with one click.
 
-Deploy from your own machine:
+Then press **Create project** and paste the address of a [Git repository](docs/git.md), or deploy from your own machine:
 
 ```sh
 curl -fsSL https://github.com/oxarium/cli/releases/latest/download/install.sh | sh

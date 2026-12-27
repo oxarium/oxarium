@@ -224,7 +224,8 @@ OXARIUM_RECOVERY_KEY_FILE=/mnt/old/etc/oxarium/recovery.key sh install.sh restor
 
 `oxa deploy` builds your app with Docker on your own computer, or in GitHub Actions
 ([usage](usage.md#deploy-from-github-actions)), and pushes the images to a registry on this server,
-at the console's address (`console.<domain>/v2/`, or `203.0.113.5/v2/`). The server itself builds nothing.
+at the console's address (`console.<domain>/v2/`, or `203.0.113.5/v2/`). What the server builds itself, [from a Git
+repository](git.md), is kept there too.
 
 - [CNCF Distribution](https://distribution.github.io/distribution/) 3.1.5, its static build, checked
   against a pinned SHA-256 before it is installed. It runs as its own user `oxarium-registry` in a
