@@ -16,10 +16,10 @@
 
 <table>
   <tr>
-    <td align="center"><b>&lt; 100 MB</b><br><sub>RAM at rest,<br>the whole platform</sub></td>
-    <td align="center"><b>29,430 / s</b><br><sub>database queries<br>on 2 vCPUs</sub></td>
-    <td align="center"><b>0.17 ms</b><br><sub>of CPU<br>per API call</sub></td>
-    <td align="center"><b>0.7 s</b><br><sub>until a sleeping app<br>answers</sub></td>
+    <td align="center"><b>91 MiB</b><br><sub>RAM at rest,<br>the whole platform</sub></td>
+    <td align="center"><b>28,166 / s</b><br><sub>database queries<br>on 2 vCPUs</sub></td>
+    <td align="center"><b>0.20 ms</b><br><sub>of CPU<br>per API call</sub></td>
+    <td align="center"><b>0.9 s</b><br><sub>until a sleeping app<br>answers</sub></td>
   </tr>
 </table>
 
@@ -95,10 +95,10 @@ One server with 2 vCPUs and 2 GB. Requests per second and p99 latency; none refu
 
 | | 10 clients | 60 clients | 600 clients | CPU per request |
 | --- | ---: | ---: | ---: | ---: |
-| Database query | 29,430 · 1.0 ms | 27,413 · 4.3 ms | 23,868 · 35 ms | 0.07 ms |
-| API call | 9,857 · 2.2 ms | 10,131 · 9.5 ms | 9,142 · 85 ms | 0.17 ms |
-| Auth check (`getUser`) | 3,791 · 4.5 ms | 3,792 · 20 ms | 3,440 · 182 ms | 0.50 ms |
-| New HTTPS connection | 2,673 · 4.7 ms | 3,747 · 20 ms | 3,459 · 179 ms | 0.52 ms |
+| Database query | 28,166 · 1.1 ms | 25,364 · 4.9 ms | 18,963 · 47 ms | 0.08 ms |
+| API call | 9,206 · 2.4 ms | 9,288 · 11 ms | 7,056 · 126 ms | 0.20 ms |
+| Auth check (`getUser`) | 4,303 · 4.8 ms | 4,212 · 24 ms | 3,780 · 184 ms | 0.43 ms |
+| New HTTPS connection | 2,583 · 4.9 ms | 3,430 · 22 ms | 3,129 · 204 ms | 0.57 ms |
 
 The CPU time is the whole server's: TLS, routing, database and kernel. [How it was measured](docs/benchmarks.md)
 
@@ -107,13 +107,13 @@ The CPU time is the whole server's: TLS, routing, database and kernel. [How it w
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/memory-platforms-dark.svg">
-  <img src="docs/images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it: Oxarium 80 MiB, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
+  <img src="docs/images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it: Oxarium 91 MiB, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
 </picture>
 </p>
 
 | | Oxarium | Coolify | Dokploy | CapRover | Supabase, self-hosted |
 | --- | --- | --- | --- | --- | --- |
-| CPU at rest, of one core | 0.8 % | 10 % | 0.7 % | 0.4 % | 15 % |
+| CPU at rest, of one core | 0.5 % | 10 % | 0.7 % | 0.4 % | 15 % |
 | Runs your apps | yes | yes | yes | yes | functions |
 | Idle apps sleep | yes | – | – | – | functions |
 | Around each app | gVisor sandbox | container | container | container | container |
@@ -133,7 +133,7 @@ Memory and CPU are [measured](docs/benchmarks.md#next-to-other-platforms), three
 ## Battle-tested
 
 - **34 attacks** on the two routers in every build, while a normal client must still get every answer ([HTTP](https://github.com/oxarium/http-router/actions/workflows/ci.yml), [Postgres](https://github.com/oxarium/router/actions/workflows/ci.yml))
-- **119,195 requests** in three minutes on a 1 GB server, none failed ([runs](https://github.com/oxarium/oxarium/actions/workflows/one-server.yml))
+- **85,182 requests** in three minutes on a 1 GB server, none failed ([runs](https://github.com/oxarium/oxarium/actions/workflows/one-server.yml))
 - **No downtime** during an upgrade or a rollback ([measured](docs/benchmarks.md#changes-without-interruption))
 - **3 seconds** to bring a small database back to a chosen moment
 - **No `unsafe`** in our Rust code: the compiler refuses it

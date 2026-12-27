@@ -10,7 +10,7 @@ Sizes are MiB (1 MiB = 1.049 MB).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/server-1gb-dark.svg">
-  <img src="images/server-1gb-light.svg" alt="A 1 GB server in use: Oxarium 93 MiB, the website and its databases 227 MiB, Linux and sandboxes 94 MiB, free 554 MiB">
+  <img src="images/server-1gb-light.svg" alt="A 1 GB server in use: Oxarium 104 MiB, the website and its databases 226 MiB, Linux and sandboxes 91 MiB, free 546 MiB">
 </picture>
 
 Debian 13 with 1 GB of memory, 2 vCPUs and no swap, installed with the default answers. On it runs one website that reads Postgres
@@ -19,28 +19,28 @@ on every page and sends an analytics event, with sign-in for its visitors. *Norm
 
 | Oxarium's own services | Normal | Load | After |
 | --- | ---: | ---: | ---: |
-| Control plane: API, console, sign-in, payments, analytics | 21.0 | 20.3 | 21.0 |
-| Its Postgres 18, all processes | 55.2 | 67.3 | 62.2 |
-| Node agent | 6.9 | 6.9 | 6.9 |
-| HTTP router | 4.9 | 5.9 | 6.0 |
-| Postgres router | 4.3 | 4.3 | 4.3 |
-| Backup storage: stops when nothing is written | 0.8 | 2.0 | 1.3 |
+| Control plane: API, console, sign-in, payments, analytics | 25.8 | 24.8 | 25.9 |
+| Its Postgres 18, all processes | 59.8 | 68.0 | 62.5 |
+| Node agent | 8.3 | 8.4 | 8.4 |
+| HTTP router | 4.9 | 5.5 | 5.6 |
+| Postgres router | 4.5 | 4.5 | 4.5 |
+| Backup storage: stops when nothing is written | 0.9 | 2.6 | 1.2 |
 | containerd: stops when nobody deploys | 0 | 0 | 0 |
-| **Together** | **93.2** | **106.8** | **101.8** |
+| **Together** | **104.2** | **113.8** | **108.0** |
 
-At its highest the platform took 111 MiB in these phases, and 133 MiB for the moments in which containerd ran right after the deployment.
-Beside it on the same machine: the website in its sandbox 164, the databases (the site's and the one that holds the sign-in accounts) 63,
-the runtime's helper processes 39 and Debian itself 53. The kernel never had less than 536 MiB to give away, and it killed nothing.
-[The run](https://github.com/oxarium/oxarium/actions/runs/51899833822)
+At its highest the platform took 116 MiB in these phases, and 144 MiB for the moments in which containerd ran right after the deployment.
+Beside it on the same machine: the website in its sandbox 162, the databases (the site's and the one that holds the sign-in accounts) 63,
+the runtime's helper processes 38 and Debian itself 53. The kernel never had less than 540 MiB to give away, and it killed nothing.
+[The run](https://github.com/oxarium/oxarium/actions/runs/52054740651)
 
-During the load the server answered 119,195 requests, all of them:
+During the load the server answered 85,182 requests, all of them:
 
 | Request | Answered | p50 | p95 |
 | --- | ---: | ---: | ---: |
-| API call with a token | 47,218 | 4 ms | 5 ms |
-| Public settings of the console | 47,322 | 4 ms | 5 ms |
-| Page of the website, reads Postgres | 14,521 | 12 ms | 16 ms |
-| Page that opens a new database connection | 10,134 | 17 ms | 23 ms |
+| API call with a token | 33,609 | 5 ms | 8 ms |
+| Public settings of the console | 33,820 | 5 ms | 8 ms |
+| Page of the website, reads Postgres | 10,827 | 16 ms | 22 ms |
+| Page that opens a new database connection | 6,926 | 26 ms | 34 ms |
 
 Memory is **PSS**, read from `/proc/<pid>/smaps_rollup` every five seconds: a page that several processes share is divided between them, so the
 numbers add up. All processes of a service are counted.
@@ -55,8 +55,8 @@ click to the whole page:
 
 | What sleeps | Median | Slowest |
 | --- | ---: | ---: |
-| The app | 0.55 s | 0.58 s |
-| The app and its database | 0.63 s | 0.65 s |
+| The app | 0.76 s | 0.80 s |
+| The app and its database | 0.89 s | 0.97 s |
 
 ## Speed
 
@@ -66,24 +66,24 @@ none failed. The CPU time is what the whole server spent on one answer with 60 c
 
 | | 10 clients | 60 clients | 600 clients | CPU per answer |
 | --- | ---: | ---: | ---: | ---: |
-| Query for one row through the Postgres router | 29,430 · 0.3 / 1.0 | 27,413 · 2.1 / 4.3 | 23,868 · 23 / 35 | 0.07 ms |
-| API call with a token | 9,857 · 1.0 / 2.2 | 10,131 · 6.0 / 9.5 | 9,142 · 66 / 85 | 0.17 ms |
-| Who is this user? (`getUser` of `supabase-js`) | 3,791 · 2.6 / 4.5 | 3,792 · 16 / 20 | 3,440 · 171 / 182 | 0.50 ms |
-| A new HTTPS connection for every request | 2,673 · 2.0 / 4.7 | 3,747 · 10 / 20 | 3,459 · 100 / 179 | 0.52 ms |
-| Renew a session | 1,253 · 7.7 / 14 | 1,275 · 45 / 68 | 1,272 · 466 / 501 | 1.3 ms |
+| Query for one row through the Postgres router | 28,166 · 0.3 / 1.1 | 25,364 · 2.2 / 4.9 | 18,963 · 32 / 47 | 0.08 ms |
+| API call with a token | 9,206 · 1.0 / 2.4 | 9,288 · 6.5 / 11 | 7,056 · 84 / 126 | 0.20 ms |
+| Who is this user? (`getUser` of `supabase-js`) | 4,303 · 2.2 / 4.8 | 4,212 · 14 / 24 | 3,780 · 156 / 184 | 0.43 ms |
+| A new HTTPS connection for every request | 2,583 · 2.0 / 4.9 | 3,430 · 11 / 22 | 3,129 · 115 / 204 | 0.57 ms |
+| Renew a session | 1,258 · 7.5 / 15 | 1,370 · 42 / 69 | 1,388 · 424 / 532 | 1.2 ms |
 
 Signing in with a password is slow on purpose: checking one costs about 15 ms of a core (Argon2id, 7 MiB, five passes). One client at a time gets
 64 sign-ins per second, ten get 123. With more than that at once, the server answers `503` with a time to come back rather than let them pile up.
 
 The 600 clients of the database share 20 connections to Postgres (`pgbench`, its built-in select, as the app's own login). `pgbench` runs on the
-same two vCPUs as the database, so it takes part of them for itself, and its CPU time is in the 0.07 ms. Everything else goes through the HTTPS router, over connections that stay open except
+same two vCPUs as the database, so it takes part of them for itself, and its CPU time is in the 0.08 ms. Everything else goes through the HTTPS router, over connections that stay open except
 where the table says otherwise.
 
 ## Next to other platforms
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/memory-platforms-dark.svg">
-  <img src="images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it, in MiB: Oxarium 80, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
+  <img src="images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it, in MiB: Oxarium 91, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
 </picture>
 
 Five self-hosted platforms before anybody uses them. Each was installed with its defaults, as its own documentation says, on a fresh Debian 13 machine
@@ -93,7 +93,7 @@ the lowest and the highest in brackets.
 
 | | Memory after a restart, MiB | Right after the install, MiB | CPU at rest, % of one core | Disk, MiB | Processes |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Oxarium | 80 (80–81) | 85 (85–88) | 0.8 (0.8–1.0) | 1,025 | 13 |
+| Oxarium | 91 (90–93) | 94 (93–97) | 0.5 (0.5–0.6) | 1,036 | 13 |
 | Coolify | 937 (926–939) | 1,017 (1,011–1,032) | 10.1 (10.1–11.2) | 3,287 (3,286–3,289) | 65 |
 | Dokploy | 545 (542–546) | 578 (571–578) | 0.7 (0.6–2.8) | 3,002 | 25 (25–26) |
 | CapRover | 356 (349–360) | 390 (389–390) | 0.4 | 1,776 (1,775–1,776) | 18 |
@@ -105,9 +105,9 @@ you run on it.
 
 Shortly before v0.1.0-rc.2 Oxarium took 69 MiB: an install without a bucket had no databases and no sign-in for apps then.
 
-Measured on 24 December 2026: Coolify 4.7.13, Dokploy 0.31.13, CapRover 1.17.0 and Supabase's self-hosted setup of that day; on 25 December:
-Oxarium v0.1.0-rc.4. [How it is measured](../tests/compare/README.md), [the run](https://github.com/oxarium/oxarium/actions/runs/51516090311) with every image and
-its version, and [the one of Oxarium](https://github.com/oxarium/oxarium/actions/runs/51791137842). Is something unfair? Please open an issue.
+Measured on 24 December 2026: Coolify 4.7.13, Dokploy 0.31.13, CapRover 1.17.0 and Supabase's self-hosted setup of that day; on 27 December:
+Oxarium v0.1.0. [How it is measured](../tests/compare/README.md), [the run](https://github.com/oxarium/oxarium/actions/runs/51516090311) with every image and
+its version, and [the one of Oxarium](https://github.com/oxarium/oxarium/actions/runs/52044947641). Is something unfair? Please open an issue.
 
 ### Sign-in calls, next to Supabase
 
