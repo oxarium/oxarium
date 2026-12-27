@@ -17,6 +17,7 @@
 #   tests/apps/apps.sh WORKDIR REPO_ROOT building [MILLIS …]
 #                                                   two apps and the console while a project is built from Git, once for each
 #                                                   MILLIS that the build may use of the processors (building.py)
+#   tests/apps/apps.sh WORKDIR REPO_ROOT first-line from a call to the first line of a program (first_line.py)
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR; for `size` also what vm.sh was started with
 #
 # The machine loads the images from the registries that the compose files name, as any server does. With a
@@ -121,6 +122,9 @@ elif [ "$*" = size ]; then
   if other_hardware "${MEMORY_MB:-1024}" "${CPUS:-2}"; then
     python3 -I -B "$here/server_size.py" again state.json apps/results.jsonl || status=1
   else status=1; fi
+elif [ "$*" = first-line ]; then
+  python3 -I -B "$here/first_line.py" state.json apps/first-line.json || status=1
+  [ ! -s apps/first-line.json ] || python3 -I -B "$here/first_line.py" report apps/first-line.json | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 elif [ "$1" = backups ] || [ "$1" = building ]; then
   vm 'sudo tee /root/one-server/watch_memory.py >/dev/null' < "$here/watch_memory.py"
   vm 'sudo systemd-run --quiet --unit one-server-memory python3 -I -B /root/one-server/watch_memory.py /root/one-server/memory.jsonl'

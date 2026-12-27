@@ -1,0 +1,60 @@
+# From a call to the first line that a program prints in a container of its own, on servers with 1, 2 and 4 GB.
+name: try
+
+on:
+  push:
+    branches: ["try/first-line"]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  look:
+    name: The first line with ${{ matrix.memory }} MiB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { memory: 1024, cpus: 1 }
+          - { memory: 2048, cpus: 2 }
+          - { memory: 4096, cpus: 2 }
+    env:
+      DOMAIN: one-server.test
+      CONSOLE: console.one-server.test
+      ADMIN_EMAIL: owner@one-server.test
+      MAIL_DIR: /run/oxarium-backend/mail
+      MEMORY_MB: ${{ matrix.memory }}
+      CPUS: ${{ matrix.cpus }}
+      DISK_GB: "40"
+      DISK_CACHE: none
+      SCAN_NET: "1"
+      OS: debian13
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: echo "WORK=$RUNNER_TEMP/one-server" >> "$GITHUB_ENV"
+      - name: Boot the machine
+        run: tests/one-server/vm.sh "$WORK"
+      - name: Gather the parts from the release dry runs
+        env:
+          RUN_BACKEND: "52162943581"
+          RUN_NODE: "52161452129"
+          RUN_ROUTER: "52035288004"
+          RUN_HTTP_ROUTER: "52142490920"
+          RUN_DASHBOARD: "52162378949"
+          RUN_CLI: none
+        run: tests/one-server/parts.sh "$WORK"
+      - name: Install Oxarium
+        run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
+      - name: The first line
+        run: tests/apps/apps.sh "$WORK" "$GITHUB_WORKSPACE" first-line
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with: { name: "first-line-${{ matrix.memory }}", path: "${{ env.WORK }}/apps/first-line.json", retention-days: 7, if-no-files-found: ignore }
