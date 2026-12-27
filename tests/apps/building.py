@@ -156,6 +156,7 @@ def measure(state_path, out_path, details_path, *millis):
         if limit != "0" or parts:
             told({"BUILD_CPU_MILLIS": "" if limit == "0" else limit}, there)
         project = me.call("POST", f"/v1/workspaces/{workspace}/projects", {"name": f"From Git {limit}"})
+        me.call("POST", f"/v1/projects/{project['id']}/services", {"name": "web", "kind": "web"})
         me.call("PUT", f"/v1/projects/{project['id']}/repository", {"provider": "git", "url": REPOSITORY, "production_branch": BRANCH})
         environment = apps.environment_of(me, project)
         visitors = [

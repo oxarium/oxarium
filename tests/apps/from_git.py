@@ -151,6 +151,7 @@ class Project(addons.Shop):
 
 def new_project(me, workspace, name, projects):
     projects.append(me.call("POST", f"/v1/workspaces/{workspace}/projects", {"name": name}))
+    me.call("POST", f"/v1/projects/{projects[-1]['id']}/services", {"name": "web", "kind": "web"})
     return Project(me, projects[-1])
 
 
