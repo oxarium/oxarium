@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: oxarium/node
-          ref: f1ab05e42be9d23ee2fd6db1e4f2076bc606a201
+          ref: 85f2a9699efc1f844f0ddd22fbf46b8f474fa620
           persist-credentials: false
       - run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TARGET"
@@ -102,4 +102,4 @@ jobs:
         run: tests/apps/apps.sh "$WORK" "$GITHUB_WORKSPACE" large "$GITHUB_WORKSPACE/catalogue-files" "$GITHUB_WORKSPACE/next/oxarium-node"
       - name: What it said
         if: ${{ !cancelled() }}
-        run: cat "$WORK/apps/large.jsonl" "$WORK/apps/machine.txt" | cut -c1-600
+        run: cat "$WORK/apps/large.jsonl" "$WORK/apps/machine.txt" | cut -c1-900

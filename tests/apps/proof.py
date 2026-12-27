@@ -6,7 +6,12 @@
 Forgejo and Nextcloud are there, made by the agent that is tried. Each is sent 300 MB: ROUNDS times in a new container, and
 as often in one that was started again just before. Meanwhile somebody asks the other one, the console and the app itself,
 twice a second. Then an app that takes more and more memory, fast and slowly, and the same visitors.
+
+It ends red when a part was not measured, a file did not arrive, somebody got no answer, or an app that takes more and more
+was not ended for it.
 """
+import collections
+import concurrent.futures
 import http.client
 import json
 import os
@@ -15,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..", "one-server")]
@@ -74,12 +80,18 @@ class Page(http.server.BaseHTTPRequestHandler):
         what, _, n = self.path.strip("/").partition("/")
         if what == "take":
             threading.Thread(target=take, args=(float(n),), daemon=True).start()
+        if what == "end":
+            threading.Timer(0.5, os._exit, (1,)).start()
         body = json.dumps(state).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.do_GET()
 
     def log_message(self, *_):
         pass
@@ -97,9 +109,72 @@ services:
 """
 
 
+def ask(host, method, path, body=None, headers=None, timeout=300):
+    c = http.client.HTTPSConnection(host, 443, timeout=timeout, context=drive.tls())
+    try:
+        try:
+            c.request(method, path, body=body, headers=headers or {})
+        except OSError as error:
+            if c.sock is None:
+                raise
+            # Who answers before it has all of a body may close the connection then. It has said why.
+            try:
+                r = c.getresponse()
+            except (OSError, http.client.HTTPException):
+                raise error from None
+        else:
+            r = c.getresponse()
+        return r.status, r.read(1 << 20).decode(errors="replace"), {name.lower(): value for name, value in r.getheaders()}
+    finally:
+        c.close()
+
+
+def at_once(many, what):
+    with concurrent.futures.ThreadPoolExecutor(many) as pool:
+        return [one.result() for one in [pool.submit(what) for _ in range(many)]]
+
+
+def address_of(instance):
+    """Where the containers of an instance are, as the agent said when it made them."""
+    for line in reversed(on_server(f"journalctl -u oxarium-node --no-pager -o cat | grep {instance} || true").splitlines()):
+        if '"address"' in line and '"creating app instance"' in line:
+            return json.loads(line)["address"]
+    raise RuntimeError(f"no address of {instance}")
+
+
+def kept(address):
+    """The connections that the web router has to an app: their ports."""
+    ports = set()
+    for line in on_server(f"ss -tnpH state established dst {address}").splitlines():
+        fields = line.split()
+        there = [n for n, field in enumerate(fields) if field.startswith(f"{address}:")]
+        if there and "http-ro" in line:
+            ports.add(fields[there[0] - 1].rsplit(":", 1)[1])
+    return ports
+
+
+def after_its_end(host, page, instance, end, back):
+    """How many of the router's connections to an app outlive the app, and what eight people read who send it a form at the
+    same time when it is back. Until the last of those connections is gone."""
+    address = address_of(instance)
+    at_once(6, lambda: ask(host, "GET", page))
+    old = kept(address)
+    end()
+    at_end = old & kept(address)
+    back()
+    still = old & kept(address)
+    form = {"Content-Type": "application/x-www-form-urlencoded"}
+    said = at_once(8, lambda: ask(host, "POST", page, "a=1", form))
+    forms = collections.Counter(headers.get("x-oxarium-error") or f"the app: {status}" for status, _, headers in said)
+    began = time.monotonic()
+    drive.wait("the old connections are gone", lambda: not old & kept(address), 90, 1)
+    return {"kept": len(old), "kept_at_its_end": len(at_end), "kept_when_back": len(still), "forms": forms,
+            "gone_after_s": round(time.monotonic() - began)}
+
+
 class App(large_files.App):
     def ask(self, method, path, body=None, headers=None, timeout=300):
-        return super().ask(method, path, body, headers, timeout)
+        return ask(self.host, method, path, body, headers, timeout)
 
     def main(self):
         """The container that people use."""
@@ -120,9 +195,15 @@ class App(large_files.App):
     def again(self, _):
         """The same container, started again: its processes end, and the agent sees to it, after a minute the fifth time."""
         was = self.main()
-        on_server(f"for one in /sys/fs/cgroup/oxarium/i-{was['id']}-g*; do echo 1 > $one/cgroup.kill; done")
-        drive.wait("another start", lambda: (now := self.main())["id"] == was["id"] and now["restarts"] > was["restarts"], 300, 1)
-        drive.wait("its page", self.there, 300, 1)
+
+        def end():
+            on_server(f"for one in /sys/fs/cgroup/oxarium/i-{was['id']}-g*; do echo 1 > $one/cgroup.kill; done")
+
+        def back():
+            drive.wait("another start", lambda: (now := self.main())["id"] == was["id"] and now["restarts"] > was["restarts"], 300, 1)
+            drive.wait("its page", self.there, 300, 1)
+
+        return after_its_end(self.host, PAGE[self.slug], was["id"], end, back)
 
 
 class Visits(threading.Thread):
@@ -202,7 +283,7 @@ def agent_said(began):
     return said[:12]
 
 
-def upload(out, app, other, way, n):
+def upload(out, app, other, way, n, connections):
     began, before = time.time(), app.restarts()
     watch = Watch([i["id"] for s in app.services().values() for i in s["instances"]])
     visits = [
@@ -219,7 +300,8 @@ def upload(out, app, other, way, n):
     time.sleep(3)
     of = {visit.who: visit.over() for visit in visits}
     out.say(what=f"upload {app.slug}", way=way, n=n, status=status, seconds=round(took, 1), restarts=app.restarts() - before, killed=large_files.killed(began),
-            memory=watch.over(), visits=of, agent=agent_said(began), said="" if status in (200, 201, 204) else said[:200])
+            memory=watch.over(), visits=of, agent=agent_said(began), said="" if status in (200, 201, 204) else said[:200],
+            connections=connections)
 
 
 def leak(out, me, project, there, rate, n):
@@ -243,6 +325,14 @@ def leak(out, me, project, there, rate, n):
     said = [i for s in me.call("GET", f"/v1/environments/{apps.environment_of(me, project)}/services")["data"] for i in s["instances"]]
     out.say(what="an app that takes more and more", way=f"{rate} MiB a second", n=n, seconds=round(took, 1), killed=large_files.killed(began),
             console=[(i["restarts"], i["last_exit"]) for i in said], memory=watch.over(16), visits=of, agent=agent_said(began))
+
+
+def wrong(said):
+    """Whether a line says that something was not measured, or not as it should be."""
+    nobody = any(visits["none_count"] for visits in said.get("visits", {}).values())
+    lost = said["what"].startswith("upload") and "status" in said and (said["status"] not in (200, 201, 204) or said["killed"] or said["restarts"])
+    stays = said["what"] == "an app that takes more and more" and "console" in said and not any(last == "oom" for _, last in said["console"])
+    return bool("error" in said or nobody or lost or stays)
 
 
 def patiently(make, *args):
@@ -277,20 +367,47 @@ def main():
         for way, prepare in (("a new container", app.anew), ("a restarted container", app.again)):
             for n in range(ROUNDS):
                 def turn(app=app, other=other, way=way, prepare=prepare, n=n):
-                    prepare(f"{way} {n}")
-                    upload(out, app, other, way, n)
+                    upload(out, app, other, way, n, prepare(f"{way} {n}"))
                 large_files.attempt(out, f"{app.slug}, {way}, {n}", turn)
     projects = []
 
     def leaks():
         patiently(apps.install, me, workspace, {"compose": FILE % json.dumps(TAKES)}, "Takes", projects)
-        for rate in (200, 10):
+        for rate in (200, 10, 3):
             for n in range(ROUNDS):
                 large_files.attempt(out, f"takes {rate}, {n}", leak, out, me, projects[0], there, rate, n)
+
+    def ends(n):
+        """One that ends by itself, as after a fault of its own."""
+        host = urllib.parse.urlsplit(apps.address(me, projects[0])).hostname
+        path = f"/v1/environments/{apps.environment_of(me, projects[0])}/services"
+
+        def main():
+            return me.call("GET", path)["data"][0]["instances"][0]
+
+        def there_again():
+            try:
+                return ask(host, "GET", "/", timeout=5)[0] == 200
+            except (OSError, http.client.HTTPException):
+                return False
+
+        def back():
+            drive.wait("another start", lambda: main()["restarts"] > was["restarts"], 300, 1)
+            drive.wait("its page", there_again, 300, 1)
+
+        def end():
+            ask(host, "GET", "/end")
+            time.sleep(1)
+
+        was = main()
+        out.say(what="an app that ends by itself", n=n, connections=after_its_end(host, "/", was["id"], end, back))
+
     large_files.attempt(out, "an app that takes more and more", leaks)
+    for n in range(3):
+        large_files.attempt(out, f"an app that ends by itself, {n}", ends, n)
     with open(out_path) as f:
-        failed = [said for said in map(json.loads, f) if "error" in said]
-    sys.exit(f"{len(failed)} parts were not measured: {failed}" if failed else 0)
+        failed = [said for said in map(json.loads, f) if wrong(said)]
+    sys.exit(f"{len(failed)} parts are not as they should be: {failed}" if failed else 0)
 
 
 main()
