@@ -126,6 +126,16 @@ async function waits(since, over) {
 	need(other.length === 0, `meanwhile it says: ${other.join(' / ')}`);
 }
 
+/** The backup before each upgrade is a file on the server and in no bucket: a good one all the same. */
+async function backups() {
+	const rows = page.getByTestId('backup-attempt');
+	await rows.first().waitFor({ timeout: 20_000 });
+	const said = (await rows.allInnerTexts()).map((row) => row.replace(/\s+/g, ' ').trim());
+	seen.backups = said.length;
+	const failed = said.filter((row) => row.includes('Failed'));
+	need(failed.length === 0, `${failed.length} of ${said.length} backups are said to have failed: ${failed.join(' / ')}`);
+}
+
 try {
 	await hears();
 	const before = loads;
@@ -145,6 +155,7 @@ try {
 		need((await text(card)).startsWith(running), `the card says: ${await text(card)}`);
 		need(await news.getByRole('button', { name: 'Try again', exact: true }).isVisible(), 'nothing to try again with');
 	}
+	await backups();
 	seen.loaded_itself = loads - before;
 	need(seen.loaded_itself === (works ? 1 : 0), `the page loaded itself ${seen.loaded_itself} times`);
 	need(errors.length === 0, errors.join('; '));
