@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: oxarium/node
-          ref: e29664502d8eab9412fe3de782c058152ca95515
+          ref: f1ab05e42be9d23ee2fd6db1e4f2076bc606a201
           persist-credentials: false
       - run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TARGET"

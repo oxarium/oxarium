@@ -118,10 +118,10 @@ class App(large_files.App):
         drive.wait("its page", self.there, 300, 1)
 
     def again(self, _):
-        """The same container, started again."""
+        """The same container, started again: its processes end, and the agent sees to it, after a minute the fifth time."""
         was = self.main()
-        self.me.call("POST", f"/v1/admin/instances/{was['id']}/restart")
-        drive.wait("another start", lambda: (now := self.main())["id"] == was["id"] and now["started_at"] and now["started_at"] != was["started_at"], 120, 1)
+        on_server(f"for one in /sys/fs/cgroup/oxarium/i-{was['id']}-g*; do echo 1 > $one/cgroup.kill; done")
+        drive.wait("another start", lambda: (now := self.main())["id"] == was["id"] and now["restarts"] > was["restarts"], 300, 1)
         drive.wait("its page", self.there, 300, 1)
 
 
@@ -162,17 +162,20 @@ class Watch(threading.Thread):
     def run(self):
         self.said = drive.on_machine("python3", "-c", WATCH, *self.ids, timeout=1300)
 
-    def over(self):
-        """Of each container: the most that it kept itself and of files, its room as it changed, and pages read again."""
+    def over(self, last=0):
+        """Of each container: the most that it kept itself and of files, its room as it changed, and pages read again; and
+        the `last` looks before it kept most itself, with their times."""
         on_server("touch /run/look-over")
         self.join(60)
         out = {}
         for name, seen in json.loads(self.said or "{}").items():
             rates = [(b[4] - a[4]) / max(0.01, b[0] - a[0]) for a, b in zip(seen, seen[1:])]
             highs = [seen[0]] + [b for a, b in zip(seen, seen[1:]) if a[3] != b[3]]
-            out[name[:12]] = {
+            most = max(range(len(seen)), key=lambda n: seen[n][1])
+            out[name[-16:]] = {
                 "own_mib": max(s[1] for s in seen), "files_mib": max(s[2] for s in seen), "high_mib": [[s[0], s[3]] for s in highs][:12],
                 "again_per_s": round(max(rates, default=0)), "seconds_of_it": round(sum(0.25 for rate in rates if rate >= 1000), 1),
+                **({"toward_its_most": [s[:3] for s in seen[max(0, most + 1 - last):most + 1]]} if last else {}),
             }
         return out
 
@@ -239,7 +242,7 @@ def leak(out, me, project, there, rate, n):
     of = {visit.who: visit.over() for visit in visits}
     said = [i for s in me.call("GET", f"/v1/environments/{apps.environment_of(me, project)}/services")["data"] for i in s["instances"]]
     out.say(what="an app that takes more and more", way=f"{rate} MiB a second", n=n, seconds=round(took, 1), killed=large_files.killed(began),
-            console=[(i["restarts"], i["last_exit"]) for i in said], memory=watch.over(), visits=of, agent=agent_said(began))
+            console=[(i["restarts"], i["last_exit"]) for i in said], memory=watch.over(16), visits=of, agent=agent_said(began))
 
 
 def main():
