@@ -1,0 +1,7 @@
+{
+  "name": "queue",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "start": "node worker.js" },
+  "dependencies": { "@several/words": "1.0.0" }
+}

@@ -81,6 +81,8 @@ server's names are in no DNS, and its certificate is one that nobody else knows,
 - A push that cannot be built says why, and what is live stays. One that is built and does not start says how it ended, or on which
   port nothing listens, and what was live comes back. A push to another branch starts nothing, and neither does somebody without the
   secret. Neither the token nor the secret stands in a log, or open in the console's database.
+- A repository with three apps (`several/`) and no word about them: the deployment says what there is. Two are chosen and answer, the
+  third follows, a program without visitors, and a push that changes what all of them share builds them all.
 - The project goes back to a backup of its disk. After a restart of the machine it is there with its data, and the next push is live.
   Nothing is left of it once it is deleted.
 

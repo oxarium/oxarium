@@ -61,6 +61,14 @@ or several services.
 A project that is set up for Vercel, Netlify or Cloudflare (SvelteKit, Astro, React Router) is built as a server of its own here, without a change
 in the repository. Code that uses what only Cloudflare has, KV or Durable Objects for example, stays there, and the build says so.
 
+### Several apps in one repository
+
+Your server looks one folder below the top too, and in the folders of `apps`, `packages` and `services`. When it finds more than one app, the project's
+page asks which of them run: choose them and press **Deploy**. Each becomes a service with an address of its own, and every push builds them
+all. A program that is called `worker`, `queue` or the like gets no address, because it has no visitors.
+
+In the terminal that is `oxa deploy --from-git --app web --app docs`. A repository whose `oxarium.toml` lists its services is not asked about.
+
 ## What it needs beside its code
 
 Your server reads that from the code too.
