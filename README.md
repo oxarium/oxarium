@@ -1,7 +1,7 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.webp">
-    <img src="docs/images/hero-light.webp" width="100%" alt="Oxarium. Your entire infrastructure, under 100 MB. Apps, Postgres, auth and payments, run by your AI agents.">
+    <img src="docs/images/hero-light.webp" width="100%" alt="Oxarium. Your entire infra on one tiny server. Apps, Postgres, auth and payments. Your agents deploy, you approve.">
   </picture>
 </h1>
 
