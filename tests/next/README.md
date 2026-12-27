@@ -30,6 +30,20 @@ stands in bold; it makes nothing red.
 
 A server of a release before 0.1.0-rc.4 has no database without a bucket. `start.sh` gives those releases to the gate `recover`.
 
+## A newer release, and one click (`new-version.sh`, `new-version.mjs`, `latest.py`)
+
+The newest release in `from` becomes this build by its command, with the site and two apps of the store on the server. From then
+on the console asks a test's own address for the newest release (`latest.py`) and finds two, one after the other: this build
+under the next number, and one whose console never answers. For both the visitor asks all the time, as above, and
+
+- the owner reads of it in a project, follows the line to the installation's page, and presses the button once in Chrome;
+- the page says all the time that the upgrade runs. The first time it loads itself again and shows the new release. The second time
+  the server goes back by itself, and the page says that it did not work, and why;
+- the program that runs is the right release's, the unit's journal has the installer's words, and the audit log who asked;
+- the console asked once, and its question holds neither the version nor a name of the server.
+
+At the end `uninstall` takes the platform away, and what waits for the click with it.
+
 ## How fast it answers beside the release before (`numbers.sh`)
 
 On a machine with 1 GB and on one with 2 GB the installer goes from the published release to this build and back, five times. Each

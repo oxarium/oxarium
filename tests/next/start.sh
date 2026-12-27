@@ -9,6 +9,7 @@
 #     store       the store, its apps and their backups (apps)
 #     fresh-2gb   as fresh-1gb
 #     older       from the other releases in `from` (next, and recover for those before 0.1.0-rc.4)
+#     new-version a newer release is out: one click in the console, and one that does not work (next)
 #     person      the install as a person does it, the sign-in pages and the console in Chrome (one-server)
 #     commands    commands in containers, and alerts (next)
 #     numbers     how fast it answers beside the newest release in `from` (next)
@@ -19,7 +20,7 @@ branch=${1:?usage: start.sh BRANCH [GATE…]}
 shift
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=oxarium/oxarium
-[ $# -gt 0 ] || set -- fresh-1gb upgrade recover store fresh-2gb older person commands numbers rest
+[ $# -gt 0 ] || set -- fresh-1gb upgrade recover store fresh-2gb older new-version person commands numbers rest
 line=${PARTS:-$(grep -v -e '^#' -e '^$' "$here/parts")}
 read_line=$(python3 -I -B "$here/parts.py" "$line")
 ids=$(sed -n 's/^ids=//p' <<<"$read_line")
@@ -49,7 +50,7 @@ for gate in "$@"; do
     recover) go recover.yml "${runs[@]}" "${version[@]}" -f "from_version=$newest" ;;
     store) go apps.yml "${runs[@]}" "${version[@]}" -f "catalogue=$(of catalogue)" -f apps=- -f together=true -f backups=both ;;
     person) go "${one_server[@]}" -f real=true ;;
-    commands | numbers) next "$gate" ;;
+    new-version | commands | numbers) next "$gate" ;;
     rest) go compare.yml "${runs[@]}" -f 'platforms=["oxarium"]' -f 'rounds=[1,2,3]' -f memory_mb=4096 ;;
     *) echo "no gate is called $gate" >&2; exit 1 ;;
   esac

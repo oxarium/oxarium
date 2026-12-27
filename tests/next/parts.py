@@ -41,6 +41,9 @@ def machines(parts):
         whole = n == 0
         out.append({"name": f"upgrade-{version}", "script": "upgrade", "from": version, "way": "whole" if whole else "up",
                     "memory": "2048", "disk": "20", "quiet": parts.get("quiet", "240") if whole else "0"})
+    # From a release that has nothing of it yet, as every server is once.
+    out.append({"name": "new-version", "script": "new-version", "from": parts["from"].split(",")[0], "way": "",
+                "memory": "2048", "disk": "20", "quiet": "0"})
     out.append({"name": "commands", "script": "commands", "from": "", "way": "", "memory": "4096", "disk": "40", "quiet": "0"})
     for gb in (1, 2):
         out.append({"name": f"numbers-{gb}gb", "script": "numbers", "from": parts["from"].split(",")[0], "way": "",
