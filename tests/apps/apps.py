@@ -445,7 +445,7 @@ def slow_line():
     drive.on_machine(
         "nft",
         "table inet slow_line { chain input { type filter hook input priority 10; policy accept; "
-        f'iifname != "lo" tcp sport 443 limit rate over {SLOW_LINE} burst 1 mbytes counter drop; }} }}',
+        f'iifname != "lo" tcp sport 443 limit rate over {SLOW_LINE} burst 1 mbytes counter drop; }}; }}',
     )
     try:
         if SLOW_LINE not in drive.on_machine("nft", "list", "table", "inet", "slow_line"):
