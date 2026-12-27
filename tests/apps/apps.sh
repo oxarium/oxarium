@@ -79,7 +79,7 @@ elif [ "$1" = backups ]; then
 else
   python3 -I -B "$here/apps.py" run state.json apps/results.jsonl "$@" || status=1
 fi
-vm 'free -m; df -h /; sudo systemctl --no-pager --failed; sudo journalctl --no-pager -k | grep -iE "out of memory|oom" || true' > apps/machine.txt 2>&1 || true
+vm 'grep -m1 "model name" /proc/cpuinfo; free -m; df -h /; sudo systemctl --no-pager --failed; sudo journalctl --no-pager -k | grep -iE "out of memory|oom" || true' > apps/machine.txt 2>&1 || true
 if [ "$status" -ne 0 ]; then
   # What the services said, for whoever reads a red run.
   # shellcheck source=../one-server/common.sh
