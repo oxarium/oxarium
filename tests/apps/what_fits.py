@@ -249,8 +249,11 @@ def measure(state_path, out_path):
         services = deploy(me, place, config, {f"m{m}": image for m in limits})
         if not asked_for:
             asked_for = True
+            # On a server of one's own that number is a weight and no limit: each has the whole processor.
+            cpu = {s["service_id"]: s["resources"]["cpu_millis"] for s in me.call("GET", f"{place}/services")["data"]}
             for m in limits:
-                me.call("PATCH", f"{place}/services/{services[f'm{m}']}", {"resources": {"cpu_millis": 1000, "memory_bytes": m << 20}})
+                service = services[f"m{m}"]
+                me.call("PATCH", f"{place}/services/{service}", {"resources": {"cpu_millis": cpu[service], "memory_bytes": m << 20}})
             time.sleep(15)
         for m in reversed(limits):
             service, since = services[f"m{m}"], time.time() - 5
