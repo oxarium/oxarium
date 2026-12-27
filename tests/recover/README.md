@@ -10,7 +10,7 @@ has another address or gets a domain.
 Two machines on one runner (`tests/one-server/vm.sh`, the second with `MACHINE=2`), the bucket on the runner as
 well: Garage, the build that `oxarium-install --local-s3` uses (`bucket.sh`), reached by both machines as
 `http://10.0.2.2:3900`. This build is a release of the dry runs (`tests/one-server/parts.sh`, the newest of the
-pushed branch where a repository has one, else main), versioned `<from_version>-recover`. With `to_version` a published
+pushed branch where a repository has one, else main), versioned `<from_version>-recover` or `release_version`. With `to_version` a published
 release takes its place everywhere, from GitHub and GHCR as for everybody, and the upgrade is the line of its release
 notes, typed at a terminal.
 

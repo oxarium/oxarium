@@ -4,7 +4,7 @@
 #
 #   tests/next/upgrade.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, FROM_VERSION (the published release),
-#        WAY (whole: all of it; up: only to this build),
+#        WAY (whole: all of it; up: only to this build, and the apps),
 #        QUIET_SECONDS (how long the memory is looked at in each round, 240; 0: neither memory nor speed)
 # WORKDIR holds the machine (vm.sh, with SPEED_NET) and this build's release (parts.sh). Writes WORKDIR/next/.
 set -euo pipefail
@@ -104,13 +104,14 @@ py data state.json next/data.json "$results" "after the upgrade"
 py open state.json "$results" "after the upgrade"
 walk upgraded before
 measured "$version"
-if [ "${WAY:-whole}" = up ]; then
-  check "the machine restarts, and the site is back" restarted
-  exit 0
-fi
 
 # --- an app from the store, and back ----------------------------------------------------------------
 py apps state.json "$results"
+if [ "${WAY:-whole}" = up ]; then
+  check "the machine restarts, and the site is back" restarted
+  py open state.json "$results" "after the restart"
+  exit 0
+fi
 walk with-apps before
 while_visited rollback vm 'sudo oxarium-install rollback'
 check "the console answers after the way back" healthy

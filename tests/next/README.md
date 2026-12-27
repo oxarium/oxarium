@@ -22,10 +22,13 @@ A published release is installed by the line of its page, with a site that write
 - a walk through the console in Chrome, by its links. An answer of 500 is always wrong, a refused call or a mistake of the page
   when the walk before did not have it.
 
-The first release goes further: two apps from the store (one on the shared Postgres, one with a disk), `oxarium-install rollback`
-with the same questions, and the same command once more to come forward, after which both apps are installed over themselves.
+Then two apps from the store, one on the shared Postgres and one with a disk, and a restart. The first release goes further:
+`oxarium-install rollback` with these apps on the server and the same questions, and the same command once more to come forward,
+after which both apps are installed over themselves.
 Memory at rest and the speed of a page are measured on the same machine before and after each way. More than 3 MiB or 5 % worse
 stands in bold; it makes nothing red.
+
+A server of a release before 0.1.0-rc.4 has no database without a bucket. `start.sh` gives those releases to the gate `recover`.
 
 ## Commands in containers, and alerts (`commands.sh`, `commands.py`, `hook.py`)
 

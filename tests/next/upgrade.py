@@ -364,11 +364,17 @@ def written(state, me=None):
         raise RuntimeError("the disk of Memos has lost what was written on it")
 
 
+def opened(url):
+    began = time.monotonic()
+    apps.answers(url, 120)
+    return {"answered_after_s": round(time.monotonic() - began, 1)}
+
+
 def look_at_all(state_path, out, when):
     state, ok = load(state_path), True
     for url in pages(state):
         name = urllib.parse.urlsplit(url).netloc.split(".")[0]
-        ok &= step(out, f"{name} is open: {when}", lambda url=url: {"answered_after_s": apps.answers(url, 120)})
+        ok &= step(out, f"{name} is open: {when}", lambda url=url: opened(url))
     if state.get("apps"):
         ok &= step(out, f"Miniflux reads and shows what is in its database: {when}", lambda: written(state))
     return ok
