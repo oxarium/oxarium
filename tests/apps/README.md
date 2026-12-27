@@ -62,5 +62,8 @@ its database on the shared Postgres, while the server is nearly full (`backups.p
   started again and a console that was busy are said here and do not count.
 - At last a backup is ended in the middle. The next one deletes what nobody needs of it in the server's storage, as it deletes
   the backups that are too old. It is red when a service says in its journal that something old could not be deleted.
+- After that the app takes more and more, three times, until the server cannot start one more program. Either the kernel or the
+  agent has to end it: it is there again within five minutes (up to twenty in 0.1.0 and 0.1.1), and a second app beside it is
+  still the same process. The table says for how long nobody reached the first one.
 
 The last job puts all machines into one table. A failed app fails the run, and its machine keeps what the services wrote.
