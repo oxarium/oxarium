@@ -10,8 +10,8 @@ set -euo pipefail
 repo=${1:?usage: dryrun.sh REPO RUN_ID DIR}
 id=${2:?usage: dryrun.sh REPO RUN_ID DIR}
 dir=${3:?usage: dryrun.sh REPO RUN_ID DIR}
-branches='^ci/[a-z0-9-]+$'
-[ "$repo" != backend ] || branches='^(ci|profile)/[a-z0-9-]+$'
+branches='^ci/[a-z0-9.-]+$'
+[ "$repo" != backend ] || branches='^(ci|profile)/[a-z0-9.-]+$'
 read -r sha branch < <(gh run view "$id" -R "oxarium/$repo" --json headSha,headBranch,event,conclusion \
   --jq 'if (.headBranch == "main" or (.headBranch | test("'"$branches"'"))) and .event == "workflow_dispatch"
         and .conclusion == "success" then "\(.headSha) \(.headBranch)" else "- -" end')
