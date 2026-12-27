@@ -42,8 +42,9 @@ def machines(parts):
         out.append({"name": f"upgrade-{version}", "script": "upgrade", "from": version, "way": "whole" if whole else "up",
                     "memory": "2048", "disk": "20", "quiet": parts.get("quiet", "240") if whole else "0"})
     out.append({"name": "commands", "script": "commands", "from": "", "way": "", "memory": "4096", "disk": "40", "quiet": "0"})
-    out.append({"name": "numbers", "script": "numbers", "from": parts["from"].split(",")[0], "way": "", "memory": "1024", "disk": "20",
-                "quiet": "0"})
+    for gb in (1, 2):
+        out.append({"name": f"numbers-{gb}gb", "script": "numbers", "from": parts["from"].split(",")[0], "way": "",
+                    "memory": str(gb * 1024), "disk": "20", "quiet": "0"})
     if only := [word for word in parts.get("only", "").split(",") if word]:
         out = [m for m in out if m["script"] in only or m["name"] in only]
     if not out:

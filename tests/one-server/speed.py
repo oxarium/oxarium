@@ -8,6 +8,7 @@ slow minute of the runner meets all of them.
 
 COMPARE.json (every key but `variants` has a default):
   {"rounds": 3, "seconds": 12, "clients": [10, 60, 600], "workloads": ["api", "user", "database"],
+   "clients_of": {"database": [10, 60]},          (a workload with clients of its own)
    "variants": [{"name": "main"},
                 {"name": "another build", "backend": "<directory under BACKENDS>"},
                 {"name": "more connections", "env": {"DB_MAX_CONNECTIONS": "10"}},
@@ -87,7 +88,7 @@ def machine(script, check=True, timeout=300):
 
 
 def clients_of(c, workload):
-    return CLIENTS.get(workload, c["clients"])
+    return c.get("clients_of", {}).get(workload) or CLIENTS.get(workload, c["clients"])
 
 
 def comparison(path):
