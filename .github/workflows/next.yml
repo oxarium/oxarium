@@ -68,8 +68,9 @@ jobs:
       - name: Boot the machine
         run: tests/one-server/vm.sh "$WORK"
 
-      - name: Gather this build's parts from the release dry runs
+      - name: Gather this build's parts from the release dry runs, or the published release
         env:
+          PUBLISHED: ${{ fromJSON(needs.parts.outputs.ids).published }}
           RUN_BACKEND: ${{ fromJSON(needs.parts.outputs.ids).backend }}
           RUN_NODE: ${{ fromJSON(needs.parts.outputs.ids).node }}
           RUN_ROUTER: ${{ fromJSON(needs.parts.outputs.ids).router }}
@@ -80,6 +81,8 @@ jobs:
 
       - name: A published release becomes this build
         if: ${{ matrix.machine.script == 'upgrade' }}
+        env:
+          PUBLISHED: ${{ fromJSON(needs.parts.outputs.ids).published }}
         run: tests/next/upgrade.sh "$WORK" "$GITHUB_WORKSPACE"
 
       - name: A newer release is out, and one click installs it

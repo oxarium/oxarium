@@ -14,17 +14,25 @@
 #     commands    commands in containers, and alerts (next)
 #     numbers     how fast it answers beside the newest release in `from` (next)
 #     rest        memory and CPU before anybody uses it, three times, on the machine of docs/benchmarks.md: 4 GB (compare)
+# When the version is out, the line names it in place of the runs, and only upgrade, older, recover and person go on, from GitHub
+# and GHCR as everybody's: PARTS="published=0.1.1 from=0.1.0,0.1.0-rc.4.4"
 #   env: PARTS (a line in place of the one in the file), GH_TOKEN or a signed-in gh
 set -euo pipefail
 branch=${1:?usage: start.sh BRANCH [GATE…]}
 shift
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=oxarium/oxarium
-[ $# -gt 0 ] || set -- fresh-1gb upgrade recover store fresh-2gb older new-version person commands numbers rest
 line=${PARTS:-$(grep -v -e '^#' -e '^$' "$here/parts")}
 read_line=$(python3 -I -B "$here/parts.py" "$line")
 ids=$(sed -n 's/^ids=//p' <<<"$read_line")
 of() { jq -r --arg k "$1" '.[$k] // ""' <<<"$ids"; }
+if [ -n "$(of published)" ]; then
+  [ $# -gt 0 ] || set -- upgrade recover older person
+  for gate in "$@"; do
+    [[ "$gate" =~ ^(upgrade|recover|older|person)$ ]] || { echo "$gate needs the parts of a release that is not out" >&2; exit 1; }
+  done
+fi
+[ $# -gt 0 ] || set -- fresh-1gb upgrade recover store fresh-2gb older new-version person commands numbers rest
 read -r newest older <<<"$(sed -n 's/^recover=//p' <<<"$read_line")"
 going_up=$(sed -n 's/^machines=//p' <<<"$read_line" | jq -r '[.[] | select(.way == "up") | .name] | join(",")')
 runs=(-f "backend_run=$(of backend)" -f "node_run=$(of node)" -f "router_run=$(of router)" -f "http_router_run=$(of http_router)"
@@ -32,6 +40,7 @@ runs=(-f "backend_run=$(of backend)" -f "node_run=$(of node)" -f "router_run=$(o
 version=(-f "release_version=$(of version)")
 # The form of `one-server` is full: its input for a published version says it.
 one_server=(one-server.yml "${runs[@]}" -f "cli_run=$(of cli)" -f "published=$(of version)")
+[ -z "$(of published)" ] || version=(-f "to_version=$(of version)")
 go() { # workflow, inputs…
   local workflow=$1
   shift

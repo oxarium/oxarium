@@ -4,6 +4,7 @@
 #
 #   tests/next/upgrade.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, FROM_VERSION (the published release),
+#        PUBLISHED (a published release in place of this build),
 #        WAY (whole: all of it; up: only to this build, and the apps),
 #        QUIET_SECONDS (how long the memory is looked at in each round, 240; 0: neither memory nor speed)
 # WORKDIR holds the machine (vm.sh, with SPEED_NET) and this build's release (parts.sh). Writes WORKDIR/next/.
@@ -59,7 +60,7 @@ walk before
 py data state.json next/data.json
 
 # --- to this build --------------------------------------------------------------------------------
-serve_release "$repo"
+this_build
 while_visited upgrade upgrade
 healthy || { result "the console answers after the upgrade" false; exit 1; }
 py data state.json next/data.json "$results" "after the upgrade"

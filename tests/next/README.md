@@ -10,6 +10,7 @@ may come from (`from`, the first one goes the whole way), and the version that t
     tests/next/start.sh ci/next-gate                          every gate for these parts, what matters most first
     tests/next/start.sh ci/next-gate upgrade recover          only these
     PARTS="backend=… from=0.1.0-rc.4.1 version=…" tests/next/start.sh ci/next-gate upgrade
+    PARTS="published=0.1.1 from=0.1.0,0.1.0-rc.4.4" tests/next/start.sh ci/next-gate      a version that is out
 
 ## An upgrade under visitors (`upgrade.sh`, `upgrade.py`, `pages.mjs`)
 
