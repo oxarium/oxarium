@@ -153,7 +153,7 @@ class Added:
     def passwords(self):
         """Those in what it gives."""
         hidden = {v["name"] for v in self.now()["variables"] if v["text"] == DOTS}
-        given = self.me.call("POST", f"{self.path}/variables/reveal")["data"]
+        given = apps.confirmed(self.me, lambda: self.me.call("POST", f"{self.path}/variables/reveal"))["data"]
         found = [v["value"] if v["name"] in hidden else urllib.parse.urlsplit(v["value"]).password for v in given]
         return {one for one in found if one}
 

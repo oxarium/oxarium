@@ -208,16 +208,19 @@ def update(me, project, change=None):
     return deployed(me, me.call("POST", f"/v1/projects/{project['id']}/app/update", change or {})["deployment_id"])
 
 
-def remove(me, project):
-    """Wants a recent sign-in, and one app can take longer than that lasts."""
-    delete = lambda: me.call("DELETE", f"/v1/projects/{project['id']}", {"confirm_name": project["name"]})  # noqa: E731
+def confirmed(me, ask):
+    """What wants a recent sign-in: a run takes longer than one lasts."""
     try:
-        delete()
+        return ask()
     except RuntimeError as error:
         if "recent_sign_in_required" not in f"{error}":
             raise
-        me.call("POST", "/v1/auth/confirm", {"code": drive.totp(me.secret)})
-        delete()
+    me.call("POST", "/v1/auth/confirm", {"code": drive.totp(me.secret)})
+    return ask()
+
+
+def remove(me, project):
+    confirmed(me, lambda: me.call("DELETE", f"/v1/projects/{project['id']}", {"confirm_name": project["name"]}))
 
 
 # ---------------------------------------------------------------- what an app does on the machine
