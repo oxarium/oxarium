@@ -3,9 +3,9 @@
 work: the API side of apps.sh (README.md beside this file).
 
     apps.py account STATE.json                   the admin's second factor, which the server asks for before it creates anything
-    apps.py catalogue CHECKOUT OUT               the catalogue of a checkout of oxarium/apps, as its own workflow makes it, in
-                                                 the folder OUT. An app that the rules refuse, or whose image is not there,
-                                                 is not in it: OUT/left-out.jsonl says why
+    apps.py catalogue CHECKOUT OUT [APP…]        the catalogue of a checkout of oxarium/apps, as its own workflow makes it, in
+                                                 the folder OUT, or only these of its apps. One that the rules refuse, or
+                                                 whose image is not there, is not in it: OUT/left-out.jsonl says why
     apps.py shards CATALOG.json MACHINES [APP…]  the apps in as many groups, their downloads about equal: a matrix as JSON
     apps.py run STATE.json OUT.jsonl APP…        each app: checked, installed, opened, installed over itself, opened
                                                  again, watched for a while and deleted, before the next one comes; and
@@ -23,8 +23,11 @@ one that it brings. An app's passwords are made by the server and never printed;
 import concurrent.futures
 import contextlib
 import datetime
+import hashlib
 import html
 import http.cookiejar
+import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -88,11 +91,12 @@ class Page:
         jar = urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
         self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=drive.tls()), jar)
 
-    def open(self, url, form=None, timeout=30):
-        """(status, text) of the page; (0, why) while nothing answers."""
-        data = None if form is None else urllib.parse.urlencode(form).encode()
+    def open(self, url, form=None, timeout=30, **headers):
+        """(status, text) of the page; (0, why) while nothing answers. A form is what a person fills in, or a whole body."""
+        data = urllib.parse.urlencode(form).encode() if isinstance(form, dict) else form
+        headers = {"User-Agent": drive.BROWSER} | {name.replace("_", "-"): value for name, value in headers.items()}
         try:
-            with self.opener.open(urllib.request.Request(url, data=data, headers={"User-Agent": drive.BROWSER}), timeout=timeout) as r:
+            with self.opener.open(urllib.request.Request(url, data=data, headers=headers), timeout=timeout) as r:
                 return r.status, r.read(2_000_000).decode(errors="replace")
         except urllib.error.HTTPError as e:
             return e.code, e.read(20_000).decode(errors="replace")
@@ -117,11 +121,47 @@ def answers(url, seconds=ANSWER_S):
     raise RuntimeError(f"{url} does not answer within {seconds} s: {status} {' '.join(said.split())[:200]}")
 
 
+# Of each container: its programs, the ports that they listen on, and the last lines of what they write into files of their own.
+INSIDE = """
+import glob, json, os, time
+out = {}
+for folder in glob.glob("/sys/fs/cgroup/oxarium/i-*"):
+    said = []
+    try:
+        pids = open(folder + "/cgroup.procs").read().split()
+        root = f"/proc/{pids[0]}/"
+        of = lambda pid: open(f"/proc/{pid}/stat").read().rpartition(")")[2].split()
+        said.append("programs: " + ", ".join(f"{open(f'/proc/{p}/comm').read().strip()} {of(p)[0]} {of(p)[17]} threads" for p in pids[:12]))
+        rows = [line.split() for name in ("tcp", "tcp6") for line in open(root + "net/" + name).read().splitlines()[1:]]
+        said.append("listens on: " + (", ".join(sorted({str(int(r[1].rsplit(":")[-1], 16)) for r in rows if r[3] == "0A"})) or "nothing"))
+        for where, _, names in os.walk(root + "root/var/log"):
+            for path in (os.path.join(where, name) for name in names):
+                if not os.path.islink(path) and os.path.isfile(path) and os.path.getsize(path) and time.time() - os.path.getmtime(path) < 900:
+                    with open(path, "rb") as f:
+                        f.seek(max(0, os.path.getsize(path) - 6000))
+                        lines = f.read().decode("utf-8", "replace").splitlines()[-14:]
+                    said += [path.removeprefix(root + "root")] + ["  " + line[:400] for line in lines]
+    except (OSError, IndexError, ValueError) as error:
+        said.append(f"not readable: {error}")
+    out[os.path.basename(folder)] = said[:80]
+print(json.dumps(out))
+"""
+inside = {}  # what was seen last of an app that takes long
+
+
 def deployed(me, deployment, seconds=READY_S):
     """Seconds until the deployment runs."""
-    began = time.monotonic()
+    began = looked = time.monotonic()
+    inside.clear()
 
     def over():
+        nonlocal looked
+        if time.monotonic() - looked > 100:
+            looked = time.monotonic()
+            with contextlib.suppress(Exception):  # it is for whoever repairs the app, and no part of the test
+                seen = json.loads(drive.on_machine("python3", "-I", "-B", "-c", INSIDE))
+                inside.clear()
+                inside.update(seen)
         d = me.call("GET", f"/v1/deployments/{deployment}")
         if d["status"] in ("failed", "canceled", "superseded"):
             raise RuntimeError(f"deployment {d['status']}: {d.get('status_message')} {d.get('status_detail') or ''}".strip())
@@ -246,6 +286,9 @@ def last_words(me, project, lines=12):
         of = out.setdefault(one.get("service_name") or "?", [])
         if len(of) < lines:
             of.insert(0, one["line"][:300])
+    names = {i["id"]: s["service_name"] for s in me.call("GET", f"/v1/environments/{environment_of(me, project)}/services")["data"] for i in s["instances"]}
+    for folder, said in inside.items():
+        out[f"in {next((name for i, name in names.items() if folder.startswith(f'i-{i}-')), folder)}"] = said
     return out
 
 
@@ -367,9 +410,15 @@ def run(state_path, out_path, slugs):
             result["asked"] = questions(app)
             result |= install(me, workspace, {"slug": slug, "values": result["asked"]}, app["name"], projects)
             pages, ids = result["pages"], ids_of(me, projects[0])
+            if slug in MORE:
+                result["notes"] = [*result["notes"], MORE[slug](next(iter(pages)), ids[0])]
+            signed_in = signs_in(me, projects[0], slug, next(iter(pages)))
             # The same again over itself: new containers on the same disks and the same database.
             result["again_s"] = update(me, projects[0])
             result["pages_again"] = open_pages(me, projects[0])
+            if signed_in:
+                signs_in(me, projects[0], slug, next(iter(pages)), again=True)
+                result["notes"] = [*result["notes"], "signed in, closed without, its data there after the update"]
             result["took_mb"] = watched(me, projects[0])
             if ended := ended_for_memory(began):
                 raise RuntimeError(f"the kernel has ended {', '.join(ended)}: there was no memory left")
@@ -647,11 +696,31 @@ def after(state_path, out_path):
 # ---------------------------------------------------------------- the catalogue of a branch, groups and the report
 
 
-def catalogue(checkout, out):
+# Its own script, and a registry that has had enough questions is asked again a little later, for that image alone.
+PATIENT = """
+import sys, time
+sys.path.insert(0, "scripts")
+import catalog
+ask = catalog.resolve
+def patient(image):
+    for wait in (10, 30, 60, 120, None):
+        try:
+            return ask(image)
+        except OSError as error:
+            if wait is None or getattr(error, "code", 429) not in (429, 500, 502, 503, 504):
+                raise
+            print(f"{image}: {error}, once more in {wait} s", flush=True)
+            time.sleep(wait)
+catalog.resolve = patient
+catalog.main()
+"""
+
+
+def catalogue(checkout, out, *wanted):
     checkout, out, left_out = pathlib.Path(checkout), pathlib.Path(out), {}
 
-    def script(name, *rest):
-        return subprocess.run([sys.executable, "-B", f"scripts/{name}.py", *rest], cwd=checkout, capture_output=True, text=True)
+    def script(*command):
+        return subprocess.run([sys.executable, "-B", *command], cwd=checkout, capture_output=True, text=True)
 
     def leave_out(slug, why):
         left_out[slug] = " ".join(why.split())
@@ -659,20 +728,21 @@ def catalogue(checkout, out):
         print(f"left out: {slug}: {left_out[slug]}", flush=True)
 
     slugs = sorted(p.name for p in (checkout / "apps").iterdir() if p.is_dir())
+    if unknown := sorted(set(wanted) - set(slugs)):
+        sys.exit(f"not in the catalogue: {', '.join(unknown)}")
+    for slug in set(slugs) - set(wanted) if wanted else ():
+        shutil.rmtree(checkout / "apps" / slug)
+    slugs = sorted(wanted or slugs)
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        for slug, checked in zip(slugs, pool.map(lambda slug: script("check", slug), slugs)):
+        for slug, checked in zip(slugs, pool.map(lambda slug: script("scripts/check.py", slug), slugs)):
             if checked.returncode:
                 said = [one.strip() for one in checked.stdout.splitlines() if one.startswith("    ")]
                 leave_out(slug, "the rules refuse it: " + ("; ".join(said) or checked.stderr[-500:]))
-    for tries in range(4):
-        built = script("catalog")
+    for _ in range(3):
+        built = script("-c", PATIENT)
         print(built.stdout + built.stderr, end="", flush=True)
         if built.returncode == 0:
             break
-        # A registry is asked a second time before somebody hears that it has no such image.
-        if tries == 0:
-            time.sleep(20)
-            continue
         missing = dict(re.findall(r"(?m)^(\S+): (.+)$", built.stderr))
         for folder in [p for p in (checkout / "apps").iterdir() if p.is_dir()]:
             images = re.findall(r"""(?m)^\s*image:\s*["']?([^"'\s#]+)""", (folder / "docker-compose.yml").read_text())
@@ -716,6 +786,117 @@ def shards(catalog, machines, wanted):
     for_large = min(-(-len(large) // 4), max(1, machines // 3)) if large else 0
     groups = in_groups(small, max(1, machines - for_large), SMALL_MIB) + in_groups(large, for_large, LARGE_MIB)
     print(json.dumps([{"name": str(i + 1), **g} for i, g in enumerate(groups)]))
+
+
+UPLOAD_MB = 300  # more than the programs in between may keep of it
+KEEPS_MB = 100
+# On the machine, until /run/uploaded is there: by how many MiB each program's own memory grew, and how much less was left.
+GROWS = r"""
+import glob, json, os, re, time
+def now():
+    seen = {"the server": -int(re.search(r"MemAvailable: *(\d+)", open("/proc/meminfo").read())[1]) << 10}
+    for stat in glob.glob("/sys/fs/cgroup/oxarium/*/memory.stat") + glob.glob("/sys/fs/cgroup/system.slice/*.service/memory.stat"):
+        try:
+            seen[stat.split("/")[-2]] = int(re.search(r"(?m)^anon (\d+)", open(stat).read())[1])
+        except OSError:
+            pass
+    return seen
+first = most = now()
+while not os.path.exists("/run/uploaded"):
+    time.sleep(0.1)
+    most = most | {name: max(bytes, most.get(name, bytes)) for name, bytes in now().items()}
+os.remove("/run/uploaded")
+print(json.dumps({name: (bytes - first.get(name, 0)) >> 20 for name, bytes in most.items()}))
+"""
+
+
+class LargeFile:
+    """A form with a large file in it, made while it is sent."""
+
+    def __init__(self, fields, name, megabytes):
+        mark, self.megabytes, self.digest = "a-form-with-a-large-file", megabytes, hashlib.sha256()
+        parts = "".join(f'--{mark}\r\nContent-Disposition: form-data; name="{field}"\r\n\r\n{value}\r\n' for field, value in fields.items())
+        file = f'--{mark}\r\nContent-Disposition: form-data; name="0"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'
+        self.before, self.after = (parts + file).encode(), f"\r\n--{mark}--\r\n".encode()
+        self.headers = {
+            "Content_Type": f"multipart/form-data; boundary={mark}",
+            "Content_Length": str(len(self.before) + megabytes * 1_000_000 + len(self.after)),
+        }
+
+    def __iter__(self):
+        yield self.before
+        for _ in range(self.megabytes):
+            piece = os.urandom(1_000_000)
+            self.digest.update(piece)
+            yield piece
+        yield self.after
+
+
+def audiobookshelf(url, containers):
+    """Its first visitor makes the account and a library, and sends a book of 300 MB: it lies on the disk as it was sent, and
+    no program on the way has kept it in its memory."""
+    page, name = Page(), "a-long-book.m4b"
+
+    def ask(path, form, **more):
+        status, said = page.open(url.rstrip("/") + path, form, **more)
+        if status != 200:
+            raise RuntimeError(f"{path} answers {status}: {said[:300]}")
+        return said
+
+    ask("/init", {"newRoot[username]": "reader", "newRoot[password]": "a-long-password-0815"})
+    token = json.loads(ask("/login", {"username": "reader", "password": "a-long-password-0815"}))["user"]["accessToken"]
+    library = json.loads(ask("/api/libraries", {"name": "Books", "folders[0][fullPath]": "/audiobooks"}, Authorization=f"Bearer {token}"))
+    file = LargeFile({"title": "A long book", "library": library["id"], "folder": library["folders"][0]["id"]}, name, UPLOAD_MB)
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        watched = pool.submit(drive.on_machine, "python3", "-c", GROWS, timeout=900)
+        time.sleep(3)
+        began = time.monotonic()
+        try:
+            ask("/api/upload", file, timeout=600, Authorization=f"Bearer {token}", **file.headers)
+        finally:
+            took = time.monotonic() - began
+            drive.on_machine("touch", "/run/uploaded")
+        grew = json.loads(watched.result())
+    there = drive.on_machine("find", "/var/lib/oxarium-node/volumes", "-name", name, "-type", "f", "-exec", "sha256sum", "{}", "+", timeout=300)
+    if there.split()[:1] != [file.digest.hexdigest()]:
+        raise RuntimeError(f"the file of {UPLOAD_MB} MB did not arrive as it was sent: {there or 'it is not there'}")
+    others = {name: mib for name, mib in grew.items() if not any(id in name for id in containers)}
+    print("     while it was sent, by MiB: " + ", ".join(f"{name} {mib:+}" for name, mib in sorted(grew.items(), key=lambda g: -g[1]) if mib), flush=True)
+    app = sum(grew.values()) - sum(others.values())
+    if (most := max(others.pop("the server") - app, *others.values())) > KEEPS_MB:
+        raise RuntimeError(f"{most} MiB of memory went for a file of {UPLOAD_MB} MB that was only passed on: {json.dumps(grew)}")
+    return f"took a file of {UPLOAD_MB} MB in {took:.0f} s, memory of the server {grew['the server']:+} MiB"
+
+
+# Apps that are asked for more than their page, before they get new containers.
+MORE = {"audiobookshelf": audiobookshelf}
+
+
+def signs_in(me, project, slug, url, again=False):
+    """Signs in as a person does with what the store shows after the install, and looks that nothing opens without that
+    (signin.py). What it leaves in the app has to be there after an update. False: it does not know this app."""
+    # The checker trusts what the system trusts.
+    os.environ["SSL_CERT_FILE"] = os.environ["CA"]
+    spec = importlib.util.spec_from_file_location("signin", os.path.join(os.path.dirname(os.path.abspath(__file__)), "signin.py"))
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+    known = getattr(checker, slug.replace("-", "_"), None)
+    if known is None or getattr(known, "__code__", None) is None or known.__code__.co_varnames[:1] != ("me",):
+        return False
+    login = me.call("GET", f"/v1/projects/{project['id']}/app")["login"] or {}
+    checker.again, checker.BASE, said = again, url.rstrip("/"), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(said):
+            known((login.get("user") or "", login.get("password") or ""))
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - it says what it saw until then
+        checker.bad.append(f"{type(error).__name__} {error}")
+    if checker.bad:
+        lines = "\n".join(f"     {one[:300]}" for one in said.getvalue().splitlines()[-30:])
+        for secret in filter(None, (login.get("password"),)):
+            lines = lines.replace(secret, "(the password)")
+        print(lines, flush=True)
+        raise RuntimeError(f"the sign-in{' after the update' if again else ''}: {'; '.join(checker.bad)}"[:600])
+    return True
 
 
 def line(r):
