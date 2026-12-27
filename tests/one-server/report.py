@@ -216,6 +216,11 @@ def started_anew(samples, before, after):
     return said
 
 
+def origin(repo, part):
+    """Where a part comes from: its dry run, or the page of the release that it is taken from."""
+    return part.get("run") or f"https://github.com/oxarium/{repo}/releases/tag/v{part['published']}"
+
+
 def main():
     work = sys.argv[1]
     samples = load_lines(os.path.join(work, "pss.jsonl"))
@@ -466,9 +471,10 @@ def main():
     lines += connections(named(phases))
     lines += [
         "",
-        "Parts (release dry runs on `main` unless a branch is named): "
+        "Parts (release dry runs on `main` unless a branch is named, or the release that a part keeps): "
         + ", ".join(
-            f"[{r} {v['commit'][:7]}]({v['run']})" + ("" if v.get("branch", "main") == "main" else f" (`{v['branch']}`)")
+            f"[{r} {v['commit'][:7]}]({origin(r, v)})"
+            + ("" if v.get("branch", "main") == "main" else f" (`{v['branch']}`)")
             for r, v in result["parts"].items()
             if "commit" in v
         ),
