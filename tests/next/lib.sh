@@ -65,6 +65,8 @@ while_visited() { # name, command…
   sleep 5
   py processes > "next/processes-$name.json"
   "$@" > "next/$name.log" 2>&1 || ok=false
+  # A step of the installer that does not work, and that the rest can do without, is a warning: the command ends well.
+  ! grep -F WARNING "next/$name.log" || ok=false
   tail -n 15 "next/$name.log"
   result "it ends as it should: $name" "$ok" "$(jq -nc --rawfile log "next/$name.log" '{said: ($log | split("\n") | map(select(. != "")) | .[-3:])}')"
   py settled "$results" "$name" "next/processes-$name.json"

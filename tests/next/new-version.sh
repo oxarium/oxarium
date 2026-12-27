@@ -58,6 +58,7 @@ unit_says() { # words of the installer
   vm 'sudo journalctl --no-pager -o cat -u oxarium-upgrade.service' > next/oxarium-upgrade.txt
   grep -qF "$1" next/oxarium-upgrade.txt
 }
+warned_of_nothing() { ! grep -F WARNING next/oxarium-upgrade.txt; }   # since unit_says
 seen() { # what, version
   local facts='{"wrong": "the browser wrote nothing down"}'
   [ ! -s "next/click-$2.json" ] || facts=$(cat "next/click-$2.json")
@@ -112,6 +113,7 @@ seen "one click in the console, and its page shows $good by itself" "$good"
 check "$good runs" runs "$good"
 py open state.json "$results" "after the click"
 check "the unit's journal has the installer's words" unit_says "release $good is running ($version kept for rollback)"
+check "and no warning among them" warned_of_nothing
 check "nothing of the question is left, and the unit has ended well" \
   vm 'sudo sh -c "[ ! -e /run/oxarium-backend/upgrade ] && [ ! -e /run/oxarium-upgrade/state ]" && [ "$(systemctl show -P Result oxarium-upgrade.service)" = success ]'
 check "the audit log has who asked for it" \

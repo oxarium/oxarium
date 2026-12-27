@@ -17,6 +17,7 @@ A published release is installed by the line of its page, with a site that write
 
 - a visitor asks for every page in turn, four times a second on new connections and four times on kept ones, while the installer
   works and until the agent has replaced what it replaces. No request may go wrong;
+- the installer ends well and warns of nothing: a step that it can do without is a warning when it does not work;
 - containerd is started once at the most, and the site and its database are the same processes as before;
 - the owner stays signed in, and what is in the database is the same;
 - a walk through the console in Chrome, by its links. An answer of 500 is always wrong, a refused call or a mistake of the page

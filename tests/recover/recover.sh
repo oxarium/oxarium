@@ -356,6 +356,8 @@ systemctl list-unit-files --no-legend 'oxarium*' | awk '{print "unit " $1 " " $2
 ss -Hltn | awk '$4 !~ /:(8444|7433)$/ {print "listens " $4}' | sort -u
 VIEW
 }
+# A step of the installer that does not work, and that the rest can do without, is a warning: the command ends well.
+no_warning() { ! grep -F WARNING "$out/$1.log"; }
 # As it is after the upgrade, without what is new to a release from before 0.1.1: the units that wait for a click in the
 # console (tests/next/new-version.sh looks at those).
 machine_after() {
@@ -405,6 +407,7 @@ upgrade() {
   fi
   result "upgrade $FROM_VERSION -> this build" true "$(jq -c --argjson s "$upgrade_s" '{seconds: $s, probes: .}' "$out/probe.json")"
   tail -n 15 "$out/upgrade.log"
+  check "the installer warns of nothing: the upgrade" no_warning upgrade
 
   key=$(vm 'sudo stat -c "%a %U:%G" /etc/oxarium/recovery.key 2>/dev/null' || true)
   check "the server has its recovery key (root, 0600)" [ "$key" = "600 root:root" ]
@@ -603,6 +606,7 @@ restore() { # what, name of its files, new names (true/false), oxarium-install's
     exit 1
   fi
   tail -n 15 "$out/restore-$name.log"
+  check "the installer warns of nothing: $what" no_warning "restore-$name"
   wait "$first" && ok=true || ok=false
   result "$what" "$ok" "$(jq -c --argjson s "$restore_s" '{restore_s: $s} + .' "$out/first-$name.json" 2>/dev/null || echo '{}')"
   SSH_KEY="$work/b/key" SSH_PORT=2223 py restored state.json "$out/restored-$name.json" && ok=true || ok=false
