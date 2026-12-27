@@ -1,0 +1,55 @@
+# What fits into a container with little memory, and what it takes beside its limit, on a server with 1 or 4 GB:
+# the end of the branch's name says which.
+name: try
+
+on:
+  push:
+    branches: ["try/what-fits-*"]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  look:
+    name: What fits (${{ github.ref_name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      DOMAIN: one-server.test
+      CONSOLE: console.one-server.test
+      ADMIN_EMAIL: owner@one-server.test
+      MAIL_DIR: /run/oxarium-backend/mail
+      MEMORY_MB: ${{ endsWith(github.ref, '-1024') && '1024' || '4096' }}
+      CPUS: ${{ endsWith(github.ref, '-1024') && '1' || '2' }}
+      LIMITS: ${{ endsWith(github.ref, '-1024') && '128 192' || '128 160 192 256 384 512 1024' }}
+      DISK_GB: "40"
+      DISK_CACHE: none
+      SCAN_NET: "1"
+      OS: debian13
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: echo "WORK=$RUNNER_TEMP/one-server" >> "$GITHUB_ENV"
+      - name: Boot the machine
+        run: tests/one-server/vm.sh "$WORK"
+      - name: Gather the parts from the release dry runs
+        env:
+          RUN_BACKEND: "52162943581"
+          RUN_NODE: "52161452129"
+          RUN_ROUTER: "52035288004"
+          RUN_HTTP_ROUTER: "52142490920"
+          RUN_DASHBOARD: "52162378949"
+          RUN_CLI: none
+        run: tests/one-server/parts.sh "$WORK"
+      - name: Install Oxarium
+        run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
+      - name: What fits
+        run: tests/apps/apps.sh "$WORK" "$GITHUB_WORKSPACE" what-fits
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with: { name: "what-fits-${{ env.MEMORY_MB }}", path: "${{ env.WORK }}/apps/what-fits.json", retention-days: 7, if-no-files-found: ignore }
