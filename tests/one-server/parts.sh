@@ -2,12 +2,14 @@
 # Gathers the parts of one release from the `release` workflows of the component repositories,
 # run by hand (workflow_dispatch) on their main branch, or on a `ci/` branch when its run id is
 # given (the report then names the branch). Those dry runs publish nothing: they keep the
-# binaries and the console as workflow artifacts. The three images a tag would push to GHCR
+# binaries and the console as workflow artifacts. The images a tag would push to GHCR
 # are built here from the same bytes:
 # - router and http-router: the last stage of the repository's own Dockerfile at the dry run's
 #   commit (`FROM scratch` and the binary), with the dry run's binary in place of the build stage;
 # - oxa-data (the Data API): the same from the backend's data/Dockerfile, when its dry run has it;
-# - postgres: node's images/postgres at the node dry run's commit.
+# - postgres: node's images/postgres at the node dry run's commit;
+# - builder and static (builds from Git): the node's dry run keeps the two images themselves, since 0.2. Here the builder
+#   also learns that this registry speaks plain HTTP.
 # They go to a registry on the runner's loopback, which the machine reaches as 10.0.2.2:5000.
 # A router or an `oxa` that keeps the release it had (a line of release/components/RELEASE_VERSION, by which the release
 # workflow takes it) is that published one, the routers by their own digest from GHCR: the server gets what people get, and an
@@ -169,6 +171,12 @@ if [ "${#found[@]}" -eq 1 ]; then
   fi
   docker build -q -t one-server/oxa-data "$dir" >/dev/null
 fi
+if [ -f parts/node/oxarium-builder/image.tar ]; then
+  for name in builder static; do docker load -q -i "parts/node/oxarium-$name/image.tar"; done
+  docker tag oxarium-static:1 one-server/static
+  docker build -q -t one-server/builder - >/dev/null <<<'FROM oxarium-builder:1
+ENV OXARIUM_BUILD_HTTP_REGISTRIES=10.0.2.2:5000'
+fi
 git clone -q --filter=blob:none --no-checkout https://github.com/oxarium/node.git images/node-src
 git -C images/node-src checkout -q "$(commit node)"
 docker buildx build -q --platform linux/amd64 --load -t one-server/postgres images/node-src/images/postgres >/dev/null
@@ -185,8 +193,15 @@ if [ -d images/oxa-data ]; then
   DATA=$(image oxa-data)
   data=(--data-image "$DATA")
 fi
+builds=()
+if [ -f parts/node/oxarium-builder/image.tar ]; then
+  BUILDER=$(image builder)
+  STATIC=$(image static)
+  builds=(--builder-image "$BUILDER" --static-image "$STATIC")
+fi
 printf 'router %s\nhttp-router %s\npostgres %s\n' "$ROUTER" "$HTTP_ROUTER" "$POSTGRES" | tee images.txt
 [ "${#data[@]}" -eq 0 ] || echo "oxa-data $DATA" | tee -a images.txt
+[ "${#builds[@]}" -eq 0 ] || printf 'builder %s\nstatic %s\n' "$BUILDER" "$STATIC" | tee -a images.txt
 
 # The console, the agent's containerd and the release, packed by the release workflow's own script
 # (release/package.sh): the package, install.sh and SHA256SUMS in dist/, served to the machine as
@@ -202,7 +217,7 @@ mapfile -t found < <(compgen -G 'parts/backend/*/oxa-analytics-*-linux-amd64' ||
   --backend "$(one 'parts/backend/oxarium-backend-linux-amd64/oxarium-backend-*-linux-amd64')" \
   --node "$(one 'parts/node/oxarium-node-linux-amd64/oxarium-node-*-linux-amd64')" \
   --dashboard parts/dashboard/out \
-  --router-image "$ROUTER" --http-router-image "$HTTP_ROUTER" --postgres-image "$POSTGRES" "${data[@]}" \
+  --router-image "$ROUTER" --http-router-image "$HTTP_ROUTER" --postgres-image "$POSTGRES" "${data[@]}" "${builds[@]}" \
   --containerd "$(one 'parts/node/containerd-linux-amd64/containerd')" "${analytics[@]}"
 ls -l dist
 jq . parts.json
