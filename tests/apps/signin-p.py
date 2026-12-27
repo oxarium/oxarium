@@ -63,7 +63,7 @@ def bearer(token):
 import html, re  # noqa: E402
 
 AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
-MAIL, SECRET = "someone@example.com", "Kept-Password-2026"  # the first visitor
+MAIL, SECRET = "someone@example.com", "Kept-And-Long-2026"  # the first visitor; Ghost takes nothing with "password" in it
 
 
 def site():
