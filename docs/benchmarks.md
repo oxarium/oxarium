@@ -194,17 +194,26 @@ with its certificate, here from a test CA instead of Let's Encrypt.
 
 ## Changes without interruption
 
-Clients went on while the platform changed: a signed-in user asked for their account again and again, others opened the app and the console and signed in.
+To v0.1.0, on one server with 2 GB. All the while, an app on it was opened eight times a second, every other time on a new
+connection:
 
 | Change | Requests | Failed |
 | --- | ---: | ---: |
-| [`sh install.sh upgrade`](https://github.com/oxarium/oxarium/actions/runs/51790999629) from v0.1.0-rc.3.1, two servers | 19,951 | 1 |
-| [`oxarium-install domain`](https://github.com/oxarium/oxarium/actions/runs/51790996315): from the server's address to a domain | 5,591 | 0 |
-| `oxarium-install rollback`, the console's health page every 100 ms | 77 | 0 |
-| Postgres router replaced, a new database connection every 100 ms | 573 | 0 |
+| [`sh install.sh upgrade` from v0.1.0-rc.4.4](https://github.com/oxarium/oxarium/actions/runs/52044915956) | 354 | 0 |
+| [`oxarium-install rollback` to v0.1.0-rc.4.4](https://github.com/oxarium/oxarium/actions/runs/52044915956) | 370 | 0 |
+| [and forward again](https://github.com/oxarium/oxarium/actions/runs/52044915956) | 364 | 0 |
+| [`sh install.sh upgrade` from v0.1.0-rc.4.3](https://github.com/oxarium/oxarium/actions/runs/52044934362) | 356 | 0 |
+| [`sh install.sh upgrade` from v0.1.0-rc.4.2](https://github.com/oxarium/oxarium/actions/runs/52044934362) | 352 | 0 |
+| [`sh install.sh upgrade` from v0.1.0-rc.4.1](https://github.com/oxarium/oxarium/actions/runs/52044934362) | 364 | 0 |
 
-The failed one was on a connection that the HTTP router of v0.1.0-rc.3.1 closed as it stopped, before it had read the request. The router of v0.1.0-rc.4
-answers such a request first.
+The slowest of these answers took 60 ms.
+
+Measured with v0.1.0-rc.4:
+
+| Change | Requests | Failed |
+| --- | ---: | ---: |
+| [`oxarium-install domain`](https://github.com/oxarium/oxarium/actions/runs/51790996315): from the server's address to a domain | 5,591 | 0 |
+| Postgres router replaced, a new database connection every 100 ms | 573 | 0 |
 
 The control plane's listening sockets belong to systemd: during a restart, new connections wait in the kernel's queue. The node agent restarts
 without touching running apps, databases or routers. A new version of a router starts beside the old one, on the same port.
