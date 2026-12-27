@@ -70,6 +70,13 @@ services:
 """
 
 
+# Only builds have this weight.
+IDLE = (
+    "while sleep 0.2; do for f in /sys/fs/cgroup/oxarium/*/cpu.weight; do "
+    "[ \"$(cat $f 2>/dev/null)\" = 10 ] && echo 1 > $(dirname $f)/cpu.idle && echo marked $f; done; done"
+)
+
+
 class Visitors(threading.Thread):
     """So many a second, each of them when it is time. Noted are when, how long it waited, and whether there was an answer."""
 
@@ -153,8 +160,12 @@ def measure(state_path, out_path, details_path, *millis):
     drive.wait("builds from Git", lambda: "git" in me.call("GET", "/v1/meta")["features"], 300, 2)
     parts = []
     for limit in millis or ("0",):
-        if limit != "0" or parts:
-            told({"BUILD_CPU_MILLIS": "" if limit == "0" else limit}, there)
+        # 1: whatever a build may use, it uses only what nobody else wants at that moment.
+        on_server("systemctl stop idle-builds 2>/dev/null; true")
+        if limit == "1":
+            on_server("systemd-run --quiet --collect --unit=idle-builds sh -c '" + IDLE + "'")
+        elif limit != "0":
+            told({"BUILD_CPU_MILLIS": limit}, there)
         project = me.call("POST", f"/v1/workspaces/{workspace}/projects", {"name": f"From Git {limit}"})
         me.call("POST", f"/v1/projects/{project['id']}/services", {"name": "web", "kind": "web"})
         me.call("PUT", f"/v1/projects/{project['id']}/repository", {"provider": "git", "url": REPOSITORY, "production_branch": BRANCH})
@@ -182,6 +193,8 @@ def measure(state_path, out_path, details_path, *millis):
             time.sleep(10)
         for visitor in visitors:
             visitor.away()
+        marked = on_server("journalctl --no-pager -o cat -u idle-builds | grep -c marked || true").strip()
+        print(f"{limit}: {marked} builds were marked until now", flush=True)
         samples = [json.loads(line) for line in drive.on_machine("cat", WATCHED, timeout=120).splitlines() if line.endswith("}")]
         kernel = drive.on_machine("journalctl", "--no-pager", "-k", "-o", "short-unix", timeout=60).splitlines()
         ended = [(float(line.split()[0]), whose(line)) for line in kernel if "oom-kill:" in line and "task_memcg=" in line]
