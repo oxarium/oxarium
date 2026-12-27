@@ -12,6 +12,9 @@ may come from (`from`, the first one goes the whole way), and the version that t
     PARTS="backend=… from=0.1.0-rc.4.1 version=…" tests/next/start.sh ci/next-gate upgrade
     PARTS="published=0.1.1 from=0.1.0,0.1.0-rc.4.4" tests/next/start.sh ci/next-gate      a version that is out
 
+A router or an `oxa` that keeps the release it had, by a line of `release/components/<version>`, is that published one in every
+gate that knows the version (`tests/one-server/parts.sh`), whatever run the line here names.
+
 ## An upgrade under visitors (`upgrade.sh`, `upgrade.py`, `pages.mjs`)
 
 A published release is installed by the line of its page, with a site that writes into its database. From then on:
