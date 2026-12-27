@@ -292,6 +292,20 @@ def last_words(me, project, lines=12):
     return out
 
 
+def all_words(me, project, path, pages=40):
+    """Everything its services have said, the oldest first: an app that starts again and again has its first error there."""
+    where = f"/v1/environments/{environment_of(me, project)}/logs?direction=forward&limit=1000"
+    more = ""
+    with open(path, "a") as f:
+        for _ in range(pages):
+            page = me.call("GET", where + more)
+            for one in page["data"]:
+                f.write(f"{one['ts']} {one.get('service_name') or '?'} | {one['line']}\n")
+            if not page["next_cursor"]:
+                break
+            more = f"&cursor={urllib.parse.quote(page['next_cursor'], safe='')}"
+
+
 def ids_of(me, project):
     """What its containers and its disks are called on the machine."""
     services = me.call("GET", f"/v1/environments/{environment_of(me, project)}/services")["data"]
@@ -430,6 +444,10 @@ def run(state_path, out_path, slugs):
             if not result["ok"]:
                 with contextlib.suppress(Exception):
                     result["last_words"] = last_words(me, project)
+                try:
+                    all_words(me, project, pathlib.Path(out_path).with_name(f"{slug}.log"))
+                except Exception as error:  # noqa: BLE001
+                    print(f"{slug}: its log could not be kept: {error}", flush=True)
             with contextlib.suppress(Exception):  # whatever became of it, it is deleted
                 now = ids_of(me, project)
                 ids = (ids[0] | now[0], ids[1] | now[1])
