@@ -44,8 +44,10 @@ edge only (with the installer's own CA; nothing is fetched without checking the 
                                  signed-in people (row level security, own rows only) and a function
   drive.py asleep STATE.json     for supabase.mjs: the app and its database sleep after a minute from
                                  here on; ends when they do
-  drive.py code ADDRESS SINCE    for supabase.mjs: the code of the newest mail to ADDRESS written after
-                                 SINCE (epoch milliseconds), or nothing
+  drive.py passkeys STATE.json   for hosted.mjs: the owner allows passkeys on the sign-in pages; prints `on`,
+                                 or why the server has none
+  drive.py code ADDRESS SINCE    for supabase.mjs and hosted.mjs: the code of the newest mail to ADDRESS written
+                                 after SINCE (epoch milliseconds), or nothing
 
 env: DOMAIN, CONSOLE (the console's host; console.DOMAIN unless set), ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA (the installer's ca.pem), APP_IMAGE
 (the web app as 10.0.2.2:5000/...@sha256:...), SSH_KEY (the machine's throwaway key), MAIL_DIR
@@ -188,6 +190,11 @@ def make_site(owner, workspace, name):
     return project, env, database
 
 
+# End-user sign-in for the workspace's apps: open sign-up, an emailed code; the comparisons (speed.py) also
+# sign in with a password.
+SIGN_IN = {"enabled": True, "signup": "open", "methods": {"email_code": True, "password": True}}
+
+
 def setup(state_path):
     email = os.environ["ADMIN_EMAIL"]
     password = open(os.environ["ADMIN_PASSWORD_FILE"]).read().strip()
@@ -205,13 +212,7 @@ def setup(state_path):
 
     project, env, database = make_site(owner, workspace, "Site")
     owner.call("PATCH", f"/v1/projects/{project['id']}/analytics/settings", {"enabled": True})
-    # End-user sign-in for the workspace's apps: open sign-up, an emailed code; the comparisons
-    # (speed.py) also sign in with a password.
-    owner.call(
-        "PUT",
-        f"/v1/workspaces/{workspace}/auth",
-        {"enabled": True, "signup": "open", "methods": {"email_code": True, "password": True}},
-    )
+    owner.call("PUT", f"/v1/workspaces/{workspace}/auth", SIGN_IN)
     wait(
         "sign-in",
         lambda: owner.call("GET", f"/v1/workspaces/{workspace}/auth")["state"] == "ready",
@@ -649,10 +650,17 @@ def visitor(state_path):
             fn()
             done.append(name)
         except Exception as error:  # noqa: BLE001 - reported below
-            failed.append(f"{name}: {type(error).__name__} {getattr(error, 'code', '')}".strip())
+            failed.append(f"{name}: " + (f"HTTP {error.code}" if hasattr(error, "code") else f"{error}"[:300]))
 
     step("end user with a password", lambda: end_user_with_password(auth))
+    step("the Data API switched on", lambda: data_api(state_path, True))
+    step("end user with rows", lambda: end_user_with_rows(auth))
     step("admin in the console", lambda: admin_in_console(state))
+    owner = owner_of(state)
+    services = owner.call("GET", f"/v1/environments/{state['environment']}/services")["data"]
+    ids = {**state, "web": next(s["service_id"] for s in services if s["service_name"] == "web")}
+    for page in CONSOLE_PAGES:
+        step(page, lambda page=page: owner.call("GET", page.format(**ids)))
     print(json.dumps({"phase": "visitor", "done": done, "failed": failed}))
     for line in failed:
         print(f"::warning::visitor step failed: {line}")
@@ -672,6 +680,59 @@ def end_user_with_password(auth):
     session = auth("/auth/v1/token?grant_type=refresh_token", {"refresh_token": session["refresh_token"]})
     auth("/auth/v1/user", bearer=session["access_token"], method="GET")
     auth("/auth/v1/logout", {}, bearer=session["access_token"])
+
+
+def end_user_with_rows(auth):
+    """Someone who is signed in writes and reads a row over the Data API, and signs in again: with a new
+    password, and with a code by mail."""
+    import secrets
+
+    email, password = f"rows-visitor@{DOMAIN}", secrets.token_urlsafe(24)
+    asked = mailed_since()
+    signed_up = auth("/auth/v1/signup", {"email": email, "password": password})
+    if not signed_up.get("access_token"):
+        code = wait("sign-up code", lambda: newest_code(email, asked), seconds=60, every=1)
+        signed_up = auth("/auth/v1/verify", {"email": email, "token": code, "type": "signup"})
+    token = signed_up["access_token"]
+
+    # "On" is the database's; the Data API's own process starts with the first project that has it on.
+    def written():
+        try:
+            auth("/rest/v1/tasks", {"title": "a row"}, bearer=token)
+            return True
+        except urllib.error.HTTPError as error:
+            if error.code != 503:
+                raise
+            return False
+
+    wait("the Data API's first answer", written, seconds=60, every=1)
+    auth("/rest/v1/tasks?select=title", bearer=token, method="GET")
+    password = secrets.token_urlsafe(24)
+    auth("/auth/v1/user", {"password": password, "data": {"name": "Rows"}}, bearer=token, method="PUT")
+    auth("/auth/v1/logout?scope=global", {}, bearer=token)
+    auth("/auth/v1/settings", method="GET")
+    session = auth("/auth/v1/token?grant_type=password", {"email": email, "password": password})
+    auth("/auth/v1/logout", {}, bearer=session["access_token"])
+    time.sleep(60)  # one mail a minute to an address
+    asked = mailed_since()
+    auth("/auth/v1/otp", {"email": email})
+    code = wait("code by mail", lambda: newest_code(email, asked), seconds=60, every=1)
+    auth("/auth/v1/verify", {"email": email, "token": code, "type": "email"})
+
+
+# What the console asks for when its pages open; the names in braces are the site's.
+CONSOLE_PAGES = (
+    "/v1/me", "/v1/me/sessions", "/v1/workspaces", "/v1/status", "/v1/compute/sizes",
+    *(f"/v1/projects/{{project}}{page}" for page in (
+        "", "/summary", "/services", "/databases", "/auth", "/users", "/attributes", "/data-api",
+        "/data-api/objects?environment_id={environment}", "/data-api/advice?environment_id={environment}",
+        "/billing", "/products", "/payments", "/subscriptions", "/registry-credentials")),
+    *(f"/v1/environments/{{environment}}{page}" for page in ("/services", "/domains", "/variables", "/logs", "/webhooks")),
+    *(f"/v1/databases/{{database}}{page}" for page in (
+        "", "/backups", "/metrics", "/schema", "/sessions", "/migrations", "/extensions")),
+    "/v1/services/{web}/metrics?environment_id={environment}", "/v1/instance/settings", "/v1/instance/backups",
+    *(f"/v1/admin/{page}" for page in ("overview", "nodes", "databases", "workloads", "audit")),
+)
 
 
 def admin_in_console(state):
@@ -772,6 +833,13 @@ def asleep(state_path):
     )
 
 
+def passkeys(state_path):
+    state = json.load(open(state_path))
+    auth = {**SIGN_IN, "methods": {**SIGN_IN["methods"], "passkey": True}}
+    said = owner_of(state).call("PUT", f"/v1/workspaces/{state['workspace']}/auth", auth, expect=(200, 422))
+    print(" ".join(error["code"] for error in said.get("errors", [])) or "on")
+
+
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "setup":
         setup(sys.argv[2])
@@ -789,6 +857,8 @@ def main():
         data_api(sys.argv[2], sys.argv[3] == "on")
     elif len(sys.argv) == 3 and sys.argv[1] == "asleep":
         asleep(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "passkeys":
+        passkeys(sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == "code":
         print(newest_code(sys.argv[2], int(sys.argv[3])) or "")
     else:

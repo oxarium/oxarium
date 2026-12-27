@@ -2,10 +2,15 @@
 # After the install (tests/one-server/gate.sh): apps of the catalogue on the server, as a person installs them (apps.py).
 #
 #   tests/apps/apps.sh WORKDIR REPO_ROOT APP…       each of them alone, one after the other
+#   tests/apps/apps.sh WORKDIR REPO_ROOT store      the store in Chrome: one click, and a file that is pasted (store.mjs)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT together   what stays on one server at the same time, over a restart of it
+#   tests/apps/apps.sh WORKDIR REPO_ROOT backups [database]
+#                                                   backups of an app's disks, and of its database, while the server is nearly
+#                                                   full (backups.py)
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR
 #
-# The machine loads the images from the registries that the compose files name, as any server does.
+# The machine loads the images from the registries that the compose files name, as any server does. With a
+# WORKDIR/catalogue/catalog.tar.gz it installs from that catalogue, and otherwise from the one that it brings.
 set -euo pipefail
 work=${1:?usage: apps.sh WORKDIR REPO_ROOT APP…}
 repo=${2:?usage: apps.sh WORKDIR REPO_ROOT APP…}
@@ -20,12 +25,38 @@ vm() { ssh "${ssh_opts[@]}" debian@127.0.0.1 "$@"; }
 EDGE=$("$gate/card.sh" "$work")
 export EDGE CA="$work/ca.pem" SSH_KEY="$work/key" ADMIN_PASSWORD_FILE="$work/admin-password"
 mkdir -p apps
+if [ -f catalogue/catalog.tar.gz ]; then
+  export CATALOGUE="$work/catalogue/catalog.tar.gz"
+  if [ ! -f catalogue.log ]; then
+    # Served here, as GitHub serves the published one. The console asks now, and not a day after its own was made.
+    python3 -I -B -m http.server 8099 --bind 127.0.0.1 --directory catalogue > catalogue.log 2>&1 &
+    vm 'sudo sh -eus' <<'ASK'
+if grep -q '^OUTBOUND_ALLOW_HOSTS=' /etc/oxarium/backend.env; then echo "the console calls another host already" >&2; exit 1; fi
+printf 'APPS_CATALOG_URL=http://10.0.2.2:8099/catalog.tar.gz\nOUTBOUND_ALLOW_HOSTS=10.0.2.2:8099\n' >> /etc/oxarium/backend.env
+cd / && sudo -u postgres psql -XqAt -v ON_ERROR_STOP=1 -d oxarium -c \
+  'INSERT INTO app_catalogue (ask_at) VALUES (now()) ON CONFLICT (singleton) DO UPDATE SET ask_at = now()' </dev/null
+systemctl restart oxarium-backend </dev/null
+ASK
+    host=${CONSOLE:-console.$DOMAIN}
+    for _ in $(seq 1 60); do
+      ! curl -fsS --cacert ca.pem --resolve "$host:443:$EDGE" "https://$host/healthz" >/dev/null 2>&1 || break
+      sleep 2
+    done
+  fi
+fi
 [ -f state.json ] || python3 -I -B "$here/apps.py" account state.json
 
-# Memory available on the machine, once a second (KiB): gate.sh's script for the install, once more.
-vm "sudo systemd-run --quiet --unit one-server-available sh -c 'exec /root/one-server/install-mem.sh > /root/one-server/available.txt'"
+# Memory available on the machine, once a second (KiB): gate.sh's script for the install, once more. The store and the
+# five apps have the same machine one after the other.
+vm "sudo systemctl stop one-server-available 2>/dev/null; sudo systemctl reset-failed one-server-available 2>/dev/null
+  sudo systemd-run --quiet --unit one-server-available sh -c 'exec /root/one-server/install-mem.sh > /root/one-server/available.txt'"
 status=0
-if [ "$*" = together ]; then
+if [ "$*" = store ]; then
+  # playwright-core: the version of the dashboard's own browser tests; it drives the Chrome that the runner has.
+  [ -d browser/node_modules/playwright-core ] ||
+    npm install --prefix browser --no-save --no-audit --no-fund --ignore-scripts --loglevel=error playwright-core@1.66.0 >/dev/null
+  BROWSER_DIR="$work/browser" node "$here/store.mjs" state.json apps/results.jsonl apps/store || status=1
+elif [ "$*" = together ]; then
   python3 -I -B "$here/apps.py" together state.json apps/results.jsonl || status=1
   boot=$(vm 'cat /proc/sys/kernel/random/boot_id')
   vm 'sudo systemctl reboot' || true
@@ -36,6 +67,15 @@ if [ "$*" = together ]; then
   done
   "$gate/card.sh" "$work" >/dev/null
   python3 -I -B "$here/apps.py" after state.json apps/results.jsonl || status=1
+elif [ "$1" = backups ]; then
+  vm 'sudo tee /root/one-server/watch_memory.py >/dev/null' < "$here/watch_memory.py"
+  vm 'sudo systemd-run --quiet --unit one-server-memory python3 -I -B /root/one-server/watch_memory.py /root/one-server/memory.jsonl'
+  # Who has what before anything is installed.
+  vm 'sudo tee /root/one-server/pss.py >/dev/null' < "$gate/pss.py"
+  vm 'sudo python3 -I -B /root/one-server/pss.py --once' > apps/before.json || true
+  python3 -I -B "$here/backups.py" state.json apps/results.jsonl apps/backups.json "${@:2}" || status=1
+  vm 'sudo cat /root/one-server/memory.jsonl' | gzip > apps/memory.jsonl.gz || true
+  [ ! -s apps/backups.json ] || python3 -I -B "$here/backups.py" report apps/backups.json | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 else
   python3 -I -B "$here/apps.py" run state.json apps/results.jsonl "$@" || status=1
 fi

@@ -1,0 +1,108 @@
+name: next
+
+# All parts of one version together, as the installer brings them to a server (tests/next/README.md): a published
+# release becomes this build under visitors, goes back and comes forward again; commands in containers and alerts.
+# Which parts: the line in tests/next/parts, or the input. The other gates of the same parts: tests/next/start.sh.
+on:
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: "In place of the line in tests/next/parts"
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  parts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ids: ${{ steps.read.outputs.ids }}
+      machines: ${{ steps.read.outputs.machines }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Which parts stand together, and which machines they are tried on
+        id: read
+        env:
+          LINE: ${{ inputs.parts }}
+        run: python3 -I -B tests/next/parts.py "$LINE" | tee -a "$GITHUB_OUTPUT"
+
+  machine:
+    name: ${{ matrix.machine.name }}
+    needs: parts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: ${{ fromJSON(needs.parts.outputs.machines) }}
+    env:
+      DOMAIN: one-server.test
+      CONSOLE: console.one-server.test
+      ADMIN_EMAIL: owner@one-server.test
+      MAIL_DIR: /run/oxarium-backend/mail
+      CPUS: "2"
+      SPEED_NET: "1"
+      MEMORY_MB: ${{ matrix.machine.memory }}
+      DISK_GB: ${{ matrix.machine.disk }}
+      FROM_VERSION: ${{ matrix.machine.from }}
+      WAY: ${{ matrix.machine.way }}
+      QUIET_SECONDS: ${{ matrix.machine.quiet }}
+      RELEASE_VERSION: ${{ fromJSON(needs.parts.outputs.ids).version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Name the work directory
+        run: echo "WORK=$RUNNER_TEMP/one-server" >> "$GITHUB_ENV"
+
+      - name: Boot the machine
+        run: tests/one-server/vm.sh "$WORK"
+
+      - name: Gather this build's parts from the release dry runs
+        env:
+          RUN_BACKEND: ${{ fromJSON(needs.parts.outputs.ids).backend }}
+          RUN_NODE: ${{ fromJSON(needs.parts.outputs.ids).node }}
+          RUN_ROUTER: ${{ fromJSON(needs.parts.outputs.ids).router }}
+          RUN_HTTP_ROUTER: ${{ fromJSON(needs.parts.outputs.ids).http_router }}
+          RUN_DASHBOARD: ${{ fromJSON(needs.parts.outputs.ids).dashboard }}
+          RUN_CLI: ${{ fromJSON(needs.parts.outputs.ids).cli }}
+        run: tests/one-server/parts.sh "$WORK"
+
+      - name: A published release becomes this build
+        if: ${{ matrix.machine.script == 'upgrade' }}
+        run: tests/next/upgrade.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: How fast this build answers beside that release
+        if: ${{ matrix.machine.script == 'numbers' }}
+        env:
+          ROUNDS: ${{ fromJSON(needs.parts.outputs.ids).rounds }}
+        run: tests/next/numbers.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: Install this build
+        if: ${{ matrix.machine.script == 'commands' }}
+        run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: Commands in containers, and alerts
+        if: ${{ matrix.machine.script == 'commands' }}
+        run: tests/next/commands.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: next-${{ matrix.machine.name }}-${{ github.run_id }}
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/one-server/next/
+            ${{ runner.temp }}/one-server/parts.json
+            ${{ runner.temp }}/one-server/install.log
+            ${{ runner.temp }}/one-server/console.log

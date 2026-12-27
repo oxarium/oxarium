@@ -348,7 +348,8 @@ def view(path, out):
         "services": sorted(s.get("name", "") for s in items(services)),
         "variables": [key for key in keys if key not in ADDRESSES],
         "addresses": [key for key in keys if key in ADDRESSES],
-        "auth": {k: auth.get(k) for k in ("enabled", "signup", "methods", "state")},
+        # The methods that are on: a release may bring a new one, and that is off until somebody wants it.
+        "auth": {**{k: auth.get(k) for k in ("enabled", "signup", "state")}, "methods": sorted(k for k, on in auth["methods"].items() if on)},
     }
     save(out, result)
     print(json.dumps(result))

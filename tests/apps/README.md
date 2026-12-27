@@ -4,20 +4,60 @@ The workflow `apps` (`.github/workflows/apps.yml`, run by hand) installs Oxarium
 `one-server` does (`tests/one-server/README.md`), and then the apps of [oxarium/apps](https://github.com/oxarium/apps) on
 them, through the console's own API. It needs release dry runs of the components with the app store in them.
 
-For each app of the newest published catalogue, one after the other on a machine with 4 GB:
+With `catalogue` a run installs from the catalogue of a branch of oxarium/apps, which is made in the run as the
+repository's own workflow makes it, and `apps` names some of its apps, or with `new` those that are not published yet:
+
+```sh
+gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f catalogue=<branch of oxarium/apps> -f apps=new \
+  -f machines=10 -f together=false -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
+```
+
+For each app of the newest published catalogue, or of that branch, one after the other on a machine with 4 GB (12 GB for
+those that take more than 2.4 GB):
 
 1. The check of the install has no error, and only the questions that have no default are answered.
 2. The click. The seconds count until the app's page answers through the server's HTTPS edge, the images loaded from
    their registries included. A page that asks for a password is a page that answers.
 3. The app is installed over itself: new containers on the same disks and the same database. Its page answers again.
-4. The project is deleted, and the next app waits until the memory is there.
+   Audiobookshelf gets a file of 300 MB before that, sent as its first visitor sends one: it has to lie on the disk as it
+   was sent, and no program on the way may keep it in its memory.
+   Apps that one of the files `signin*.py` knows are signed in to before and after that, with what the store shows, as a
+   person does it: nothing opens without it, and what was written before is there afterwards. What is wrong there stands in
+   the app's line and fails nothing, because it can be a mistake of the checker too: somebody looks at it.
+4. Within a minute there are 20 seconds in which nothing of it stops or starts again, and the kernel has ended nothing
+   because there was no memory. Then the memory of its containers is counted as Docker counts it.
+5. The project is deleted, and the next app waits until the memory is there.
+6. After the last one the containers of all of them are gone, and once the day is over in which they could be taken back, their
+   disks and databases: nothing on the machine has one of their ids in its name, and their addresses answer nobody.
 
-On one more machine, with 2 GB and all at the same time (`together`):
+The summary has one line for each app, those that failed first, with what the page calls itself. An app of the branch that the
+rules refuse, or whose image is not there, has its line too, and the last lines of a failed app's services are below the table.
 
-- WordPress answers within 90 seconds of the click, with nothing typed. Its first page is filled in as a person does it,
-  and what was written is there after an update.
+On one more machine, with 2 GB, first the store in Chrome (`store.mjs`):
+
+- It shows every app of the catalogue, with its logo.
+- WordPress answers within 90 seconds of the click on "Install", with nothing typed.
+- A `docker-compose.yml` with two services is pasted, installed, and changed where it runs.
+- Both are deleted.
+
+Then, all at the same time (`together`):
+
+- An update to an image that takes more than half a minute to load: the page answers until the new version starts, and is
+  away no longer than with an image that is there at once.
+- While an app's image is loading, every connection to its registry is cut and refused for four seconds. The app is there
+  all the same: the agent asks for the image once more.
+- WordPress's first page is filled in as a person does it, and what was written is there after an update.
 - Five apps share one Postgres.
 - The `docker-compose.yml` of WordPress's page on Docker Hub runs as it is pasted.
 - After a restart of the machine all of them are back, with their content.
+
+On another one with 2 GB, when it is asked for (`backups`), backups of an app's disks, or with `database` of its disks and
+its database on the shared Postgres, while the server is nearly full (`backups.py`). The app holds 1.2 GiB of memory and has 200,000 files, and somebody looks at its page ten times a second:
+
+- A first backup, a check of it beside the next backup, a night in which one file has changed, and a restore. The kernel ends
+  nobody for memory, every visit has an answer (but for the moment in which the app starts with the disks that came back), and in
+  the usual night the app stands still for less than four seconds. 0.1.0 takes 1.2, with a database 2.5; the aim is one.
+- Then the app takes nearly all that is left. When the kernel has to end something now, it is the backup and nothing else, and
+  the next backup goes well. A visit that waited too long and an app that was started again are said here and do not count.
 
 The last job puts all machines into one table. A failed app fails the run, and its machine keeps what the services wrote.
