@@ -47,6 +47,9 @@ on:
         description: "Also one server with 4 GB: everything that can be added to a project (Redis, MySQL and others), added to one"
         type: boolean
         default: false
+      building:
+        description: "Also servers with this much memory in MiB, with spaces between them, that build a project from Git beside two apps with visitors. 2048:0:1000 does it once for each: as much of the processors as the console gives a build, and 1000 thousandths of one (empty = none)"
+        required: false
 
 permissions:
   contents: read
@@ -129,6 +132,7 @@ jobs:
           TOGETHER: ${{ inputs.together }}
           BACKUPS: ${{ inputs.backups }}
           ADDONS: ${{ inputs.addons }}
+          BUILDING: ${{ inputs.building }}
         run: |
           from=published
           if [ -n "$CATALOGUE" ]; then
@@ -138,11 +142,12 @@ jobs:
           read -ra wanted <<<"$APPS"
           groups=$(python3 -I -B tests/apps/apps.py shards "$from/catalog.json" "$MACHINES" "${wanted[@]}")
           # What people rent for WordPress has 2 GB.
-          jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" --argjson addons "$ADDONS" '.
+          jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" --argjson addons "$ADDONS" --arg building "$BUILDING" '.
             + (if $together then [{name: "together", apps: "together", memory: "2048"}] else [] end)
             + (if $backups == "true" or $backups == "both" then [{name: "backups", apps: "backups", memory: "2048"}] else [] end)
             + (if $backups == "database" or $backups == "both" then [{name: "backups-database", apps: "backups database", memory: "2048"}] else [] end)
-            + (if $addons then [{name: "addons", apps: "addons", memory: "4096"}] else [] end)' <<<"$groups" |
+            + (if $addons then [{name: "addons", apps: "addons", memory: "4096"}] else [] end)
+            + [$building | splits(" +") | select(. != "") / ":" | {name: "building-\(.[0])", apps: (["building"] + .[1:] | join(" ")), memory: .[0]}]' <<<"$groups" |
             sed 's/^/machines=/' | tee -a "$GITHUB_OUTPUT"
 
   install:

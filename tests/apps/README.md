@@ -63,6 +63,20 @@ its database on the shared Postgres, while the server is nearly full (`backups.p
 - At last a backup is ended in the middle. The next one deletes what nobody needs of it in the server's storage, as it deletes
   the backups that are too old. It is red when a service says in its journal that something old could not be deleted.
 
+On others, when it is asked for (`building`, with the memory of each), a project is built from Git beside two apps that have
+visitors (`building.py`): WordPress twice a second, a small app ten times, and the console once. A Next.js app is deployed from
+its repository, five commits one after the other; the first build loads everything:
+
+- Everybody gets an answer, and the kernel ends nobody for memory but the build itself.
+- The table says how long the visitors waited with and without a build, what the build took of the memory and of the processors,
+  and what was left to the server. The aim is that 95 of 100 visitors wait no more than a tenth longer beside a build. That
+  does not count here, because these machines have neighbours of their own.
+
+```sh
+gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f apps=- -f together=false -f building="2048 4096" \
+  -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
+```
+
 On another one with 4 GB, when it is asked for (`addons`), everything of the catalogue that can be added to a project: Redis, MySQL and
 the others with `gives` in their `oxarium.json` (`addons.py`). A project has code of its own there (`client/`), which keeps a word in
 each of them with the libraries that people use, and knows them by the variables that they give:
