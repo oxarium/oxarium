@@ -81,7 +81,8 @@ class App:
 
     def right(self, method, path, body=None, bearer=None):
         status, answer = self.call(method, path, body, bearer)
-        need(status in (200, 201, 204), f"{method} {path.split('?')[0]}: {named(status, answer)}")
+        said = f"{named(status, answer)} {answer.get('msg') or ''}".strip()
+        need(status in (200, 201, 204), f"{method} {path.split('?')[0]}: {said}")
         return answer
 
     def typed(self, email, password):
@@ -191,6 +192,8 @@ def before(state_path, out):
     def second_app():
         project = owner.call("POST", f"/v1/workspaces/{state['workspace']}/projects", {"name": "Second"})
         state["second"] = {"id": project["id"], "ref": project["ref"]}
+        # Nothing of it runs here, as with an app for phones: it says itself where a mailed link leads.
+        owner.call("PATCH", f"/v1/projects/{project['id']}/auth", {"redirect_uris": [f"https://second.{drive.DOMAIN}/auth/callback"]})
         drive.data_api(state_path, True)
 
     def visitors():
@@ -219,7 +222,7 @@ def before(state_path, out):
         """Something to go back to: what comes after it is in the log of changes."""
         path = f"/v1/databases/{workspace_database(state)[0]}/backups"
         drive.wait("a backup asked for", lambda: owner.call("POST", path, {}, expect=(202, 204, 409)) is None, seconds=180, every=5)
-        drive.wait("a backup of the workspace's database", lambda: owner.call("GET", path)["data"], seconds=300, every=5)
+        drive.wait("a backup of the workspace's database", lambda: owner.call("GET", path).get("earliest_restore_at"), seconds=300, every=5)
 
     ok = apps.step(out, "a second app in the workspace, and rows that signed-in people read (the Data API)", second_app)
     ok = ok and apps.step(out, "three people sign in to both apps with a mailed code, and give themselves a password at each", visitors)
@@ -396,7 +399,13 @@ def restored(state_path, out):
 
     def brought_back():
         database, ref = workspace_database(state)
-        path = f"/v1/databases/{database}"
+        path, moment = f"/v1/databases/{database}", datetime.datetime.fromisoformat(state["before_the_upgrade"])
+
+        def reached():
+            latest = owner.call("GET", f"{path}/backups").get("latest_restore_at")
+            return latest and datetime.datetime.fromisoformat(latest) >= moment
+
+        drive.wait("the log of changes up to that moment", reached, seconds=300, every=5)
         owner.call("POST", f"{path}/restore/in-place", {"target": {"time": state["before_the_upgrade"]}, "confirm_name": ref})
         time.sleep(5)
         drive.wait("the database after its restore", lambda: owner.call("GET", path)["status"] in ("ready", "sleeping"), seconds=600, every=2)
