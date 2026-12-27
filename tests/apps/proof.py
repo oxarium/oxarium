@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Large files into apps that may use 256 MiB, on a server with 2 GB, and whether everybody else still answers.
+
+    proof.py STATE.json OUT.jsonl COMPOSE_DIR AGENT
+
+Forgejo and Nextcloud are there, made by the agent that is tried. Each is sent 300 MB: ROUNDS times in a new container, and
+as often in one that was started again just before. Meanwhile somebody asks the other one, the console and the app itself,
+twice a second. Then an app that takes more and more memory, fast and slowly, and the same visitors.
+"""
+import http.client
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, "..", "one-server")]
+import apps  # noqa: E402
+import drive  # noqa: E402
+import large_files  # noqa: E402
+from large_files import on_server  # noqa: E402
+
+ROUNDS = int(os.environ.get("ROUNDS") or 5)
+PAGE = {"forgejo": "/api/healthz", "nextcloud": "/status.php"}
+
+# Four times a second, what the kernel says of these containers.
+WATCH = r"""
+import glob, json, os, sys, time
+ids, stop, seen, began = sys.argv[1:], "/run/look-over", {}, time.time()
+KEEPS = ("anon", "shmem", "slab_unreclaimable", "kernel_stack", "pagetables", "percpu", "sock")
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+def pairs(text):
+    return {l.split()[0]: int(l.split()[1]) for l in text.splitlines() if len(l.split()) == 2 and l.split()[1].isdigit()}
+while not os.path.exists(stop) and time.time() < began + 1200:
+    for folder in glob.glob("/sys/fs/cgroup/oxarium/i-*"):
+        if any(id in folder for id in ids):
+            stat = pairs(read(folder + "/memory.stat"))
+            high = read(folder + "/memory.high").strip()
+            if stat:
+                seen.setdefault(os.path.basename(folder), []).append((
+                    round(time.time() - began, 2), sum(stat.get(k, 0) for k in KEEPS) >> 20, (stat.get("file", 0) - stat.get("shmem", 0)) >> 20,
+                    int(high) >> 20 if high.isdigit() else high, stat.get("workingset_refault_file", 0)))
+    time.sleep(0.25)
+os.remove(stop)
+print(json.dumps(seen))
+"""
+
+# It takes so many mebibytes a second when somebody asks for /take/<that many>.
+TAKES = '''
+import http.server, json, os, threading, time
+
+held, state = [], {"began": time.time(), "held_mib": 0}
+
+
+def take(rate):
+    while True:
+        held.append(bytearray(os.urandom(4096)) * 256)
+        state["held_mib"] = len(held)
+        time.sleep(1 / rate)
+
+
+class Page(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):
+        what, _, n = self.path.strip("/").partition("/")
+        if what == "take":
+            threading.Thread(target=take, args=(float(n),), daemon=True).start()
+        body = json.dumps(state).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+http.server.ThreadingHTTPServer(("", 8080), Page).serve_forever()
+'''
+FILE = """\
+services:
+  app:
+    image: python:3.14-alpine
+    mem_limit: 128m
+    command: ["python", "-u", "-c", %s]
+    ports: ["8080:8080"]
+"""
+
+
+class App(large_files.App):
+    def ask(self, method, path, body=None, headers=None, timeout=300):
+        return super().ask(method, path, body, headers, timeout)
+
+    def main(self):
+        """The container that people use."""
+        return self.services()[self.slug]["instances"][0]
+
+    def there(self):
+        try:
+            return self.ask("GET", PAGE[self.slug], timeout=5)[0] == 200
+        except (OSError, http.client.HTTPException):
+            return False
+
+    def anew(self, turn):
+        """In a new container, which has a variable more."""
+        compose = re.sub(r"^(    environment:.*)$", rf'\1\n      TURN: "{turn}"', self.compose, count=1, flags=re.M)
+        apps.update(self.me, self.project, {"compose": compose, "settings": self.settings})
+        drive.wait("its page", self.there, 300, 1)
+
+    def again(self, _):
+        """The same container, started again."""
+        was = self.main()
+        self.me.call("POST", f"/v1/admin/instances/{was['id']}/restart")
+        drive.wait("another start", lambda: (now := self.main())["id"] == was["id"] and now["started_at"] and now["started_at"] != was["started_at"], 120, 1)
+        drive.wait("its page", self.there, 300, 1)
+
+
+class Visits(threading.Thread):
+    """Somebody who asks twice a second."""
+
+    def __init__(self, who, ask):
+        super().__init__(daemon=True)
+        self.who, self.ask, self.took, self.bad, self.stop = who, ask, [], [], False
+        self.start()
+
+    def run(self):
+        while not self.stop:
+            began = time.monotonic()
+            try:
+                status = self.ask()
+            except (OSError, http.client.HTTPException) as error:
+                status = type(error).__name__
+            took = time.monotonic() - began
+            (self.took if status == 200 else self.bad).append(took if status == 200 else f"{status} after {took:.1f} s")
+            time.sleep(max(0.0, 0.5 - took))
+
+    def over(self):
+        self.stop = True
+        self.join(30)
+        took = sorted(self.took)
+        ms = lambda at: round(took[min(len(took) - 1, int(len(took) * at))] * 1000) if took else None  # noqa: E731
+        return {"answers": len(took), "p50_ms": ms(0.5), "p95_ms": ms(0.95), "slowest_ms": ms(1), "none": self.bad[:9], "none_count": len(self.bad)}
+
+
+class Watch(threading.Thread):
+    def __init__(self, ids):
+        super().__init__(daemon=True)
+        self.ids, self.said = ids, ""
+        on_server("rm -f /run/look-over")
+        self.start()
+
+    def run(self):
+        self.said = drive.on_machine("python3", "-c", WATCH, *self.ids, timeout=1300)
+
+    def over(self):
+        """Of each container: the most that it kept itself and of files, its room as it changed, and pages read again."""
+        on_server("touch /run/look-over")
+        self.join(60)
+        out = {}
+        for name, seen in json.loads(self.said or "{}").items():
+            rates = [(b[4] - a[4]) / max(0.01, b[0] - a[0]) for a, b in zip(seen, seen[1:])]
+            highs = [seen[0]] + [b for a, b in zip(seen, seen[1:]) if a[3] != b[3]]
+            out[name[:12]] = {
+                "own_mib": max(s[1] for s in seen), "files_mib": max(s[2] for s in seen), "high_mib": [[s[0], s[3]] for s in highs][:12],
+                "again_per_s": round(max(rates, default=0)), "seconds_of_it": round(sum(0.25 for rate in rates if rate >= 1000), 1),
+            }
+        return out
+
+
+def console():
+    c = http.client.HTTPSConnection(os.environ["CONSOLE"], 443, timeout=10, context=drive.tls())
+    try:
+        c.request("GET", "/healthz")
+        return c.getresponse().status
+    finally:
+        c.close()
+
+
+def agent_said(began):
+    lines = on_server(f"journalctl -u oxarium-node --no-pager -o cat --since @{began:.0f}").splitlines()
+    said = []
+    for line in lines:
+        try:
+            line = json.loads(line)
+        except ValueError:
+            continue
+        if re.search(r"memory|room|restart|exited|killed|unwell", line.get("message", "")):
+            said.append(f"{line['timestamp'][11:23]} {line['message']}" + (f" ({line['mib']} MiB)" if "mib" in line else ""))
+    return said[:12]
+
+
+def upload(out, app, other, way, n):
+    began, before = time.time(), app.restarts()
+    watch = Watch([i["id"] for s in app.services().values() for i in s["instances"]])
+    visits = [
+        Visits("the app beside it", lambda: other.ask("GET", PAGE[other.slug], timeout=10)[0]), Visits("the console", console),
+        Visits("the app itself", lambda: app.ask("GET", PAGE[app.slug], timeout=10)[0]),
+    ]
+    time.sleep(2)
+    started = time.monotonic()
+    try:
+        status, said = app.upload(f"{way.replace(' ', '-')}-{n}-{int(began)}.zip")
+    except (OSError, http.client.HTTPException) as error:
+        status, said = 0, f"{type(error).__name__} {error}"
+    took = time.monotonic() - started
+    time.sleep(3)
+    of = {visit.who: visit.over() for visit in visits}
+    out.say(what=f"upload {app.slug}", way=way, n=n, status=status, seconds=round(took, 1), restarts=app.restarts() - before, killed=large_files.killed(began),
+            memory=watch.over(), visits=of, agent=agent_said(began), said="" if status in (200, 201, 204) else said[:200])
+
+
+def leak(out, me, project, there, rate, n):
+    url, page = apps.address(me, project), apps.Page()
+
+    def ask(what=""):
+        status, said = page.open(f"{url.rstrip('/')}/{what}", timeout=10)
+        return json.loads(said) if status == 200 else None
+
+    was, began = drive.wait("the app", ask, 120, 1), time.time()
+    ids = [i["id"] for s in me.call("GET", f"/v1/environments/{apps.environment_of(me, project)}/services")["data"] for i in s["instances"]]
+    watch = Watch(ids)
+    visits = [Visits(app.slug, lambda app=app: app.ask("GET", PAGE[app.slug], timeout=10)[0]) for app in there] + [Visits("the console", console)]
+    time.sleep(2)
+    ask(f"take/{rate}")
+    started = time.monotonic()
+    drive.wait("another start", lambda: (now := ask()) and now["began"] != was["began"], 300, 0.2)
+    took = time.monotonic() - started
+    time.sleep(3)
+    of = {visit.who: visit.over() for visit in visits}
+    said = [i for s in me.call("GET", f"/v1/environments/{apps.environment_of(me, project)}/services")["data"] for i in s["instances"]]
+    out.say(what="an app that takes more and more", way=f"{rate} MiB a second", n=n, seconds=round(took, 1), killed=large_files.killed(began),
+            console=[(i["restarts"], i["last_exit"]) for i in said], memory=watch.over(), visits=of, agent=agent_said(began))
+
+
+def main():
+    state_path, out_path, folder, agent = sys.argv[1:]
+    apps.names_lead_to_the_edge()
+    state, out = json.load(open(state_path)), large_files.Out(out_path)
+    me, workspace = apps.owner(state), state["workspace"]
+    out.say(what="the server", said=on_server("uname -r; free -m | sed -n 2p; cat /sys/kernel/mm/lru_gen/enabled"))
+    with open(agent, "rb") as f:
+        subprocess.run(["ssh", "-i", os.environ["SSH_KEY"], "-p", "2222", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                        "-o", "LogLevel=ERROR", "debian@127.0.0.1", "sudo tee /usr/local/bin/oxarium-node.new >/dev/null"], stdin=f, check=True)
+    out.say(what="another agent", said=on_server(
+        "chmod 0755 /usr/local/bin/oxarium-node.new && mv /usr/local/bin/oxarium-node.new $(readlink -f /usr/local/bin/oxarium-node) && "
+        "systemctl restart oxarium-node && sleep 15 && systemctl is-active oxarium-node"))
+    there = []
+    for slug in ("forgejo", "nextcloud"):
+        there.append(App(me, workspace, slug, folder))
+        there[-1].ready()
+    for app, other in (there, there[::-1]):
+        for way, prepare in (("a new container", app.anew), ("a restarted container", app.again)):
+            for n in range(ROUNDS):
+                def turn(app=app, other=other, way=way, prepare=prepare, n=n):
+                    prepare(f"{way} {n}")
+                    upload(out, app, other, way, n)
+                large_files.attempt(out, f"{app.slug}, {way}, {n}", turn)
+    projects = []
+
+    def leaks():
+        apps.install(me, workspace, {"compose": FILE % json.dumps(TAKES)}, "Takes", projects)
+        for rate in (200, 10):
+            for n in range(ROUNDS):
+                large_files.attempt(out, f"takes {rate}, {n}", leak, out, me, projects[0], there, rate, n)
+    large_files.attempt(out, "an app that takes more and more", leaks)
+
+
+main()
