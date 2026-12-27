@@ -4,9 +4,9 @@
 #   tests/apps/apps.sh WORKDIR REPO_ROOT APP…       each of them alone, one after the other
 #   tests/apps/apps.sh WORKDIR REPO_ROOT store      the store in Chrome: one click, and a file that is pasted (store.mjs)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT together   what stays on one server at the same time, over a restart of it
-#   tests/apps/apps.sh WORKDIR REPO_ROOT backups [database]
+#   tests/apps/apps.sh WORKDIR REPO_ROOT backups [database|memory]
 #                                                   backups of an app's disks, and of its database, while the server is nearly
-#                                                   full (backups.py)
+#                                                   full, or only an app that takes all the memory (backups.py)
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR
 #
 # The machine loads the images from the registries that the compose files name, as any server does. With a
