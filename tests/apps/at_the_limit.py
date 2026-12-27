@@ -20,11 +20,85 @@ import large_files  # noqa: E402
 from large_files import on_server  # noqa: E402
 
 PATIENCE = 60
-# MiB above its limit where it waits (None: as the agent has set it), and what Go is told about its memory.
-WAYS = {
-    "16 for files": (16, None), "32 for files": (32, None), "48 for files": (48, None),
-    "told 180": (None, "180MiB"), "told 180, 32 for files": (32, "180MiB"),
+# MiB above its limit where it waits, and what is different on the whole server meanwhile, to find out why.
+OLD_LISTS = ("echo n > /sys/kernel/mm/lru_gen/enabled", "echo y > /sys/kernel/mm/lru_gen/enabled")
+SHORT_READS = ("for d in /sys/block/*/queue/read_ahead_kb; do echo 16 > $d; done", "for d in /sys/block/*/queue/read_ahead_kb; do echo 128 > $d; done")
+ALL_WAYS = {
+    "why": {"48": (48, None), "48, the old lists": (48, OLD_LISTS), "48, short reads": (48, SHORT_READS), "32": (32, None), "32, the old lists": (32, OLD_LISTS)},
+    "rooms": {str(n): (n, None) for n in (64, 96, 128, 192, 256)},
+    "small": {"16": (16, None), "32": (32, None), "48": (48, None)},
 }
+WAYS = ALL_WAYS[os.environ.get("WAYS") or "small"]
+ROUNDS = int(os.environ.get("ROUNDS") or 2)
+
+# Which files the kernel reads for whom in a few seconds, and how often the same page.
+TRACE = r'''
+import collections, glob, os, re, subprocess, sys, time
+root, seconds, ids = "/sys/kernel/tracing", float(sys.argv[1]), sys.argv[2:]
+def put(name, value):
+    try:
+        with open(f"{root}/{name}", "w") as f:
+            f.write(value)
+    except OSError as error:
+        print(f"trace: {name}: {error}")
+def lists():
+    """The generations of its pages: age in ms, MiB in memory, MiB of files."""
+    try:
+        with open("/sys/kernel/debug/lru_gen") as f:
+            text = f.read()
+    except OSError as error:
+        return print(f"lists: {error}")
+    mine = False
+    for line in text.splitlines():
+        if line.startswith("memcg"):
+            mine = any(id in line for id in ids)
+        elif mine and not line.split()[0].startswith("node"):
+            n, age, anon, file = (line.split() + ["0"] * 4)[:4]
+            print(f"lists: {n} | {age} ms | {int(anon.rstrip('x')) >> 8} | {int(file.rstrip('x')) >> 8}")
+if not os.path.exists(root + "/trace"):
+    subprocess.run(["mount", "-t", "tracefs", "tracefs", root], check=False)
+put("tracing_on", "0"); put("trace", ""); put("buffer_size_kb", "40960")
+events = [e for e in ("mm_filemap_add_to_page_cache", "mm_filemap_fault") if os.path.exists(f"{root}/events/filemap/{e}")]
+print("trace:", events)
+lists()
+for e in events:
+    put(f"events/filemap/{e}/enable", "1")
+put("tracing_on", "1")
+time.sleep(seconds)
+put("tracing_on", "0")
+for e in events:
+    put(f"events/filemap/{e}/enable", "0")
+lists()
+word = re.compile(r"^\s*(.+?)-(\d+)\s+.*?(mm_filemap_\w+): dev (\d+:\d+) ino ([0-9a-f]+) .*?ofs=(\d+)(?:.*?order=(\d+))?")
+read, faults, who, sizes = (collections.defaultdict(collections.Counter) for _ in range(4))
+lines = 0
+with open(root + "/trace", errors="replace") as f:
+    for line in f:
+        m = word.match(line)
+        if not m:
+            continue
+        lines += 1
+        comm, _, event, dev, ino, ofs, order = m.groups()
+        file, page = (dev, int(ino, 16)), int(ofs) >> 12
+        if event == "mm_filemap_fault":
+            faults[file][page] += 1
+            who[file][comm] += 1
+        else:
+            sizes["all"][int(order or 0)] += 1
+            for n in range(1 << int(order or 0)):
+                read[file][page + n] += 1
+put("trace", "")
+print(f"trace: {lines} events in {seconds} s; pieces of 2^n pages: {dict(sizes['all'])}")
+while not os.path.exists("/run/look-over") and seconds < 200:
+    time.sleep(1)
+    seconds += 1
+for file in sorted(set(read) | set(faults), key=lambda f: -sum(read[f].values()))[:9]:
+    pages, places = read[file], faults[file]
+    path = subprocess.run(["find", "/", "-xdev", "-inum", str(file[1])], capture_output=True, text=True).stdout.split("\n")[0]
+    often = sorted(places.values())
+    print(f"trace: {path or file} | read {sum(pages.values())} pages, {len(pages)} different | faults {sum(often)} at {len(often)} pages, "
+          f"half of them {often[len(often) // 2] if often else 0} times or more, one {often[-1] if often else 0} times | {dict(who[file].most_common(4))}")
+'''
 
 SAMPLE = r'''
 import collections, glob, json, os, sys, time
@@ -99,6 +173,19 @@ class Watch(threading.Thread):
         return on_server("cat /run/look.txt")
 
 
+class Trace(threading.Thread):
+    """Looks for three seconds, five seconds after its start."""
+
+    def __init__(self, ids):
+        super().__init__(daemon=True)
+        self.ids, self.said = ids, ""
+        self.start()
+
+    def run(self):
+        time.sleep(5)
+        self.said = drive.on_machine("python3", "-c", TRACE, "3", *self.ids, timeout=300)
+
+
 class Visits(threading.Thread):
     """Asks for a small answer every two seconds."""
 
@@ -151,8 +238,6 @@ def send(app, name, sent):
 def prepare(way, instances):
     """What this way changes, at the container that runs."""
     files, _ = WAYS[way]
-    if files is None:
-        return
     # Nobody ends it but the kernel.
     folders = " ".join(f"/sys/fs/cgroup/oxarium/i-{id}-g*" for id in instances)
     on_server("systemctl stop oxarium-node; "
@@ -167,7 +252,8 @@ def one(out, app, way, n):
     watch, sent = Watch(instances), []
     visits, beside = Visits(lambda: app.ask("GET", "/api/healthz", timeout=5)[0]), Visits(console)
     time.sleep(2)
-    started = time.monotonic()
+    # Looking has its price: the first time only.
+    started, trace = time.monotonic(), Trace(instances) if n == 0 else None
     try:
         status, said = send(app, f"{way.replace(' ', '-')}-{n}.zip", sent)
     except Exception as error:  # noqa: BLE001 - it is what is looked for
@@ -176,9 +262,12 @@ def one(out, app, way, n):
     time.sleep(3)
     visits.stop = beside.stop = True
     table = watch.over()
+    if trace:
+        trace.join(120)
     on_server("systemctl start oxarium-node; sleep 5")
     print(f"---- {way}, {n}: {status} after {took:.1f} s; {said[:200] if status not in (200, 201) else ''}", flush=True)
     print("sent MB:s " + " ".join(sent) + "\nanswers " + " ".join(visits.took) + "\nconsole " + " ".join(beside.took), flush=True)
+    print(trace.said if trace else "", flush=True)
     lines = table.splitlines()
     # Every half second at first, and later every third line.
     for number, line in enumerate(lines):
@@ -204,14 +293,20 @@ def main():
         "systemctl restart oxarium-node && sleep 15 && systemctl is-active oxarium-node"))
     app = large_files.App(me, workspace, "forgejo", folder)
     app.ready()
-    for n in range(3):
-        for way, (_, told) in WAYS.items():
-            def turn(way=way, told=told, n=n):
+    for n in range(ROUNDS):
+        for way, (_, server) in WAYS.items():
+            def turn(way=way, server=server, n=n):
                 # Each in a new container.
-                more = f'      GOMEMLIMIT: "{told}"\n' if told else ""
+                if server:
+                    on_server(server[0])
+                more = f'      TURN: "{way} {n}"\n'
                 apps.update(me, app.project, {"compose": app.compose.replace("    environment:\n", "    environment:\n" + more, 1), "settings": app.settings})
                 drive.wait("its page", lambda: app.ask("GET", "/api/healthz", timeout=5)[0] == 200, 300, 3)
-                one(out, app, way, n)
+                try:
+                    one(out, app, way, n)
+                finally:
+                    if server:
+                        on_server(server[1])
             large_files.attempt(out, way, turn)
 
 

@@ -40,7 +40,7 @@ jobs:
         with: { name: next, path: next/, retention-days: 7 }
 
   look:
-    name: Large files on ${{ matrix.os }}${{ matrix.kernel }}
+    name: Large files on ${{ matrix.os }}${{ matrix.kernel }}, ${{ matrix.ways }}
     needs: agent
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -48,8 +48,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: debian13, kernel: "" }
-          - { os: ubuntu2404, kernel: " with its newer kernel" }
+          - { os: ubuntu2404, kernel: " with its newer kernel", ways: why, rounds: 2 }
+          - { os: ubuntu2404, kernel: " with its newer kernel", ways: rooms, rounds: 3 }
+          - { os: ubuntu2404, kernel: "", ways: small, rounds: 3 }
+          - { os: debian13, kernel: "", ways: small, rounds: 1 }
     env:
       DOMAIN: one-server.test
       CONSOLE: console.one-server.test
@@ -61,6 +63,8 @@ jobs:
       DISK_CACHE: none
       SCAN_NET: "1"
       OS: ${{ matrix.os }}
+      WAYS: ${{ matrix.ways }}
+      ROUNDS: ${{ matrix.rounds }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
