@@ -42,8 +42,8 @@ The code always comes from the repository. Whoever gets hold of the secret can h
 
 ## What your server makes of it
 
-No file of ours is needed in the repository. A `Dockerfile` is taken as it is, and the port is the one it `EXPOSE`s. Without one the files say what
-it is:
+No file of ours is needed in the repository. A `Dockerfile` is taken as it is, and the port is the one it `EXPOSE`s. One that lies beside an app and
+copies from the top of the repository is built from there. Without one the files say what it is:
 
 | | |
 | --- | --- |
