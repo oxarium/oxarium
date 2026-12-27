@@ -16,10 +16,10 @@
 
 <table>
   <tr>
-    <td align="center"><b>91 MiB</b><br><sub>RAM at rest,<br>the whole platform</sub></td>
+    <td align="center"><b>86 MiB</b><br><sub>RAM at rest,<br>the whole platform</sub></td>
     <td align="center"><b>28,166 / s</b><br><sub>database queries<br>on 2 vCPUs</sub></td>
     <td align="center"><b>0.20 ms</b><br><sub>of CPU<br>per API call</sub></td>
-    <td align="center"><b>0.9 s</b><br><sub>until a sleeping app<br>answers</sub></td>
+    <td align="center"><b>0.8 s</b><br><sub>until a sleeping app<br>answers</sub></td>
   </tr>
 </table>
 
@@ -109,7 +109,7 @@ The CPU time is the whole server's: TLS, routing, database and kernel. [How it w
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/memory-platforms-dark.svg">
-  <img src="docs/images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it: Oxarium 91 MiB, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
+  <img src="docs/images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it: Oxarium 86 MiB, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
 </picture>
 </p>
 
