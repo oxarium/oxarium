@@ -67,7 +67,8 @@ Your server looks one folder below the top too, and in the folders of `apps`, `p
 page asks which of them run: choose them and press **Deploy**. Each becomes a service with an address of its own, and every push builds them
 all. A program that is called `worker`, `queue` or the like gets no address, because it has no visitors.
 
-In the terminal that is `oxa deploy --from-git --app web --app docs`. A repository whose `oxarium.toml` lists its services is not asked about.
+In the terminal `oxa deploy --from-git` asks the same, and `--app web --app docs` answers beforehand. A repository whose `oxarium.toml` lists its
+services is not asked about.
 
 ## What it needs beside its code
 
