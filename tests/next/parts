@@ -2,4 +2,4 @@
 # branch), the published releases that a server comes from (from=…,…), and the version that this build calls itself.
 # Where they are wanted: catalogue=, a branch of oxarium/apps for the store; only=upgrade,commands,numbers, some of the
 # machines; quiet=0, the upgrade measures neither memory nor speed, which is half of its time; rounds=3 of `numbers`.
-backend=52041714666 node=52037579246 router=52035288004 http_router=52035291261 dashboard=52042048894 cli=52035294535 from=0.1.0-rc.4.4,0.1.0-rc.4.3,0.1.0-rc.4.2,0.1.0-rc.4.1,0.1.0-rc.2 version=0.1.0 catalogue=next
+backend=52041714666 node=52037579246 router=52035288004 http_router=52035291261 dashboard=52047032218 cli=52035294535 from=0.1.0-rc.4.4,0.1.0-rc.4.3,0.1.0-rc.4.2,0.1.0-rc.4.1,0.1.0-rc.2 version=0.1.0 catalogue=next
