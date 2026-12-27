@@ -21,6 +21,9 @@ on:
       dashboard_run:
         description: Run id of oxarium/dashboard's release dry run (empty = as for backend)
         required: false
+      release_version:
+        description: "The version that this build calls itself, as it will be published (empty = 0.0.0-one-server)"
+        required: false
       apps:
         description: "Only these apps, by their names in the catalogue, with spaces between them (empty = all; - = none)"
         required: false
@@ -88,6 +91,7 @@ jobs:
       ADMIN_EMAIL: owner@one-server.test
       MAIL_DIR: /run/oxarium-backend/mail
       PARTS_BRANCH: ${{ github.ref_name }}
+      RELEASE_VERSION: ${{ inputs.release_version }}
       MEMORY_MB: ${{ matrix.machine.memory }}
       CPUS: "2"
       DISK_GB: "40"
@@ -102,6 +106,7 @@ jobs:
           RUNS: ${{ inputs.backend_run }} ${{ inputs.node_run }} ${{ inputs.router_run }} ${{ inputs.http_router_run }} ${{ inputs.dashboard_run }}
         run: |
           for id in $RUNS; do [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::not a run id: $id"; exit 1; }; done
+          [[ "$RELEASE_VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)?$ ]] || { echo "::error::release_version is not a version"; exit 1; }
           [[ "$PARTS_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::odd branch name"; exit 1; }
           echo "WORK=$RUNNER_TEMP/one-server" >> "$GITHUB_ENV"
 
