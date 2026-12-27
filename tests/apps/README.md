@@ -70,8 +70,9 @@ server's names are in no DNS, and its certificate is one that nobody else knows,
 - A private one in the server's own Forgejo, which comes from the store. Its owner gives the address and a token that may only read,
   and the page is there within five minutes. The data of its code (`notes/`) lies in a file of SQLite, so the server has made a disk
   for it. Then Forgejo gets one address to call, and a push is live, with the data.
-- A push that cannot be built says why, and what is live stays. A push to another branch starts nothing, and neither does somebody
-  without the secret. Neither the token nor the secret stands in a log, or open in the console's database.
+- A push that cannot be built says why, and what is live stays. One that is built and does not start says how it ended, or on which
+  port nothing listens, and what was live comes back. A push to another branch starts nothing, and neither does somebody without the
+  secret. Neither the token nor the secret stands in a log, or open in the console's database.
 - The project goes back to a backup of its disk. After a restart of the machine it is there with its data, and the next push is live.
   Nothing is left of it once it is deleted.
 

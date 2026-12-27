@@ -273,12 +273,17 @@ def private(state, me, workspace, out_path, projects):
     def pushed():
         return live(them["project"], them["code"], "The second version", words)
 
+    def over(deployment):
+        def there():
+            now = me.call("GET", f"/v1/deployments/{deployment['id']}")
+            return now["status"] in ("failed", "ready") and now
+
+        return drive.wait("its end", there, 600, 1)
+
     def broken():
         project, code, before = them["project"], them["code"], them["project"].runs()
         sha = code.push("A package that nobody has", requirements_txt=lambda text: text + "no-such-package-of-oxarium==1\n")
-        deployment = project.of(sha)
-        over = lambda: (lambda d: d["status"] in ("failed", "ready") and d)(me.call("GET", f"/v1/deployments/{deployment['id']}"))  # noqa: E731
-        ended = drive.wait("its end", over, 600, 1)
+        ended = over(project.of(sha))
         project.keeps("The second version", words, "after a push that cannot be built")
         again = project.runs() != before
         # What comes after this goes on from here, whatever was wrong until now.
@@ -289,6 +294,32 @@ def private(state, me, workspace, out_path, projects):
         if again:
             raise RuntimeError("what was live has started again")
         return {**repaired, "why": ended["status_detail"]}
+
+    def unwell():
+        """It is built and does not run: once it ends at its start, once it listens where nobody asks."""
+        project, code, said = them["project"], them["code"], []
+        file, last_words = os.path.join(code.folder, "Procfile"), "The shop has no key"
+        # So that nobody reads its port before it runs.
+        elsewhere = "import http.server as h; h.HTTPServer(('', 3000), h.SimpleHTTPRequestHandler).serve_forever()"
+        for message, start, why in (
+            ("Ends at its start", f"""python -c "raise SystemExit('{last_words}')\"""", "exited with code 1"),
+            ("Has a port of its own", f'python -c "{elsewhere}"', "nothing listens on port 8080, but on 3000"),
+        ):
+            with open(file, "w") as f:
+                f.write(f"web: {start}\n")
+            ended = over(project.of(code.push(message)))
+            said.append(f"{ended['status']}: {ended['status_message']} {ended['status_detail']}")
+            if (ended["status"], ended["status_message"]) != ("failed", "unhealthy") or why not in said[-1]:
+                raise RuntimeError(f"{message}: it is {said[-1]}")
+            if why.startswith("exited"):
+                log = f"/v1/deployments/{ended['id']}/logs?direction=backward&limit=100"
+                printed = lambda: any(last_words in line["line"] for line in me.call("GET", log)["data"])  # noqa: E731
+                drive.wait("what it has printed in the deployment's log", printed, 120, 1)
+            # It has a disk, so that the one before had to end first.
+            apps.answers(project.url())
+            project.keeps("The third version", words, f"after a push that {message.lower()}")
+        os.remove(file)
+        return {**live(project, code, "The third version", words), "why": said}
 
     def another_branch():
         project, code, before = them["project"], them["code"], len(them["project"].deployments())
@@ -316,6 +347,7 @@ def private(state, me, workspace, out_path, projects):
     ok = ok and step("one address to call: Forgejo has it, and nobody can use it without its secret", hook)
     if ok and (ok := step("a push is live, and the data is there", pushed)):
         ok = step("a push that cannot be built says why, and what is live stays", broken)
+        ok &= step("a push that does not start says why, and what was live comes back", unwell)
         ok &= step("a push to another branch starts nothing", another_branch)
         ok &= step("back to a backup of its disk", back)
     if addons.PASSWORDS:
