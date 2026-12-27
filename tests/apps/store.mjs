@@ -147,17 +147,26 @@ await step('the store shows every app of the catalogue, with its logo', async ()
 	await page.waitForURL(/\/apps$/);
 	await list.getByRole('listitem').first().waitFor();
 	await page.waitForLoadState('networkidle');
-	const without = await list
-		.getByRole('listitem')
-		.evaluateAll((all) => all.filter((one) => !one.querySelector('img')?.naturalWidth).map((one) => one.innerText.split('\n')[0]));
 	await picture('01-store');
 	// The popular ones stand at the top and once more among their kind: what counts are the apps, not the places.
 	const places = await list.getByRole('listitem').getByRole('link').evaluateAll((all) => all.map((one) => one.getAttribute('href').split('/').pop()));
 	const shown = new Set(places);
 	const missing = apps.filter((one) => !shown.has(one.slug)).map((one) => one.slug);
+	// A logo is loaded when its app comes onto the screen. One that does not load leaves a letter in its place, and no image.
+	for (const one of await list.getByRole('listitem').all()) await one.scrollIntoViewIfNeeded();
+	const without = await list.getByRole('listitem').evaluateAll(async (all) => {
+		const bare = () => all.filter((one) => !(one.querySelector('img')?.complete && one.querySelector('img').naturalWidth > 0));
+		const end = Date.now() + 30_000;
+		while (bare().length > 0 && Date.now() < end) await new Promise((done) => setTimeout(done, 250));
+		return bare().map((one) => one.querySelector('a').innerText.trim());
+	});
+	await picture('01-store-end');
+	// All that is wrong at once: the first fault may not hide the second.
+	const faults = [];
 	if (missing.length > 0 || shown.size !== apps.length)
-		throw new Error(`${shown.size} of ${apps.length} apps; not there: ${missing.join(', ') || 'none'}`);
-	if (without.length > 0) throw new Error(`without a logo: ${without.join(', ')}`);
+		faults.push(`${shown.size} of ${apps.length} apps; not there: ${missing.join(', ') || 'none'}`);
+	if (without.length > 0) faults.push(`without a logo: ${[...new Set(without)].join(', ')}`);
+	if (faults.length > 0) throw new Error(faults.join('; '));
 	return { apps: shown.size, places: places.length };
 });
 
