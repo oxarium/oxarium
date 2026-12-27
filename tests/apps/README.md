@@ -71,8 +71,9 @@ each of them with the libraries that people use, and knows them by the variables
   each question with a choice got another answer, and after it was taken away and brought back; the project's code finds it each
   time without a start of its own. Redis runs within 15 seconds of the click. No password stands in a log. The table says how much
   memory each takes, and what its settings say.
-- Redis and MySQL beside the code of one project: a deployment, a restart and a rollback leave them alone. A preview has its own, which
-  are empty and gone with it, and reaches those of production not even by their addresses. MySQL goes back to a backup.
+- Redis and MySQL beside the code of one project, which has names of its own for them (`CACHE_HOST`, `DATABASE_URL`), in a preview too:
+  a deployment, a restart and a rollback leave them alone. A preview has its own, which are empty and gone with it, and reaches those
+  of production not even by their addresses. MySQL goes back to a backup.
 - After a restart of the machine both are back with what was written. Of those that were taken away nothing is left once their day is
   over, and of the others once their project is deleted.
 

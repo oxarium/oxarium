@@ -27,6 +27,8 @@ CONFIG = '[services.web]\nkind = "web"\nport = 8080\n'
 RUNS_S = {"redis": 15}  # from the click until it runs, its image loaded
 FINDS_S = 60  # until the project's code finds one that has a new container
 DOTS = "••••••••"  # what stands for a password
+# True in a container of the project's code when its own names for Redis and MySQL lead to them.
+LEAD_THERE = '[ "$CACHE_URL" = "redis://default:$CACHE_PASSWORD@$CACHE_HOST:6379" ] && [ "$DATABASE_URL" = "$MYSQL_URL" ]'
 CHANGED = "after its settings were changed"
 # What its own program says in its container once the first other answer of a list is its answer.
 SAYS = {
@@ -93,6 +95,22 @@ class Shop:
 
         drive.wait("the restart of the project's code", over, 300, 1)
 
+    def run(self, line, service=None):
+        """What a line for a shell prints in a container of a service: of its own code, when none is said."""
+        path = f"/v1/environments/{self.environment}/services/{service or self.services()[0]['service_id']}/commands"
+        said = self.me.call("POST", path, {"command": ["sh", "-c", line], "wait_s": 25})
+        while said["state"] in ("waiting", "running"):
+            said = self.me.call("GET", f"{path}/{said['id']}?wait_s=25")
+        if said["exit_code"] != 0:
+            raise RuntimeError(f"a command in its container: {said['problem'] or said['exit_code']} {said['stderr'][-300:]}")
+        return said["stdout"]
+
+    def names_lead_there(self, when):
+        try:
+            self.run(LEAD_THERE)
+        except RuntimeError as err:
+            raise RuntimeError(f"{when} the names that the project's code has for Redis and MySQL do not lead to them: {err}") from None
+
     def add(self, slug, **more):
         addon = self.me.call("POST", f"/v1/environments/{self.environment}/addons", {"slug": slug, **more})
         return Added(self, addon)
@@ -130,14 +148,7 @@ class Added:
 
     def run(self, line):
         """What a line for a shell prints in its container."""
-        service = self.now()["services"][0]["service_id"]
-        path = f"/v1/environments/{self.shop.environment}/services/{service}/commands"
-        said = self.me.call("POST", path, {"command": ["sh", "-c", line], "wait_s": 25})
-        while said["state"] in ("waiting", "running"):
-            said = self.me.call("GET", f"{path}/{said['id']}?wait_s=25")
-        if said["exit_code"] != 0:
-            raise RuntimeError(f"a command in its container: {said['problem'] or said['exit_code']} {said['stderr'][-300:]}")
-        return said["stdout"]
+        return self.shop.run(line, self.now()["services"][0]["service_id"])
 
     def passwords(self):
         """Those in what it gives."""
@@ -269,12 +280,14 @@ def life(shop, step, state, mariadb):
     me, words, added = shop.me, [secrets.token_hex(8)], {}
 
     def begin():
-        # One with names that the project's code wants, one as it comes.
-        added["cache"] = shop.add("redis", name="cache", variables={"REDIS_URL": "CACHE_URL"})
-        added["mysql"] = shop.add("mysql")
+        # One under another name, and both with names besides that the project's code has for them.
+        its = {"CACHE_HOST": "host", "CACHE_PASSWORD": "password"}
+        added["cache"] = shop.add("redis", name="cache", variables={"REDIS_URL": "CACHE_URL"}, names=its)
+        added["mysql"] = shop.add("mysql", names={"DATABASE_URL": "url"})
         for addon in added.values():
             addon.starts()
         shop.restart()
+        shop.names_lead_there("after a restart")
         for addon in added.values():
             addon.write(words[0])
         if mariadb:  # it gives what MySQL gives, and those names are taken
@@ -302,6 +315,7 @@ def life(shop, step, state, mariadb):
         made = shop.deploy(preview={"branch": "try"})
         there = Shop(me, shop.project, made["environment_id"])
         url, own_url = there.url(), shop.url()
+        there.names_lead_there("in a preview")
         its = me.call("GET", f"/v1/environments/{there.environment}/addons")["data"]
         if {a["name"] for a in its} != set(added):
             raise RuntimeError(f"the preview has {[a['name'] for a in its]}")
