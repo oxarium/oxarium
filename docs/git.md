@@ -58,6 +58,9 @@ it is:
 What your project says itself comes first: a `start` script, a `Procfile`, or an [`oxarium.toml`](oxarium-toml.md) for other commands, another folder
 or several services.
 
+A project that is set up for Vercel, Netlify or Cloudflare (SvelteKit, Astro, React Router) is built as a server of its own here, without a change
+in the repository. Code that uses what only Cloudflare has, KV or Durable Objects for example, stays there, and the build says so.
+
 ## What it needs beside its code
 
 Your server reads that from the code too.
@@ -65,6 +68,8 @@ Your server reads that from the code too.
 - **Keys** that only have to be secret, Laravel's `APP_KEY` or a `JWT_SECRET`, are made once and stay.
 - **A database.** A project that works with PostgreSQL gets one, and its address under the names that its code reads: `DATABASE_URL`, or `DB_HOST`,
   `DB_USER` and the like.
+- **Its own address.** Code that asks for it as `APP_URL`, `NEXTAUTH_URL`, `NEXT_PUBLIC_SITE_URL` or the like gets it, while it is built and when it
+  runs. With a domain of its own it is that one, from the next deployment on.
 - **Migrations** run before each release: those of Laravel, Django, Prisma, Drizzle and others.
 - **A disk.** A project that keeps its data in a file, SQLite for example, gets a [disk](disks.md) with its first deployment, and the file lies there.
 - **Redis or MySQL** is one press on the project's page.
@@ -86,10 +91,14 @@ server finds data in a file beside the code, the project's page says so and offe
 | 1 GB | nothing: it has no room for builds | none |
 | 2 GB | 784 MB | 80. Not Angular with a server side, T3, Next.js in a Turborepo, Strapi |
 | 4 GB | 1.5 GB | 83. Not Strapi |
-| 8 GB and more | 3 GB | all |
+| 8 GB | 3.1 GB | all |
+| 16 GB | 6.2 GB | all, and large ones such as Umami, Linkwarden and Excalidraw |
 
 A build that needs more ends, and says so. Build such a project somewhere else: in [GitHub Actions](usage.md#deploy-from-github-actions), or with
 `oxa deploy` on your machine. Or [give the server more memory](install.md#a-larger-server): its builds have more from the next start on.
+
+While it runs, a build also needs room on the disk: 1 to 3 GB for most projects, 8 GB for the largest that we tried. It never takes the part that your
+databases need to go on writing. On a disk of 40 GB it begins while 5 GB are free; with less it waits ten minutes, and then says what is missing.
 
 One build runs at a time, and your apps go first. They still feel it a little: on a server with two processors, a WordPress page that takes 100 ms
 took 140 ms for the minute in which a Next.js site was built.
