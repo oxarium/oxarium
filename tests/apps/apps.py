@@ -3,26 +3,37 @@
 work: the API side of apps.sh (README.md beside this file).
 
     apps.py account STATE.json                   the admin's second factor, which the server asks for before it creates anything
-    apps.py shards CATALOG.json RUNNERS [APP…]   the apps in as many groups, their downloads about equal: a matrix as JSON
+    apps.py catalogue CHECKOUT OUT               the catalogue of a checkout of oxarium/apps, as its own workflow makes it, in
+                                                 the folder OUT. An app that the rules refuse, or whose image is not there,
+                                                 is not in it: OUT/left-out.jsonl says why
+    apps.py shards CATALOG.json MACHINES [APP…]  the apps in as many groups, their downloads about equal: a matrix as JSON
     apps.py run STATE.json OUT.jsonl APP…        each app: checked, installed, opened, installed over itself, opened
-                                                 again, deleted, before the next one comes
+                                                 again, watched for a while, deleted with all that it kept, before the
+                                                 next one comes
     apps.py together STATE.json OUT.jsonl        what a whole server has to do: an update that loads for a long time, WordPress
                                                  with its content over an update, five apps on one Postgres, a
                                                  docker-compose.yml from a README
     apps.py after STATE.json OUT.jsonl           after a restart of the machine: what `together` left running answers
     apps.py report OUT.jsonl …                   the table, in Markdown; exit 1 when something failed
 
-env: as tests/one-server/drive.py (DOMAIN, CONSOLE, CA, ADMIN_EMAIL, ADMIN_PASSWORD_FILE), and EDGE, the address that
-every name of the server leads to. An app's passwords are made by the server and never printed.
+env: as tests/one-server/drive.py (DOMAIN, CONSOLE, CA, ADMIN_EMAIL, ADMIN_PASSWORD_FILE, SSH_KEY), and EDGE, the address
+that every name of the server leads to. CATALOGUE: the catalog.tar.gz that the server has to install from, if it is not the
+one that it brings. An app's passwords are made by the server and never printed; what a failed app wrote last is.
 """
+import concurrent.futures
 import contextlib
+import datetime
 import html
 import http.cookiejar
 import json
 import os
+import pathlib
 import re
+import shutil
 import socket
+import subprocess
 import sys
+import tarfile
 import threading
 import time
 import urllib.error
@@ -33,7 +44,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import drive  # noqa: E402 - the gate's own client
 
 READY_S = 900  # an install loads the images first
-ANSWER_S = 180  # from "ready" to a page
+ANSWER_S = 300  # from "ready" to a page
+WATCHED_S = 20  # after the second start: nothing may start again and again
+GONE_S = 180  # from the click on "Delete": containers have their time to stop
+MORE_THAN_SAID = 1.1  # a start is never twice the same (scripts/try.py of oxarium/apps)
 SAMPLES = {"email": "someone@example.com", "url": "https://example.com", "number": "1", "secret": "a-long-secret", "text": "text"}
 
 
@@ -86,13 +100,19 @@ class Page:
             return 0, str(e)
 
 
+def is_there(status):
+    """A page that wants a password is there too."""
+    return 200 <= status < 400 or status in (401, 403)
+
+
 def answers(url, seconds=ANSWER_S):
-    """Seconds until the page is there. One that wants a password is there too."""
+    """What the page calls itself, once it is there: so that somebody who reads the table sees that it is the app."""
     began, status, said = time.monotonic(), 0, ""
     while time.monotonic() - began < seconds:
         status, said = Page().open(url)
-        if 200 <= status < 400 or status in (401, 403):
-            return round(time.monotonic() - began, 1)
+        if is_there(status):
+            title = re.search(r"<title[^>]*>(.*?)</title>", said, re.S | re.I)
+            return f"{status} {' '.join(html.unescape(title[1]).split())[:60] if title else 'without a title'}"
         time.sleep(1)
     raise RuntimeError(f"{url} does not answer within {seconds} s: {status} {' '.join(said.split())[:200]}")
 
@@ -135,13 +155,12 @@ def install(me, workspace, body, name, projects):
 
 
 def open_pages(me, project):
+    """What each of the app's pages calls itself, by its address."""
     app = me.call("GET", f"/v1/projects/{project['id']}/app")
     urls = [w["url"] for w in app["web"]]
     if not urls or None in urls:
         raise RuntimeError("the app has no address")
-    for url in urls:
-        answers(url)
-    return len(urls)
+    return {url: answers(url) for url in urls}
 
 
 def update(me, project, change=None):
@@ -159,6 +178,119 @@ def remove(me, project):
             raise
         me.call("POST", "/v1/auth/confirm", {"code": drive.totp(me.secret)})
         delete()
+
+
+# ---------------------------------------------------------------- what an app does on the machine
+
+
+def environment_of(me, project):
+    found = me.call("GET", f"/v1/projects/{project['id']}/environments")["data"]
+    return next(e["id"] for e in found if e["kind"] == "production")
+
+
+# What Docker counts as an app's memory: all but the files that the kernel has read and nobody has asked for since.
+MEMORY = """
+import glob, json, os
+out = {}
+for folder in glob.glob("/sys/fs/cgroup/oxarium/i-*"):
+    try:
+        now = int(open(folder + "/memory.current").read())
+        parts = dict(line.split() for line in open(folder + "/memory.stat"))
+    except OSError:
+        continue
+    out[os.path.basename(folder)] = now - int(parts.get("inactive_file", 0))
+print(json.dumps(out))
+"""
+
+
+def watched(me, project):
+    """The MiB of each service, a while after its start. None of them may have stopped for no good reason until then, or
+    start again and again."""
+    path = f"/v1/environments/{environment_of(me, project)}/services"
+    seen = lambda: {s["service_name"]: s for s in me.call("GET", path)["data"]}  # noqa: E731
+    starts = lambda service: sum(i["restarts"] for i in service["instances"])  # noqa: E731
+    before = seen()
+    time.sleep(WATCHED_S)
+    services, bad = seen(), []
+    for name, service in services.items():
+        # A job that has ended well is `stopped`, without a word why.
+        well = service["status"] in ("running", "sleeping", "scheduled") or (service["status"], service["status_message"]) == ("stopped", None)
+        if not well:
+            bad.append(f"{name} is {service['status']} {service['status_message'] or ''}".strip())
+        elif name in before and starts(service) > starts(before[name]):
+            bad.append(f"{name} starts again and again")
+    if bad:
+        raise RuntimeError("its page answers, but " + ", ".join(bad))
+    groups = json.loads(drive.on_machine("python3", "-I", "-B", "-c", MEMORY))
+    of = lambda service: [b for g, b in groups.items() for i in service["instances"] if g.startswith(f"i-{i['id']}-")]  # noqa: E731
+    return {name: round(sum(of(service)) / (1 << 20)) for name, service in services.items() if of(service)}
+
+
+def ended_for_memory(since):
+    """What the machine's kernel has ended since then because there was no memory left."""
+    lines = drive.on_machine("journalctl", "--no-pager", "-k", "-o", "cat", "--since", f"@{int(since)}").splitlines()
+    return [found[1] for found in (re.search(r"oom-kill:.*task=([^,]+)", line) for line in lines) if found]
+
+
+def last_words(me, project, lines=12):
+    """The last lines of each of its services: why it failed, for whoever repairs it."""
+    page = me.call("GET", f"/v1/environments/{environment_of(me, project)}/logs?limit=400")
+    out = {}
+    for one in page["data"]:  # the newest first
+        of = out.setdefault(one.get("service_name") or "?", [])
+        if len(of) < lines:
+            of.insert(0, one["line"][:300])
+    return out
+
+
+def ids_of(me, project):
+    """What its containers and its disks are called on the machine."""
+    services = me.call("GET", f"/v1/environments/{environment_of(me, project)}/services")["data"]
+    app = me.call("GET", f"/v1/projects/{project['id']}/app")
+    return {i["id"] for s in services for i in s["instances"]}, {v["id"] for v in app["volumes"]}
+
+
+# Where the agent and containerd keep something that has a container's or a disk's id in its name.
+PLACES = ["/sys/fs/cgroup/oxarium", "/run/oxarium-node", "/run/containerd", "/run/netns", "/var/lib/oxarium-node"]
+
+
+def left_over(ids):
+    names = [word for id in sorted(ids) for word in ("-o", "-name", f"*{id}*")][1:]
+    return drive.on_machine("find", *PLACES, "(", *names, ")", "-prune", "-print", timeout=120).splitlines() if ids else []
+
+
+def platform(sql):
+    """Something that the control plane's own database says or does."""
+    return drive.on_machine("sh", "-c", 'cd / && sudo -u postgres psql -XqAt -v ON_ERROR_STOP=1 -d oxarium -c "$1"', "sh", sql)
+
+
+KEPT = """SELECT (SELECT count(*) FROM service_volumes WHERE deleted_at IS NOT NULL)
+             + (SELECT count(*) FROM app_databases WHERE delete_after IS NOT NULL AND deleted_at IS NULL)"""
+
+
+def gone(me, project, urls, containers, disks):
+    """Deletes it, and says how many seconds later nothing of it was left. Its disks and its database are kept for a day, in
+    case somebody wants them back: here that day is over at once."""
+    with contextlib.suppress(Exception):  # whatever became of it, it is deleted
+        now = ids_of(me, project)
+        containers, disks = containers | now[0], disks | now[1]
+    remove(me, project)
+    began = time.monotonic()
+
+    def until(what, ids, over=lambda: True):
+        try:
+            drive.wait(what, lambda: over() and not left_over(ids), GONE_S, 1)
+        except RuntimeError as error:
+            raise RuntimeError(f"{error}: {', '.join(left_over(ids)[:5]) or 'the console still has them'}") from None
+
+    until("its containers are gone", containers)
+    platform("UPDATE service_volumes SET delete_after = now() WHERE deleted_at IS NOT NULL")
+    platform("UPDATE app_databases SET delete_after = now() WHERE delete_after IS NOT NULL AND deleted_at IS NULL")
+    until("its disks and its database are gone", containers | disks, lambda: platform(KEPT) == "0")
+    still = [url for url in urls if is_there(Page().open(url)[0])]
+    if still:
+        raise RuntimeError(f"it is deleted, and {still[0]} still answers")
+    return round(time.monotonic() - began, 1)
 
 
 def questions(app):
@@ -183,34 +315,68 @@ def room(me, workspace, slug, seconds=180):
         time.sleep(3)
 
 
+def when(text):
+    return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def catalogue_is_there(me):
+    """Waits until the server installs from the catalogue that it shall, and says which apps are in it."""
+    made = None
+    if os.environ.get("CATALOGUE"):
+        with tarfile.open(os.environ["CATALOGUE"]) as archive:
+            made = when(json.load(archive.extractfile("catalog.json"))["generated_at"])
+
+    def there():
+        said = me.call("GET", "/v1/apps")
+        return said["generated_at"] and (made is None or when(said["generated_at"]) == made) and {a["slug"] for a in said["data"]}
+
+    return drive.wait("the catalogue", there, seconds=300)
+
+
+def why_left_out(slug):
+    lines = drive.on_machine("journalctl", "--no-pager", "-u", "oxarium-backend", "-o", "cat").splitlines()
+    said = [one for one in lines if "is left out" in one and re.search(rf"\b{re.escape(slug)}\b", one)]
+    return said[-1][:800] if said else "its log does not say why"
+
+
 def run(state_path, out_path, slugs):
     state = json.load(open(state_path))
     me, workspace, bad = owner(state), state["workspace"], 0
-    drive.wait("the catalogue", lambda: {a["slug"] for a in me.call("GET", "/v1/apps")["data"]} >= set(slugs), seconds=180)
+    known = catalogue_is_there(me)
     for slug in slugs:
-        result, projects = {"app": slug, "ok": False}, []
+        result, projects, pages, ids, began = {"app": slug, "ok": False}, [], {}, (set(), set()), time.time()
         try:
+            if slug not in known:
+                raise RuntimeError(f"the console does not take it: {why_left_out(slug)}")
             app = me.call("GET", f"/v1/apps/{slug}")
             result["name"], result["memory_mb"] = app["name"], app["memory_mb"]
             result["room"] = room(me, workspace, slug)
             result["asked"] = questions(app)
             result |= install(me, workspace, {"slug": slug, "values": result["asked"]}, app["name"], projects)
+            pages, ids = result["pages"], ids_of(me, projects[0])
             # The same again over itself: new containers on the same disks and the same database.
             result["again_s"] = update(me, projects[0])
-            open_pages(me, projects[0])
+            result["pages_again"] = open_pages(me, projects[0])
+            result["took_mb"] = watched(me, projects[0])
+            if ended := ended_for_memory(began):
+                raise RuntimeError(f"the kernel has ended {', '.join(ended)}: there was no memory left")
             result["ok"] = True
         except Exception as error:  # noqa: BLE001 - written down, the next app comes
             result["error"] = " ".join(f"{error}".split())[:1500]
-            bad += 1
-        finally:
-            for project in projects:
-                try:
-                    remove(me, project)
-                except Exception as error:  # noqa: BLE001
-                    result |= {"ok": False, "error": f"{result.get('error', '')} not deleted: {error}".strip()[:1500]}
+        for project in projects:
+            if not result["ok"]:
+                with contextlib.suppress(Exception):
+                    result["last_words"] = last_words(me, project)
+            try:
+                result["gone_s"] = gone(me, project, pages, *ids)
+            except Exception as error:  # noqa: BLE001
+                result |= {"ok": False, "error": f"{result.get('error', '')} not deleted: {error}".strip()[:1500]}
+        bad += not result["ok"]
         with open(out_path, "a") as f:
             f.write(json.dumps(result) + "\n")
         print(line(result), flush=True)
+        for service, lines in result.get("last_words", {}).items():
+            print("\n".join(f"     {service} | {one}" for one in lines), flush=True)
     return bad
 
 
@@ -452,11 +618,60 @@ def after(state_path, out_path):
     return not step(out_path, "after a restart of the server every app is back, with its content", all_back)
 
 
-# ---------------------------------------------------------------- groups and the report
+# ---------------------------------------------------------------- the catalogue of a branch, groups and the report
 
 
-def shards(catalog, runners, wanted):
+def catalogue(checkout, out):
+    checkout, out, left_out = pathlib.Path(checkout), pathlib.Path(out), {}
+
+    def script(name, *rest):
+        return subprocess.run([sys.executable, "-B", f"scripts/{name}.py", *rest], cwd=checkout, capture_output=True, text=True)
+
+    def leave_out(slug, why):
+        left_out[slug] = " ".join(why.split())
+        shutil.rmtree(checkout / "apps" / slug)
+        print(f"left out: {slug}: {left_out[slug]}", flush=True)
+
+    slugs = sorted(p.name for p in (checkout / "apps").iterdir() if p.is_dir())
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        for slug, checked in zip(slugs, pool.map(lambda slug: script("check", slug), slugs)):
+            if checked.returncode:
+                said = [one.strip() for one in checked.stdout.splitlines() if one.startswith("    ")]
+                leave_out(slug, "the rules refuse it: " + ("; ".join(said) or checked.stderr[-500:]))
+    for tries in range(4):
+        built = script("catalog")
+        print(built.stdout + built.stderr, end="", flush=True)
+        if built.returncode == 0:
+            break
+        # A registry is asked a second time before somebody hears that it has no such image.
+        if tries == 0:
+            time.sleep(20)
+            continue
+        missing = dict(re.findall(r"(?m)^(\S+): (.+)$", built.stderr))
+        for folder in [p for p in (checkout / "apps").iterdir() if p.is_dir()]:
+            images = re.findall(r"""(?m)^\s*image:\s*["']?([^"'\s#]+)""", (folder / "docker-compose.yml").read_text())
+            if not_there := sorted({f"{image}: {missing[image]}" for image in images if image in missing}):
+                leave_out(folder.name, "its image is not there: " + "; ".join(not_there))
+    else:
+        sys.exit("the catalogue cannot be built")
+    out.mkdir(parents=True, exist_ok=True)
+    shutil.copy(checkout / "dist" / "catalog.tar.gz", out)
+    with open(out / "left-out.jsonl", "w") as f:
+        for slug, why in sorted(left_out.items()):
+            f.write(json.dumps({"app": slug, "ok": False, "error": why}) + "\n")
+
+
+SMALL_MIB, LARGE_MIB = 4096, 12288  # the machines
+FITS_MIB = 2400  # what one app may take of the small one
+
+
+def shards(catalog, machines, wanted):
     apps = {a["slug"]: a for a in json.load(open(catalog))["apps"]}
+    with contextlib.suppress(FileNotFoundError), open(os.path.join(os.path.dirname(catalog), "left-out.jsonl")) as f:
+        left_out = {json.loads(each)["app"] for each in f}
+        wanted = [w for w in wanted if w not in left_out] or ([] if not wanted else ["-"])
+    if wanted == ["-"]:
+        return print("[]")
     unknown = [w for w in wanted if w not in apps]
     if unknown:
         sys.exit(f"not in the catalogue: {', '.join(unknown)}")
@@ -464,18 +679,27 @@ def shards(catalog, runners, wanted):
     def weight(slug):  # a download, and what starting takes
         return sum(i.get("bytes") or 0 for i in apps[slug]["images"].values()) + 200_000_000
 
-    groups = [[] for _ in range(min(runners, len(wanted or apps)))]
-    for slug in sorted(wanted or apps, key=weight, reverse=True):
-        min(groups, key=lambda g: sum(map(weight, g))).append(slug)
-    print(json.dumps([{"name": str(i + 1), "apps": " ".join(sorted(g))} for i, g in enumerate(groups)]))
+    def in_groups(slugs, machines, mib):
+        groups = [[] for _ in range(min(machines, len(slugs)))]
+        for slug in sorted(slugs, key=weight, reverse=True):
+            min(groups, key=lambda g: sum(map(weight, g))).append(slug)
+        return [{"apps": " ".join(sorted(g)), "memory": str(mib)} for g in groups]
+
+    large = [slug for slug in wanted or apps if apps[slug]["settings"]["memory"] > FITS_MIB]
+    small = [slug for slug in wanted or apps if slug not in large]
+    for_large = min(-(-len(large) // 4), max(1, machines // 3)) if large else 0
+    groups = in_groups(small, max(1, machines - for_large), SMALL_MIB) + in_groups(large, for_large, LARGE_MIB)
+    print(json.dumps([{"name": str(i + 1), **g} for i, g in enumerate(groups)]))
 
 
 def line(r):
     mark = "ok  " if r["ok"] else "FAIL"
     if "test" in r:
         return f"{mark} {r['test']} ({r['seconds']} s){': ' + r['error'] if 'error' in r else ''}"
-    said = f"{r['open_s']} s to its page, again in {r['again_s']} s" if r["ok"] else r.get("error", "")
-    return f"{mark} {r['app']}: {said}"
+    if not r["ok"]:
+        return f"{mark} {r['app']}: {r.get('error', '')}"
+    took = f"{sum(r['took_mb'].values())} MiB ({', '.join(f'{name} {mib}' for name, mib in r['took_mb'].items())}), {r['memory_mb']} in its settings"
+    return f"{mark} {r['app']}: {', '.join(r['pages'].values())}: {r['open_s']} s to its page, again in {r['again_s']} s, {took}, all gone after {r['gone_s']} s"
 
 
 def report(paths):
@@ -488,22 +712,40 @@ def report(paths):
             print(f"- {'ok' if r['ok'] else '**FAIL**'}: {r['test']}, {r['seconds']} s {json.dumps(more) if more else ''}{' ' + r['error'] if 'error' in r else ''}")
         print()
     if apps:
-        print(f"### {sum(r['ok'] for r in apps)} of {len(apps)} apps work\n")
-        print("| App | | From the click to its page | Update | Download | Postgres | Notes |\n| --- | --- | ---: | ---: | ---: | --- | --- |")
-        for r in sorted(apps, key=lambda r: r["app"]):
+        works, fails = sorted(r["app"] for r in apps if r["ok"]), sorted(r["app"] for r in apps if not r["ok"])
+        print(f"### {len(works)} of {len(apps)} apps work\n")
+        for what, slugs in (("Fail", fails), ("Work", works)):
+            if slugs:
+                print(f"{what}: `{' '.join(slugs)}`\n")
+        print("| App | | Its page | From the click to its page | Update | Memory: took, in its settings | Download | Postgres | Deleted, all of it | Notes |")
+        print("| --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: | --- |")
+        for r in sorted(apps, key=lambda r: (r["ok"], r["app"])):
             def cell(key, unit):
                 return f"{r[key]} {unit}" if key in r else ""
-            said = r.get("error", "").replace("|", "\\|")
-            postgres = {True: "shared", False: ""}[bool(r.get("shared_postgres"))]
+
+            def plain(text):
+                return text.replace("|", "\\|")
+
+            memory = f"{r['memory_mb']} MiB" if "memory_mb" in r else ""
+            if "took_mb" in r:
+                took = sum(r["took_mb"].values())
+                memory = f"{took}, {memory}" if took <= r["memory_mb"] * MORE_THAN_SAID else f"**{took}**, {memory}"
+            pages = r.get("pages", {}).values()
             print(
-                f"| {r.get('name', r['app'])} | {'ok' if r['ok'] else '**FAIL** ' + said} | {cell('open_s', 's')} | {cell('again_s', 's')} |"
-                f" {cell('download_mb', 'MB')} | {postgres} | {', '.join(r.get('notes', []))} |"
+                f"| {r['app']} | {'ok' if r['ok'] else '**FAIL** ' + plain(r.get('error', ''))} | {plain(', '.join(pages))} | {cell('open_s', 's')} |"
+                f" {cell('again_s', 's')} | {memory} | {cell('download_mb', 'MB')} | {'shared' if r.get('shared_postgres') else ''} |"
+                f" {cell('gone_s', 's')} | {', '.join(r.get('notes', []))} |"
             )
+        for r in apps:
+            for service, lines in r.get("last_words", {}).items():
+                print(f"\n<details><summary>{r['app']}: the last lines of {service}</summary>\n\n```\n{chr(10).join(lines)}\n```\n\n</details>")
     return not rows or not all(r["ok"] for r in rows)
 
 
 def main():
     what, *rest = sys.argv[1:] or ["help"]
+    if what == "catalogue":
+        return catalogue(*rest)
     if what == "shards":
         return shards(rest[0], int(rest[1]), rest[2:])
     if what == "report":
