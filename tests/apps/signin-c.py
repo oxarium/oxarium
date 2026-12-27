@@ -119,23 +119,28 @@ def inside(pattern, text):
 
 def pgadmin(me):  # the user is an e-mail address
     wait("/login")
+    groups = "/browser/server_group/obj/"
+    in_page = lambda v: inside(r"csrfToken['\"]?\s*:\s*['\"]([^'\"]+)", v("GET", "/login")[1])
+    # It wants its token and a referrer for reading too, so a stranger is tried with both.
+    asked = lambda token: {"X-pgA-CSRFToken": token, "Referer": BASE + "/browser/"}
 
     def enter(password):
         v = Visitor()
-        token = inside(r"csrfToken['\"]?\s*:\s*['\"]([^'\"]+)", v("GET", "/login")[1])
-        v("POST", "/authenticate/login", headers=FORM, body=form(csrf_token=token, email=me[0], password=password, internal_button="Login"))
+        v("POST", "/authenticate/login", headers=FORM, body=form(csrf_token=in_page(v), email=me[0], password=password, internal_button="Login"))
         return v, *v("GET", "/browser/")
 
-    check("closed without a sign-in", status("GET", "/browser/server_group/obj/") in (302, 401))
+    v = Visitor()
+    s, b = v("GET", groups, headers=asked(in_page(v)), follow=False)
+    check("closed without a sign-in", s in (302, 401) and "CSRF" not in b, (s, b))
     v, s, b = enter("wrong")
     check("wrong password", "/login" in v.at, v.at)
     v, s, b = enter(me[1])
     check("sign-in", s == 200 and "/login" not in v.at, (s, v.at))
+    h = asked(inside(r"csrf_token['\"]\]?\s*[:=]\s*['\"]([^'\"]+)", v("GET", "/browser/js/utils.js")[1]))
     if not again:
-        token = inside(r"csrf_token['\"]\]?\s*[:=]\s*['\"]([^'\"]+)", v("GET", "/browser/js/utils.js")[1])
-        s, b = v("POST", "/browser/server_group/obj/", headers={"X-pgA-CSRFToken": token}, body={"name": "Kept group"})
+        s, b = v("POST", groups, headers=h, body={"name": "Kept group"})
         check("test data", s == 200, (s, b))
-    s, b = v("GET", "/browser/server_group/obj/")
+    s, b = v("GET", groups, headers=h)
     check("still there", "Kept group" in b, (s, b))
 
 
@@ -309,7 +314,7 @@ def librespeed(me):
     closed("/", "/backend/garbage.php?ckSize=1", "/backend/empty.php", "/backend/getIP.php")
     check("wrong password", status("GET", "/backend/garbage.php?ckSize=1", auth=(me[0], "wrong")) == 401)
     s, b = ask("GET", "/", auth=me)
-    check("sign-in", s == 200 and "speedtest" in b.lower(), (s, b[:300]))
+    check("sign-in", s == 200 and "LibreSpeed" in b, (s, b[:300]))
     s, b = ask("GET", "/backend/garbage.php?ckSize=2", auth=me)
     check("a download", s == 200 and len(b) > 1_000_000, (s, len(b)))
     check("an upload", status("POST", "/backend/empty.php", auth=me, body=bytes(5 << 20)) == 200)

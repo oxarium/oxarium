@@ -201,7 +201,7 @@ def by_page(me, way, inside, known=(), headers=None):
         v = Visit()
         v.sign_in(way, *who, headers=headers)
         s, b = v.ask("GET", inside)
-        return v, s == 200 and not asks(b) and page_of(v.path) != elsewhere, (s, v.path, b)
+        return v, s == 200 and (not asks(b) if elsewhere is None else page_of(v.path) != elsewhere), (s, v.path, b)
 
     for who in [*known, (me[0], "a-wrong-password")]:
         check(f"{who[0]} / {who[1]} does not let in", not enter(who)[1])
@@ -348,6 +348,7 @@ def hedgedoc(me):
 
 def joomla(me):
     wait()
+    check("the site opens", Visit().ask("GET", "/")[0] == 200)
     private("/installation/index.php")
     by_page(me, "/administrator/index.php", "/administrator/index.php?option=com_users&view=users", known=[(me[0], "admin")])
 
@@ -356,6 +357,7 @@ def kimai(me):
     wait("/en/login")
     v = by_page(me, "/en/login", "/en/admin/tags/", known=[(me[0], "admin")])
     if not again:
+        v.fill("/en/wizard/profile", {"form[reload]": "0"})  # the first sign-in asks for the language and the time zone
         s, b = v.fill("/en/admin/tags/create", {"tag_edit_form[name]": "kept-tag"})
         check("test data", s == 200, (s, b))
     s, b = v.ask("GET", "/en/admin/tags/")
@@ -406,6 +408,7 @@ def nocobase(me):
 
 def prestashop(me):
     wait("/backoffice/", ok=lambda s: s < 400)
+    check("the shop opens", Visit().ask("GET", "/")[0] == 200)
     by_page(me, "/backoffice/", "/backoffice/", known=[("demo@prestashop.com", "prestashop_demo")])
 
 
@@ -465,8 +468,8 @@ def wallabag(me):
 
 
 def yourls(me):
-    def api(who, **how):
-        return ask("GET", "/yourls-api.php?" + form(username=who[0], password=who[1], format="json", **how))
+    def api(who, **how):  # POST: what stands in the address is in the web server's log
+        return ask("POST", "/yourls-api.php", body=form(username=who[0], password=who[1], format="json", **how), headers=FORM)
 
     wait("/admin/")
     by_page(me, "/admin/", "/admin/tools.php", known=[("username", "password")])

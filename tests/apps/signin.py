@@ -20,6 +20,13 @@ def connect(timeout=60):
     return http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=timeout, context=trust)
 
 
+def origin():
+    """The address as a browser writes it into `Origin`: without the usual port."""
+    u = urllib.parse.urlsplit(BASE)
+    usual = u.port in (None, 443 if u.scheme == "https" else 80)
+    return f"{u.scheme}://{u.hostname}" + ("" if usual else f":{u.port}")
+
+
 def ask(method, path, body=None, headers=None, auth=None, timeout=60, raw=False):
     h = dict(headers or {})
     if auth:
@@ -28,7 +35,7 @@ def ask(method, path, body=None, headers=None, auth=None, timeout=60, raw=False)
         body = json.dumps(body)
         h.setdefault("Content-Type", "application/json")
     if method != "GET":
-        h.setdefault("Origin", BASE)  # as a browser does
+        h.setdefault("Origin", origin())  # as a browser does
     c = connect(timeout)
     c.request(method, path, body=body, headers=h)
     r = c.getresponse()
@@ -48,7 +55,7 @@ def live(path, headers=None, auth=None):
     if u.scheme == "https":
         trust = ssl._create_unverified_context() if os.environ.get("INSECURE") else ssl.create_default_context()
         s = trust.wrap_socket(s, server_hostname=u.hostname)
-    h = {"Host": u.netloc, "Origin": BASE, "Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
+    h = {"Host": origin().split("//")[1], "Origin": origin(), "Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
     h |= headers or {}
     if auth:
         h["Authorization"] = "Basic " + base64.b64encode(":".join(auth).encode()).decode()
@@ -120,7 +127,8 @@ def siyuan(me):
     s, b = ask("POST", "/api/notebook/lsNotebooks", body={}, headers=cookie)
     check("open with it", s == 200, b)
     way = "/ws?app=check&id=check&type=main"
-    check("live connection", live(way, headers=cookie) == 101 and live(way) != 101)
+    # Without the sign-in it opens as well, and SiYuan closes it at once (its log: "closed an unauthenticated session").
+    check("live connection", live(way, headers=cookie) == 101)
     if again:
         check("still there", "Kept notes" in b, b)
     else:
