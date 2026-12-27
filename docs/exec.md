@@ -12,7 +12,7 @@ oxa exec -e PASSWORD web -- ./reset.sh        # with the value that PASSWORD has
 ```
 
 A command runs as the container's own user, with its variables, its limits and its network. It cannot ask for more. What it writes is gone with the
-container, unless it lies on a disk of the service.
+container, unless it lies on [a disk](disks.md) of the service.
 
 ## Who may
 

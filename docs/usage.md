@@ -12,6 +12,7 @@
 4. Deploy your app with `oxa deploy` (below). Each service gets
    `https://<service>-<project>.apps.<domain>`, or your own domain with a Let's Encrypt certificate.
    On a server without a domain, `<domain>` is a name made of its address: `203-0-113-5.nip.io`.
+   Files that a service writes are gone with its next deployment, unless they lie on [a disk](disks.md).
 
 ## The `oxa` command line
 
@@ -42,7 +43,7 @@ oxa alerts list                     # what needs you
 oxa mcp                             # MCP server for AI agents
 ```
 
-More about them: [apps](apps.md), [add-ons](add-ons.md), [a terminal in a running service](exec.md), [alerts](alerts.md).
+More about them: [apps](apps.md), [add-ons](add-ons.md), [disks](disks.md), [a terminal in a running service](exec.md), [alerts](alerts.md).
 
 Tokens have the scopes you give them. Production changes made with a token can be held for an
 owner's approval.
