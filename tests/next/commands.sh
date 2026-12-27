@@ -62,7 +62,7 @@ cat > /etc/oxarium/second.env <<'ENV'
 BIND_ADDR=127.0.0.1:18080
 AGENT_BIND_ADDR=127.0.0.1:18443
 AUTH_BIND_ADDR=127.0.0.1:18081
-DATA_ADDR=127.0.0.1:18444
+DATA_ADDR=:18444
 MAIL_DIR=/run/one-server-second/mail
 ENV
 chown --reference=/etc/oxarium/backend.env /etc/oxarium/second.env

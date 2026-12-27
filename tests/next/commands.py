@@ -277,26 +277,30 @@ def streams(state, out):
 
     def screen():
         t = shell(state)
-        t.type("stty size\n")
-        t.sees(r"\n40 120\r?\n")
-        t.size(30, 100)
-        until = time.monotonic() + 10
-        while True:
+        try:
+            # A shell that can edit its line goes back to the line's start with \r before a program prints.
             t.type("stty size\n")
-            if t.sees(r"\n(\d+ \d+)\r?\n")[1] == "30 100":
-                break
-            if time.monotonic() > until:
-                raise RuntimeError("the new size of the window does not arrive")
-            time.sleep(0.5)
-        t.type("sleep 1000\n")
-        time.sleep(2)
-        t.type("\x03")
-        t.type("echo rc=$?\n")
-        t.sees(r"\nrc=130", 10)
-        t.type(f": {words['typed']}\n")
-        t.type("exit 5\n")
-        if (code := t.ends()) != 5:
-            raise RuntimeError(f"exit 5 in the shell ends oxa with {code}")
+            t.sees(r"[\r\n]40 120\r?\n")
+            t.size(30, 100)
+            until = time.monotonic() + 10
+            while True:
+                t.type("stty size\n")
+                if t.sees(r"[\r\n](\d+ \d+)\r?\n")[1] == "30 100":
+                    break
+                if time.monotonic() > until:
+                    raise RuntimeError("the new size of the window does not arrive")
+                time.sleep(0.5)
+            t.type("sleep 1000\n")
+            time.sleep(2)
+            t.type("\x03")
+            t.type("echo rc=$?\n")
+            t.sees(r"[\r\n]rc=130", 10)
+            t.type(f": {words['typed']}\n")
+            t.type("exit 5\n")
+            if (code := t.ends()) != 5:
+                raise RuntimeError(f"exit 5 in the shell ends oxa with {code}")
+        finally:
+            t.process.kill()  # a terminal that stays open counts for the next steps
 
     told(out, "a terminal has the window's size, also a new one; Ctrl-C stops what runs in it; its exit code is oxa's", screen)
 
@@ -396,6 +400,7 @@ def approvals(state, me, out):
         def owner():
             for _ in range(60):
                 for a in me.call("GET", f"/v1/workspaces/{state['workspace']}/approvals?status=pending")["data"]:
+                    a = me.call("GET", f"/v1/approvals/{a['id']}")  # only there is the command
                     if (a["resource"].get("exec") or {}).get("command") == ["echo", "waited"]:
                         found["approved"] = approve(me, a["id"])["status"]
                         return
