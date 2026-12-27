@@ -78,7 +78,9 @@ On a fresh Debian or Ubuntu server (x86_64, 1 GB of RAM or more), no domain need
 curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.sh | sudo sh
 ```
 
-It asks for your account and how people reach the server: its address (Enter), a free nip.io name or your domain. Deploy from your own machine:
+It asks for your account and how people reach the server: its address (Enter), a free nip.io name or your domain. New versions install from the console, with one click.
+
+Deploy from your own machine:
 
 ```sh
 curl -fsSL https://github.com/oxarium/cli/releases/latest/download/install.sh | sh
