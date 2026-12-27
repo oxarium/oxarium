@@ -7,7 +7,10 @@
 #   restart_backend                 the control plane reads backend.env again
 #   image NAME DIR [ARG…]           builds an image into the run's registry; prints the reference that the machine pulls
 #   release_with_site               the published release FROM_VERSION, by the line of its page, and the gate's site on it
-#   upgrade                         to the release that serve_release (common.sh) serves
+#   this_build                      the release that is tried from now on: of dist/, served as GitHub serves one; or PUBLISHED, a
+#                                   version that is out, from GitHub and GHCR. Sets version, site and url (common.sh)
+#   upgrade                         to that release, by its command, or by the line of the published one's page
+#   has_store VERSION               whether that release, which is on the server, has the app store
 #   run, py WORD…                   a step of upgrade.py; `py` goes on when it has written down that something was wrong
 #   while_visited NAME COMMAND…     the command, while somebody asks for every page of state.json all the time; with it
 #                                   NAME.log, and what of the server went on as it was. `results` is the table's file
@@ -95,7 +98,15 @@ release_with_site() {
   vm 'sudo tee /root/one-server/pss.py >/dev/null' < "$gate/pss.py"
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends wrk >/dev/null
 }
-upgrade() { vm "sudo env OXARIUM_RELEASES_URL=$url sh /root/one-server/install.sh upgrade --yes"; }
+this_build() { if [ -n "${PUBLISHED:-}" ]; then published "$PUBLISHED"; else serve_release "$repo"; fi; }
+upgrade() {
+  if [ -n "${PUBLISHED:-}" ]; then
+    vm "curl -fsSL $site/releases/download/v$version/install.sh | sudo sh -s -- upgrade --version $version --yes"
+  else
+    vm "sudo env OXARIUM_RELEASES_URL=$url sh /root/one-server/install.sh upgrade --yes"
+  fi
+}
+has_store() { vm "sudo grep -qs project_apps /opt/oxarium/releases/$1/oxarium-backend"; }
 
 ended() {
   local status=$?

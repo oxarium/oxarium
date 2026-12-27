@@ -9,6 +9,9 @@
 # - oxa-data (the Data API): the same from the backend's data/Dockerfile, when its dry run has it;
 # - postgres: node's images/postgres at the node dry run's commit.
 # They go to a registry on the runner's loopback, which the machine reaches as 10.0.2.2:5000.
+# A router or an `oxa` that keeps the release it had (a line of release/components/RELEASE_VERSION, by which the release
+# workflow takes it) is that published one, the routers by their own digest from GHCR: the server gets what people get, and an
+# upgrade replaces no container of theirs. Its run id is not looked at then.
 #
 #   tests/one-server/parts.sh WORKDIR
 #   env: RUN_BACKEND RUN_NODE RUN_ROUTER RUN_HTTP_ROUTER RUN_DASHBOARD RUN_CLI (run ids; empty: the
@@ -29,6 +32,11 @@ cd "$work"
 # A download that is refused is asked for again, waiting twice as long each time, for a quarter of an hour: GitHub
 # answers 503 for a few minutes now and then, and that says nothing about the release.
 get() { curl -fsSL --retry 10 --retry-max-time 900 --retry-all-errors "$@"; }
+published_oxa() { # version: by the line of its page
+  get "https://github.com/oxarium/cli/releases/download/v$1/install.sh" |
+    OXA_INSTALL_DIR="$PWD/parts/cli" sh
+  mv parts/cli/oxa "parts/cli/oxa-$1-x86_64-unknown-linux-musl"
+}
 
 # The registry image is pinned by digest. It listens on the loopback only.
 REGISTRY_IMAGE=registry:3@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
@@ -37,9 +45,7 @@ if [ -n "${PUBLISHED:-}" ]; then
   # Each part of a release may have a version of its own.
   cli=$(sed -n 's/^cli=//p' "$here/../../release/components/$PUBLISHED" 2>/dev/null || true)
   cli=${cli:-$PUBLISHED}
-  get "https://github.com/oxarium/cli/releases/download/v$cli/install.sh" |
-    OXA_INSTALL_DIR="$PWD/parts/cli" sh
-  mv parts/cli/oxa "parts/cli/oxa-$cli-x86_64-unknown-linux-musl"
+  published_oxa "$cli"
   mkdir -p dist
   for file in "oxarium-$PUBLISHED-linux-amd64.tar.gz" SHA256SUMS; do
     get -o "dist/$file" \
@@ -62,8 +68,32 @@ run_of() { # repo given-run-id
   echo "$id"
 }
 echo '{}' > parts.json
+# Whether the part keeps a release that is out: its line, and what GitHub says of that release. Its version is in `kept`,
+# its notes are in `notes`. A version that is still to come has a dry run.
+kept="" notes=""
+keeps() { # repo
+  kept=$(sed -n "s/^$1=//p" "$here/../../release/components/$RELEASE_VERSION" 2>/dev/null || true)
+  [ -n "$kept" ] || return 1
+  if notes=$(gh release view "v$kept" -R "oxarium/$1" --json body --jq .body 2>&1); then return 0; fi
+  [ "$notes" = "release not found" ] || { echo "oxarium/$1 $kept: $notes" >&2; exit 1; }
+  return 1
+}
+declare -A pinned=()
 fetch() { # repo given-run-id
   local repo=$1 id sha branch from
+  if [[ "$repo" =~ ^(router|http-router|cli)$ ]] && keeps "$repo"; then
+    sha=$(gh api "repos/oxarium/$repo/commits/v$kept" --jq .sha)
+    if [ "$repo" = cli ]; then
+      published_oxa "$kept"
+    else
+      pinned[$repo]=$(grep -oE "ghcr\.io/oxarium/$repo@sha256:[0-9a-f]{64}" <<<"$notes" | head -n 1 || true)
+      [ -n "${pinned[$repo]}" ] || { echo "the notes of oxarium/$repo $kept name no image" >&2; exit 1; }
+    fi
+    jq --arg r "$repo" --arg v "$kept" --arg sha "$sha" '.[$r] = {published: $v, commit: $sha}' \
+      parts.json > parts.json.new && mv parts.json.new parts.json
+    echo "oxarium/$repo: the published $kept, commit $sha"
+    return
+  fi
   id=$(run_of "$repo" "$2")
   [ -n "$id" ] || { echo "no successful release dry run of oxarium/$repo on main" >&2; exit 1; }
   from=$("$here/dryrun.sh" "$repo" "$id" "parts/$repo")
@@ -89,8 +119,13 @@ one() { # glob: exactly one file
 }
 commit() { jq -r --arg r "$1" '.[$r].commit' parts.json; }
 
-image() { # name: build, push, print the digest reference as the machine sees it
+image() { # name: build, push, print the digest reference as the machine sees it; or that of a published one
   local name=$1
+  if [ -n "${pinned[$name]:-}" ]; then
+    jq --arg n "$name" --arg d "${pinned[$name]#*@}" '.images[$n] = $d' parts.json > parts.json.new && mv parts.json.new parts.json
+    echo "${pinned[$name]}"
+    return
+  fi
   docker tag "one-server/$name" "127.0.0.1:5000/oxarium/$name:dry"
   docker push -q "127.0.0.1:5000/oxarium/$name:dry" >/dev/null
   local digest
@@ -103,6 +138,7 @@ image() { # name: build, push, print the digest reference as the machine sees it
 }
 
 for bin in router http-router; do
+  [ -z "${pinned[$bin]:-}" ] || continue
   dir="images/$bin" exe="oxarium-$bin"
   mkdir -p "$dir"
   get "https://raw.githubusercontent.com/oxarium/$bin/$(commit "$bin")/Dockerfile" -o "$dir/Dockerfile.repo"
