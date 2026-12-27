@@ -31,7 +31,7 @@ for gate in "$@"; do
     real) go "${one_server[@]}" -f real=true ;;
     # The newest of the releases that a server may come from, and those that `next` does not take.
     recover) for from in $(sed -n 's/^recover=//p' <<<"$read_line"); do go recover.yml "${runs[@]}" "${version[@]}" -f "from_version=$from"; done ;;
-    apps) go apps.yml "${runs[@]}" "${version[@]}" -f "catalogue=$(of catalogue)" -f apps=- -f together=true -f backups=true ;;
+    apps) go apps.yml "${runs[@]}" "${version[@]}" -f "catalogue=$(of catalogue)" -f apps=- -f together=true -f backups=both ;;
     *) echo "no gate is called $gate" >&2; exit 1 ;;
   esac
 done
