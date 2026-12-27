@@ -1,7 +1,8 @@
 name: next
 
 # All parts of one version together, as the installer brings them to a server (tests/next/README.md): a published
-# release becomes this build under visitors, goes back and comes forward again; commands in containers and alerts.
+# release becomes this build under visitors, goes back and comes forward again; a newer release that an operator installs
+# in the console; commands in containers and alerts.
 # Which parts: the line in tests/next/parts, or the input. The other gates of the same parts: tests/next/start.sh.
 on:
   workflow_dispatch:
@@ -67,8 +68,9 @@ jobs:
       - name: Boot the machine
         run: tests/one-server/vm.sh "$WORK"
 
-      - name: Gather this build's parts from the release dry runs
+      - name: Gather this build's parts from the release dry runs, or the published release
         env:
+          PUBLISHED: ${{ fromJSON(needs.parts.outputs.ids).published }}
           RUN_BACKEND: ${{ fromJSON(needs.parts.outputs.ids).backend }}
           RUN_NODE: ${{ fromJSON(needs.parts.outputs.ids).node }}
           RUN_ROUTER: ${{ fromJSON(needs.parts.outputs.ids).router }}
@@ -79,7 +81,13 @@ jobs:
 
       - name: A published release becomes this build
         if: ${{ matrix.machine.script == 'upgrade' }}
+        env:
+          PUBLISHED: ${{ fromJSON(needs.parts.outputs.ids).published }}
         run: tests/next/upgrade.sh "$WORK" "$GITHUB_WORKSPACE"
+
+      - name: A newer release is out, and one click installs it
+        if: ${{ matrix.machine.script == 'new-version' }}
+        run: tests/next/new-version.sh "$WORK" "$GITHUB_WORKSPACE"
 
       - name: How fast this build answers beside that release
         if: ${{ matrix.machine.script == 'numbers' }}

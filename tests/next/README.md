@@ -10,6 +10,10 @@ may come from (`from`, the first one goes the whole way), and the version that t
     tests/next/start.sh ci/next-gate                          every gate for these parts, what matters most first
     tests/next/start.sh ci/next-gate upgrade recover          only these
     PARTS="backend=… from=0.1.0-rc.4.1 version=…" tests/next/start.sh ci/next-gate upgrade
+    PARTS="published=0.1.1 from=0.1.0,0.1.0-rc.4.4" tests/next/start.sh ci/next-gate      a version that is out
+
+A router or an `oxa` that keeps the release it had, by a line of `release/components/<version>`, is that published one in every
+gate that knows the version (`tests/one-server/parts.sh`), whatever run the line here names.
 
 ## An upgrade under visitors (`upgrade.sh`, `upgrade.py`, `pages.mjs`)
 
@@ -17,18 +21,60 @@ A published release is installed by the line of its page, with a site that write
 
 - a visitor asks for every page in turn, four times a second on new connections and four times on kept ones, while the installer
   works and until the agent has replaced what it replaces. No request may go wrong;
-- containerd is started once at the most, and the site and its database are the same processes as before;
+- the installer ends well and warns of nothing: a step that it can do without is a warning when it does not work;
+- containerd is started once at the most, and the site and its database are the same processes as before. So is a router whose
+  image both releases name: its end would cut every connection to a database, and an app that asks for a pooled one gets an error;
 - the owner stays signed in, and what is in the database is the same;
 - a walk through the console in Chrome, by its links. An answer of 500 is always wrong, a refused call or a mistake of the page
-  when the walk before did not have it.
+  when the walk before did not have it. Of the store's apps each walk opens every fourth, and the next walk others: a page has the
+  app's images looked up, and nobody may have all of them looked up in two minutes.
 
-Then two apps from the store, one on the shared Postgres and one with a disk, and a restart. The first release goes further:
-`oxarium-install rollback` with these apps on the server and the same questions, and the same command once more to come forward,
-after which both apps are installed over themselves.
+Then two apps from the store, one on the shared Postgres and one with a disk, and a restart. The first release goes further: these
+apps are on the server before the upgrade (after it, if that release has no store), and the visitor asks for their pages too. Then
+`oxarium-install rollback` with the same questions, and the same command once more to come forward, after which both apps are
+installed over themselves.
 Memory at rest and the speed of a page are measured on the same machine before and after each way. More than 3 MiB or 5 % worse
 stands in bold; it makes nothing red.
 
 A server of a release before 0.1.0-rc.4 has no database without a bucket. `start.sh` gives those releases to the gate `recover`.
+
+## A newer release, and one click (`new-version.sh`, `new-version.mjs`, `latest.py`)
+
+The newest release in `from` becomes this build by its command, with the site and two apps of the store on the server. From then
+on the console asks a test's own address for the newest release (`latest.py`) and finds two, one after the other: this build
+under the next number, and one whose console never answers. For both the visitor asks all the time, as above, and
+
+- the owner reads of it in a project, follows the line to the installation's page, and presses the button once in Chrome;
+- the page says all the time that the upgrade runs. The first time it loads itself again and shows the new release. The second time
+  the server goes back by itself, and the page says that it did not work, and why;
+- the page calls no good backup a failed one, though the one before each upgrade is a file on the server and in no bucket;
+- the program that runs is the right release's, the unit's journal has the installer's words, and the audit log who asked;
+- the console asked once, and its question holds neither the version nor a name of the server.
+
+At the end `uninstall` takes the platform away, and what waits for the click with it.
+
+## "That was not me" (`not_me.py`)
+
+On the same server, between the upgrade and the first click. Three people sign in to two apps of one workspace before the upgrade
+and are still there after it. One of them gets a new password from somebody else, and an authenticator app; the button in the
+first of the two mails is tried as the world tries it:
+
+- the link is the same in both parts of the mail. Fifty `GET` and ten `HEAD` from another address, a form from another site, an
+  altered link and one brought to another app change nothing;
+- one press ends the passwords and sessions at both apps. The Data API gives nothing for the token of before within ten seconds,
+  though it has not expired; a mailed code leads back, and the authenticator app has stayed;
+- another visitor of both apps notices nothing; the console and the audit log say what happened, and no link stands in a journal;
+- made-up links make the address wait that they come from, and no other;
+- the workspace's database goes back to a moment before the upgrade: the password that the press had ended signs in again, and the
+  button works there too.
+
+The backend's own tests know the rules (`tests/not_me.rs`), and Chrome looks at the page in `tests/one-server/hosted.mjs`.
+
+## An app that closes after each answer (`visited.py`)
+
+Beside those steps, on the same server: an app with Python's own server, which sleeps after a minute without a visitor and has its
+health asked for every ten seconds. With a visit every ten seconds it is never put to sleep in five minutes; without one it sleeps,
+and wakes for the next. Its connections are open for milliseconds, so the agent has to know who has just gone.
 
 ## How fast it answers beside the release before (`numbers.sh`)
 

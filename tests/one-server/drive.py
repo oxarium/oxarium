@@ -48,6 +48,8 @@ edge only (with the installer's own CA; nothing is fetched without checking the 
                                  or why the server has none
   drive.py code ADDRESS SINCE    for supabase.mjs and hosted.mjs: the code of the newest mail to ADDRESS written
                                  after SINCE (epoch milliseconds), or nothing
+  drive.py not-me ADDRESS        for hosted.mjs: the link of the button "That was not me" in the first mail to
+                                 ADDRESS that has one, or nothing
 
 env: DOMAIN, CONSOLE (the console's host; console.DOMAIN unless set), ADMIN_EMAIL, ADMIN_PASSWORD_FILE, CA (the installer's ca.pem), APP_IMAGE
 (the web app as 10.0.2.2:5000/...@sha256:...), SSH_KEY (the machine's throwaway key), MAIL_DIR
@@ -55,7 +57,7 @@ env: DOMAIN, CONSOLE (the console's host; console.DOMAIN unless set), ADMIN_EMAI
 reaches the machine's names; unless set, PUBLIC_ADDRESS or else 127.0.0.1, the forwarded ports).
 STATE.json holds the run's secrets (the token, the TOTP secret); it stays on
 the runner and is not part of the artifact. Neither secrets, codes nor tokens are printed (but for
-`code`, whose caller keeps it to itself).
+`code` and `not-me`, whose caller keeps it to itself).
 """
 import base64
 import contextlib
@@ -89,6 +91,14 @@ def tls():
     return ssl.create_default_context(cafile=os.environ["CA"])
 
 
+class Refused(RuntimeError):
+    """An answer that was not expected. `again`: after how many seconds the console wants to be asked again, if it says so."""
+
+    def __init__(self, said, status, again=None):
+        super().__init__(said)
+        self.status, self.again = status, int(again) if again and again.isdigit() else None
+
+
 class Client:
     """JSON over HTTPS with a cookie jar (the admin's session) or a bearer token."""
 
@@ -111,13 +121,14 @@ class Client:
         else:
             # Cookie requests that change something name the console as their origin (CSRF).
             req.add_header("Origin", CONSOLE)
+        again = None
         try:
             with self.opener.open(req, timeout=60) as resp:
                 status, raw = resp.status, resp.read()
         except urllib.error.HTTPError as error:
-            status, raw = error.code, error.read()
+            status, raw, again = error.code, error.read(), error.headers.get("Retry-After")
         if status not in expect:
-            raise RuntimeError(f"{method} {path}: {status} {raw[:2000]!r}")
+            raise Refused(f"{method} {path}: {status} {raw[:2000]!r}", status, again)
         return json.loads(raw) if raw else None
 
 
@@ -404,11 +415,13 @@ def page_view(state, opener):
             raise RuntimeError(f"beacon {resp.status}")
 
 
-# Runs on the machine as root: the code of the newest mail to an address written after a moment.
-READ_CODE = """
+# Runs on the machine as root: what a pattern finds in the newest mail to an address written after a moment, or in the
+# first one that has it.
+READ_MAIL = """
 import email, os, re, sys
 folder, address, after = sys.argv[1], sys.argv[2].lower(), int(sys.argv[3])
-for name in sorted(os.listdir(folder), reverse=True):
+newest, pattern = sys.argv[4] == "newest", sys.argv[5]
+for name in sorted(os.listdir(folder), reverse=newest):
     if not name.endswith(".eml") or int(name.split("-")[0]) <= after:
         continue
     with open(os.path.join(folder, name), "rb") as f:
@@ -420,9 +433,10 @@ for name in sorted(os.listdir(folder), reverse=True):
         for part in mail.walk()
         if part.get_content_type() == "text/plain"
     )
-    found = re.search(r"\\b(\\d{6})\\b", text)
-    print(found.group(1) if found else "")
-    break
+    found = re.search(pattern, text)
+    if found or newest:
+        print(found.group(1) if found else "")
+        break
 """
 
 
@@ -446,8 +460,14 @@ def mailed_since():
 
 def newest_code(address, after_ms):
     """The sign-in code mailed to `address` after `after_ms`, read over SSH (never printed)."""
-    out = on_machine("python3", "-I", "-B", "-c", READ_CODE, os.environ["MAIL_DIR"], address, str(after_ms))
+    out = from_mail(address, after_ms, "newest", r"\b(\d{6})\b")
     return out if re.fullmatch(r"\d{6}", out) else None
+
+
+def from_mail(address, after_ms, which, pattern):
+    return on_machine(
+        "python3", "-I", "-B", "-c", READ_MAIL, os.environ["MAIL_DIR"], address, str(after_ms), which, pattern
+    )
 
 
 def end_user_sign_in(state, opener, email):
@@ -861,6 +881,8 @@ def main():
         passkeys(sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == "code":
         print(newest_code(sys.argv[2], int(sys.argv[3])) or "")
+    elif len(sys.argv) == 3 and sys.argv[1] == "not-me":
+        print(from_mail(sys.argv[2], 0, "first", r"(https://\S+/not-me\?t=[\w-]+)"))
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)

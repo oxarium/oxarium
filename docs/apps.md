@@ -17,8 +17,6 @@ database themselves.
 **More settings** has the choice **Its own Postgres**, which starts the one from the app's file instead. Redis, MySQL and
 everything else always belongs to its app alone.
 
-Beside the memory of the app itself, Oxarium takes about 35 MiB more while an app runs whose file has a `healthcheck`, once for all of them.
-
 ## Your own docker-compose
 
 **Your own docker-compose** takes the file you have. Paste it or drop it: you see what it will create, and what is different
@@ -29,7 +27,6 @@ here, before you install anything.
 - `${NAME}` without a value is asked for. Passwords and keys that only the app's own services share are made when you leave them empty.
 - A plain `postgres` is replaced by the shared one, unless you say otherwise.
 - A service that is only there to set something up runs once and then stands there as **Done**. It runs again at the next deployment.
-  Put `sleep 1` behind a command that is done at once, such as a `chown`: a service that is gone within a moment counts as failed.
 
 Not possible: `build` (use a finished image), folders of the server, the Docker socket, `privileged` and the server's own network. The page says
 which line it is.

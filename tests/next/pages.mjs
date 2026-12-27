@@ -8,9 +8,9 @@
 //      BROWSER_DIR (where playwright-core is)
 // DIR gets a picture of each page with a fault.
 import { createHmac } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 const { chromium } = createRequire(join(process.env.BROWSER_DIR, 'here.js'))('playwright-core');
 const [statePath, out, dir] = process.argv.slice(2);
@@ -18,6 +18,10 @@ const state = JSON.parse(readFileSync(statePath, 'utf8'));
 const base = `https://${process.env.CONSOLE || `console.${process.env.DOMAIN}`}`;
 const PAGES = 130; // at the most
 const ALIKE = 3; // pages with the same path but for an id
+// Of the store's apps a walk opens every fourth, and the next walk others. Each page has the app's images looked up, and a
+// person may have 90 of them looked up at once: all apps in two minutes are too many while a registry refuses.
+const SHARE = 4;
+const APP = /^\/w\/[^/]+\/apps\/(?!(?:compose|database)$)[^/]+$/;
 const QUIET_MS = 500; // nothing is asked for this long: the page is there
 const PATIENCE_MS = 9_000; // the console asks again when a call has failed
 mkdirSync(dir, { recursive: true });
@@ -73,7 +77,12 @@ page.on('response', async (response) => {
 	if (!api(response.url())) return;
 	// A stream of events stays open: it is no answer that somebody waits for.
 	if ((response.headers()['content-type'] ?? '').startsWith('text/event-stream')) over(request);
-	if (response.status() < 400) return;
+	if (response.status() < 400) {
+		if (!response.url().endsWith('/apps/check')) return;
+		const { errors: found = [] } = await response.json().catch(() => ({}));
+		walk.images_not_looked_up += found.filter((one) => one.key === 'image').length;
+		return;
+	}
 	const mine = answers;
 	const said = await response.json().catch(() => ({}));
 	const one = { status: response.status(), method: request.method(), path: shape(new URL(response.url()).pathname), code: said.code };
@@ -102,7 +111,8 @@ const signedIn = (sign) =>
 		return (await fetch('/v1/me')).ok;
 	}, sign);
 
-const walk = { when: basename(dir).replace(/^pages-/, ''), signed_in_anew: false, pages: [] };
+const walk = { when: basename(dir).replace(/^pages-/, ''), signed_in_anew: false, images_not_looked_up: 0, pages: [] };
+const turn = readdirSync(dirname(out)).filter((name) => /^pages-.*\.json$/.test(name)).length; // the walks before this one
 [answers, errors, open, moved] = [[], [], new Set(), Date.now()];
 await page.goto(`${base}/login`, { waitUntil: 'load' });
 if (!(await signedIn())) {
@@ -115,6 +125,7 @@ if (!(await signedIn())) {
 const queue = ['/', '/servers', '/admin/workspaces', '/account'];
 const known = new Set(queue);
 const alike = new Map();
+let apps = 0;
 while (queue.length > 0 && walk.pages.length < PAGES) {
 	const path = queue.shift();
 	[answers, errors, open, moved] = [[], [], new Set(), Date.now()];
@@ -136,6 +147,7 @@ while (queue.length > 0 && walk.pages.length < PAGES) {
 			const url = new URL(link, base);
 			if (url.origin !== base || known.has(url.pathname) || /^\/(v1|login|invite|setup)(\/|$)/.test(url.pathname)) continue;
 			known.add(url.pathname);
+			if (APP.test(url.pathname) && apps++ % SHARE !== turn % SHARE) continue;
 			const like = shape(url.pathname);
 			alike.set(like, (alike.get(like) ?? 0) + 1);
 			if (like === url.pathname || alike.get(like) <= ALIKE) queue.push(url.pathname);

@@ -10,7 +10,7 @@ Sizes are MiB (1 MiB = 1.049 MB).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/server-1gb-dark.svg">
-  <img src="images/server-1gb-light.svg" alt="A 1 GB server in use: Oxarium 104 MiB, the website and its databases 226 MiB, Linux and sandboxes 91 MiB, free 546 MiB">
+  <img src="images/server-1gb-light.svg" alt="A 1 GB server in use: Oxarium 98 MiB, the website and its databases 224 MiB, Linux and sandboxes 103 MiB, free 540 MiB">
 </picture>
 
 Debian 13 with 1 GB of memory, 2 vCPUs and no swap, installed with the default answers. On it runs one website that reads Postgres
@@ -19,34 +19,33 @@ on every page and sends an analytics event, with sign-in for its visitors. *Norm
 
 | Oxarium's own services | Normal | Load | After |
 | --- | ---: | ---: | ---: |
-| Control plane: API, console, sign-in, payments, analytics | 25.8 | 24.8 | 25.9 |
-| Its Postgres 18, all processes | 59.8 | 68.0 | 62.5 |
-| Node agent | 8.3 | 8.4 | 8.4 |
-| HTTP router | 4.9 | 5.5 | 5.6 |
-| Postgres router | 4.5 | 4.5 | 4.5 |
-| Backup storage: stops when nothing is written | 0.9 | 2.6 | 1.2 |
+| Control plane: API, console, sign-in, payments, analytics | 26.3 | 25.4 | 26.3 |
+| Its Postgres 18, all processes | 53.5 | 57.8 | 51.0 |
+| Node agent | 8.4 | 8.5 | 8.5 |
+| HTTP router | 4.9 | 5.6 | 5.6 |
+| Postgres router | 4.6 | 4.5 | 4.6 |
+| Backup storage: stops when nothing is written | 0.9 | 2.5 | 1.2 |
 | containerd: stops when nobody deploys | 0 | 0 | 0 |
-| **Together** | **104.2** | **113.8** | **108.0** |
+| **Together** | **98.5** | **104.3** | **97.2** |
 
-At its highest the platform took 116 MiB in these phases, and 144 MiB for the moments in which containerd ran right after the deployment.
-Beside it on the same machine: the website in its sandbox 162, the databases (the site's and the one that holds the sign-in accounts) 63,
-the runtime's helper processes 38 and Debian itself 53. The kernel never had less than 540 MiB to give away, and it killed nothing.
-[The run](https://github.com/oxarium/oxarium/actions/runs/52054740651)
+At its highest the platform took 106 MiB in these phases, and 139 MiB for the moments in which containerd ran right after the deployment.
+Beside it on the same machine: the website in its sandbox 161, the databases (the site's and the one that holds the sign-in accounts) 63,
+the runtime's helper processes 38 and Debian itself 53. The kernel never had less than 535 MiB to give away, and it killed nothing.
+[The run](https://github.com/oxarium/oxarium/actions/runs/52080645543)
 
-During the load the server answered 85,182 requests, all of them:
+During the load the server answered 88,391 requests, all of them:
 
 | Request | Answered | p50 | p95 |
 | --- | ---: | ---: | ---: |
-| API call with a token | 33,609 | 5 ms | 8 ms |
-| Public settings of the console | 33,820 | 5 ms | 8 ms |
-| Page of the website, reads Postgres | 10,827 | 16 ms | 22 ms |
-| Page that opens a new database connection | 6,926 | 26 ms | 34 ms |
+| API call with a token | 34,845 | 5 ms | 7 ms |
+| Public settings of the console | 35,035 | 5 ms | 7 ms |
+| Page of the website, reads Postgres | 10,987 | 16 ms | 22 ms |
+| Page that opens a new database connection | 7,524 | 23 ms | 31 ms |
 
 Memory is **PSS**, read from `/proc/<pid>/smaps_rollup` every five seconds: a page that several processes share is divided between them, so the
 numbers add up. All processes of a service are counted.
 
-The optional full analytics service adds about 45 MiB. While an app runs whose compose file has a `healthcheck`, containerd does not stop: about
-35 MiB more, once for all such apps ([the run](https://github.com/oxarium/oxarium/actions/runs/52044915956)).
+The optional full analytics service adds about 45 MiB.
 
 ## Waking up
 
@@ -55,8 +54,8 @@ click to the whole page:
 
 | What sleeps | Median | Slowest |
 | --- | ---: | ---: |
-| The app | 0.76 s | 0.80 s |
-| The app and its database | 0.89 s | 0.97 s |
+| The app | 0.68 s | 0.90 s |
+| The app and its database | 0.80 s | 0.82 s |
 
 ## Speed
 
@@ -83,7 +82,7 @@ where the table says otherwise.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/memory-platforms-dark.svg">
-  <img src="images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it, in MiB: Oxarium 91, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
+  <img src="images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it, in MiB: Oxarium 86, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
 </picture>
 
 Five self-hosted platforms before anybody uses them. Each was installed with its defaults, as its own documentation says, on a fresh Debian 13 machine
@@ -93,7 +92,7 @@ the lowest and the highest in brackets.
 
 | | Memory after a restart, MiB | Right after the install, MiB | CPU at rest, % of one core | Disk, MiB | Processes |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Oxarium | 91 (90–93) | 94 (93–97) | 0.5 (0.5–0.6) | 1,036 | 13 |
+| Oxarium | 86 (86–87) | 93 (93–94) | 0.5 (0.5–0.6) | 1,037 | 13 |
 | Coolify | 937 (926–939) | 1,017 (1,011–1,032) | 10.1 (10.1–11.2) | 3,287 (3,286–3,289) | 65 |
 | Dokploy | 545 (542–546) | 578 (571–578) | 0.7 (0.6–2.8) | 3,002 | 25 (25–26) |
 | CapRover | 356 (349–360) | 390 (389–390) | 0.4 | 1,776 (1,775–1,776) | 18 |
@@ -106,8 +105,8 @@ you run on it.
 Shortly before v0.1.0-rc.2 Oxarium took 69 MiB: an install without a bucket had no databases and no sign-in for apps then.
 
 Measured on 24 December 2026: Coolify 4.7.13, Dokploy 0.31.13, CapRover 1.17.0 and Supabase's self-hosted setup of that day; on 27 December:
-Oxarium v0.1.0. [How it is measured](../tests/compare/README.md), [the run](https://github.com/oxarium/oxarium/actions/runs/51516090311) with every image and
-its version, and [the one of Oxarium](https://github.com/oxarium/oxarium/actions/runs/52044947641). Is something unfair? Please open an issue.
+Oxarium v0.1.1. [How it is measured](../tests/compare/README.md), [the run](https://github.com/oxarium/oxarium/actions/runs/51516090311) with every image and
+its version, and [the one of Oxarium](https://github.com/oxarium/oxarium/actions/runs/52080673419). Is something unfair? Please open an issue.
 
 ### Sign-in calls, next to Supabase
 

@@ -4,7 +4,9 @@
 #
 #   tests/next/upgrade.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, FROM_VERSION (the published release),
-#        WAY (whole: all of it; up: only to this build, and the apps),
+#        PUBLISHED (a published release in place of this build),
+#        WAY (whole: all of it, with the apps of the store there from the beginning if the first release has it; up: only to
+#        this build, and then the apps),
 #        QUIET_SECONDS (how long the memory is looked at in each round, 240; 0: neither memory nor speed)
 # WORKDIR holds the machine (vm.sh, with SPEED_NET) and this build's release (parts.sh). Writes WORKDIR/next/.
 set -euo pipefail
@@ -20,8 +22,6 @@ umask 077
 export DOMAIN CONSOLE
 trap ended EXIT
 results=next/results.jsonl
-run() { python3 -I -B "$here/upgrade.py" "$@"; }
-py() { run "$@" || failed=1; }   # it has written down what was wrong: the next step comes
 
 restarted() {
   local boot start=$SECONDS
@@ -44,25 +44,6 @@ measured() { # what runs
   run measure state.json next/rounds.jsonl "$1" "${QUIET_SECONDS:-240}" || result "$1: memory and speed are measured, no request is refused" false
 }
 
-# Somebody looks at the pages from before the command until the agent has replaced what it replaces, and a while more.
-while_visited() { # name, command…
-  local name=$1 visitor ok=true
-  shift
-  python3 -I -B "$here/upgrade.py" visitor state.json "$results" "$name" &   # not by `run`: the signal is for this one
-  visitor=$!
-  sleep 5
-  py processes > "next/processes-$name.json"
-  "$@" > "next/$name.log" 2>&1 || ok=false
-  tail -n 15 "next/$name.log"
-  result "the installer ends well: $name" "$ok" "$(jq -nc --rawfile log "next/$name.log" '{said: ($log | split("\n") | map(select(. != "")) | .[-3:])}')"
-  py settled "$results" "$name" "next/processes-$name.json"
-  sleep 15
-  kill -TERM "$visitor"
-  # shellcheck disable=SC2034  # lib.sh reads it at the end
-  wait "$visitor" || failed=1
-  grep -qF "nobody who visits gets an error: $name" "$results" || result "the visitor writes down what they saw: $name" false
-}
-
 walk() { # when, and the walk that it is compared with
   BROWSER_DIR="$work/browser" node "$here/pages.mjs" state.json "next/pages-$1.json" "next/pages-$1" ||
     result "a walk through the console, $1" false
@@ -75,32 +56,40 @@ npm install --prefix browser --no-save --no-audit --no-fund --ignore-scripts --l
 run session state.json
 result "$FROM_VERSION is installed, with a site and its database" true
 
-measured "$FROM_VERSION"
+# One app keeps connections to the shared Postgres open: it notices when the router in between is cut off.
+with="" usual=before
+if [ "${WAY:-whole}" = whole ] && has_store "$FROM_VERSION"; then
+  with=", with the apps"
+  py apps state.json "$results"
+fi
+measured "$FROM_VERSION$with"
 walk before
 py data state.json next/data.json
 
 # --- to this build --------------------------------------------------------------------------------
-serve_release "$repo"
+this_build
 while_visited upgrade upgrade
 healthy || { result "the console answers after the upgrade" false; exit 1; }
 py data state.json next/data.json "$results" "after the upgrade"
 py open state.json "$results" "after the upgrade"
 walk upgraded before
-measured "$version"
+measured "$version$with"
 
 # --- an app from the store, and back ----------------------------------------------------------------
-py apps state.json "$results"
-if [ "${WAY:-whole}" = up ]; then
-  check "the machine restarts, and the site is back" restarted
-  py open state.json "$results" "after the restart"
-  exit 0
+if [ -z "$with" ]; then
+  py apps state.json "$results"
+  if [ "${WAY:-whole}" = up ]; then
+    check "the machine restarts, and the site is back" restarted
+    py open state.json "$results" "after the restart"
+    exit 0
+  fi
+  usual="with-apps"
+  walk "$usual" before
 fi
-walk with-apps before
 # A release from before the app store starts none of the store's containers and gives them no visitors, and its list of
 # all databases is an error. The installer says the first before it goes there; both are over with the way forward.
 NO_STORE=false KNOWN=""
-vm "sudo grep -qs project_apps /opt/oxarium/releases/$FROM_VERSION/oxarium-backend" ||
-  NO_STORE=true KNOWN="500 /v1/admin/databases"
+has_store "$FROM_VERSION" || NO_STORE=true KNOWN="500 /v1/admin/databases"
 export NO_STORE KNOWN
 while_visited rollback vm 'sudo oxarium-install rollback'
 check "the console answers after the way back" healthy
@@ -110,7 +99,7 @@ fi
 py data state.json next/data.json "$results" "after the way back"
 py open state.json "$results" "after the way back"
 walk back before
-measured "$FROM_VERSION, with the apps"
+measured "$FROM_VERSION, with the apps${with:+, again}"
 
 # --- forward again ------------------------------------------------------------------------------------
 while_visited forward vm 'sudo oxarium-install rollback'
@@ -119,5 +108,5 @@ check "the console answers after the way forward" healthy
 py data state.json next/data.json "$results" "after the way forward"
 py open state.json "$results" "after the way forward"
 py work state.json "$results"
-walk forward with-apps
-measured "$version, with the apps"
+walk forward "$usual"
+measured "$version, with the apps${with:+, again}"

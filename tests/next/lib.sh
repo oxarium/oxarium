@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2154
-# What upgrade.sh and commands.sh share; sourced after tests/one-server/common.sh, in the work directory.
+# What upgrade.sh, new-version.sh, commands.sh and numbers.sh share; sourced after tests/one-server/common.sh, in the work directory.
 #
 #   result NAME true|false [JSON]   a line of next/results.jsonl
 #   check NAME COMMAND…             the same, by how the command ended
@@ -7,7 +7,13 @@
 #   restart_backend                 the control plane reads backend.env again
 #   image NAME DIR [ARG…]           builds an image into the run's registry; prints the reference that the machine pulls
 #   release_with_site               the published release FROM_VERSION, by the line of its page, and the gate's site on it
-#   upgrade                         to the release that serve_release (common.sh) serves
+#   this_build                      the release that is tried from now on: of dist/, served as GitHub serves one; or PUBLISHED, a
+#                                   version that is out, from GitHub and GHCR. Sets version, site and url (common.sh)
+#   upgrade                         to that release, by its command, or by the line of the published one's page
+#   has_store VERSION               whether that release, which is on the server, has the app store
+#   run, py WORD…                   a step of upgrade.py; `py` goes on when it has written down that something was wrong
+#   while_visited NAME COMMAND…     the command, while somebody asks for every page of state.json all the time; with it
+#                                   NAME.log, and what of the server went on as it was. `results` is the table's file
 #   ended                           at the end, also after a mistake: what the services wrote, without a secret in it;
 #                                   it ends well unless `failed` is 1
 #
@@ -50,6 +56,29 @@ image() { # name dir [docker build's arguments]
   echo "10.0.2.2:5000/${at#*/}@$digest"
 }
 
+run() { python3 -I -B "$repo/tests/next/upgrade.py" "$@"; }
+py() { run "$@" || failed=1; }   # it has written down what was wrong: the next step comes
+
+# Somebody looks at the pages from before the command until the agent has replaced what it replaces, and a while more.
+while_visited() { # name, command…
+  local name=$1 visitor ok=true
+  shift
+  python3 -I -B "$repo/tests/next/upgrade.py" visitor state.json "$results" "$name" &   # not by `run`: the signal is for this one
+  visitor=$!
+  sleep 5
+  py processes > "next/processes-$name.json"
+  "$@" > "next/$name.log" 2>&1 || ok=false
+  # A step of the installer that does not work, and that the rest can do without, is a warning: the command ends well.
+  ! grep -F WARNING "next/$name.log" || ok=false
+  tail -n 15 "next/$name.log"
+  result "it ends as it should: $name" "$ok" "$(jq -nc --rawfile log "next/$name.log" '{said: ($log | split("\n") | map(select(. != "")) | .[-3:])}')"
+  py settled "$results" "$name" "next/processes-$name.json"
+  sleep 15
+  kill -TERM "$visitor"
+  wait "$visitor" || failed=1
+  grep -qF "nobody who visits gets an error: $name" "$results" || result "the visitor writes down what they saw: $name" false
+}
+
 release_with_site() {
   new_password
   published "$FROM_VERSION"
@@ -69,7 +98,15 @@ release_with_site() {
   vm 'sudo tee /root/one-server/pss.py >/dev/null' < "$gate/pss.py"
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends wrk >/dev/null
 }
-upgrade() { vm "sudo env OXARIUM_RELEASES_URL=$url sh /root/one-server/install.sh upgrade --yes"; }
+this_build() { if [ -n "${PUBLISHED:-}" ]; then published "$PUBLISHED"; else serve_release "$repo"; fi; }
+upgrade() {
+  if [ -n "${PUBLISHED:-}" ]; then
+    vm "curl -fsSL $site/releases/download/v$version/install.sh | sudo sh -s -- upgrade --version $version --yes"
+  else
+    vm "sudo env OXARIUM_RELEASES_URL=$url sh /root/one-server/install.sh upgrade --yes"
+  fi
+}
+has_store() { vm "sudo grep -qs project_apps /opt/oxarium/releases/$1/oxarium-backend"; }
 
 ended() {
   local status=$?

@@ -57,8 +57,11 @@ its database on the shared Postgres, while the server is nearly full (`backups.p
 - A first backup, a check of it beside the next backup, a night in which one file has changed, and a restore. The kernel ends
   nobody for memory, every visit has an answer (but for the moment in which the app starts with the disks that came back), and in
   the usual night the app stands still for less than four seconds. 0.1.0 takes 1.2, with a database 2.5; the aim is one.
-- Then the app takes nearly all that is left. When the kernel has to end something now, it is the backup and nothing else, and
-  the next backup goes well. A visit that waited too long and an app that was started again are said here and do not count.
+- Then the app takes nearly all that is left. When the kernel has to end something now, it is the backup, then the app that has
+  taken it all, and nobody else, and the next backup goes well without a hand. A visit that waited too long, an app that was
+  started again and a console that was busy are said here and do not count.
+- At last a backup is ended in the middle. The next one deletes what nobody needs of it in the server's storage, as it deletes
+  the backups that are too old. It is red when a service says in its journal that something old could not be deleted.
 
 On another one with 4 GB, when it is asked for (`addons`), everything of the catalogue that can be added to a project: Redis, MySQL and
 the others with `gives` in their `oxarium.json` (`addons.py`). A project has code of its own there (`client/`), which keeps a word in

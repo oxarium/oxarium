@@ -356,6 +356,17 @@ systemctl list-unit-files --no-legend 'oxarium*' | awk '{print "unit " $1 " " $2
 ss -Hltn | awk '$4 !~ /:(8444|7433)$/ {print "listens " $4}' | sort -u
 VIEW
 }
+# A step of the installer that does not work, and that the rest can do without, is a warning: the command ends well.
+no_warning() { ! grep -F WARNING "$out/$1.log"; }
+# As it is after the upgrade, without what is new to a release from before 0.1.1: the units that wait for a click in the
+# console (tests/next/new-version.sh looks at those).
+machine_after() {
+  if grep -q '^unit oxarium-upgrade\.' "$out/machine-before.txt"; then
+    cat "$out/machine-after.txt"
+  else
+    grep -v '^unit oxarium-upgrade\.' "$out/machine-after.txt"
+  fi
+}
 
 # --- the upgrade to this build -----------------------------------------------------------------
 # One run at a time: the second waits for its turn and is no less of a backup.
@@ -396,6 +407,7 @@ upgrade() {
   fi
   result "upgrade $FROM_VERSION -> this build" true "$(jq -c --argjson s "$upgrade_s" '{seconds: $s, probes: .}' "$out/probe.json")"
   tail -n 15 "$out/upgrade.log"
+  check "the installer warns of nothing: the upgrade" no_warning upgrade
 
   key=$(vm 'sudo stat -c "%a %U:%G" /etc/oxarium/recovery.key 2>/dev/null' || true)
   check "the server has its recovery key (root, 0600)" [ "$key" = "600 root:root" ]
@@ -439,11 +451,11 @@ upgrade() {
   fi
   if jq -ne --slurpfile a "$out/view-before.json" --slurpfile b "$out/view-after.json" \
     '$a[0].project.id and ($a[0] | del(.addresses)) == ($b[0] | del(.addresses))' >/dev/null &&
-    cmp -s "$out/machine-before.txt" "$out/machine-after.txt"; then
+    cmp -s "$out/machine-before.txt" <(machine_after); then
     result "nothing else changed (the project, the settings, the units, what listens)" true
   else
     diff "$out/view-before.json" "$out/view-after.json" || true
-    diff "$out/machine-before.txt" "$out/machine-after.txt" || true
+    diff "$out/machine-before.txt" <(machine_after) || true
     result "nothing else changed (the project, the settings, the units, what listens)" false
   fi
 }
@@ -594,6 +606,7 @@ restore() { # what, name of its files, new names (true/false), oxarium-install's
     exit 1
   fi
   tail -n 15 "$out/restore-$name.log"
+  check "the installer warns of nothing: $what" no_warning "restore-$name"
   wait "$first" && ok=true || ok=false
   result "$what" "$ok" "$(jq -c --argjson s "$restore_s" '{restore_s: $s} + .' "$out/first-$name.json" 2>/dev/null || echo '{}')"
   SSH_KEY="$work/b/key" SSH_PORT=2223 py restored state.json "$out/restored-$name.json" && ok=true || ok=false

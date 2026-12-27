@@ -4,9 +4,11 @@
     upgrade.py session STATE.json                       the owner signs in once; that session has to outlive every change
     upgrade.py visitor STATE.json OUT.jsonl WHEN        four requests a second on new connections and four on kept ones, to
                                                         every page in turn, until SIGTERM; no request may go wrong
-    upgrade.py processes                                what the agent runs, with the first process of each
+    upgrade.py processes                                what the agent runs, with the first process of each, and the images
+                                                        that the running release names
     upgrade.py settled OUT.jsonl WHEN BEFORE.json       until the agent has replaced what it replaces: what went on as it
-                                                        was, and how often containerd was started
+                                                        was, a router too when its image did, and how often containerd was
+                                                        started
     upgrade.py data STATE.json DATA.json [OUT.jsonl WHEN]   what is in the site's database; with OUT the same as before
     upgrade.py apps STATE.json OUT.jsonl                two apps of the store, and a mark on the disk of the one and in the
                                                         database of the other
@@ -220,21 +222,24 @@ def told(out, what, fn):
 CONTAINERS = """for d in /sys/fs/cgroup/oxarium/*/; do
   p=$(head -n 1 "$d/cgroup.procs"); [ -n "$p" ] || continue
   echo "$(basename "$d") $p $(sed 's/.*) //' "/proc/$p/stat" | cut -d' ' -f20) $(basename "$(readlink "/proc/$p/exe")") $(tr '\\0' ' ' < "/proc/$p/cmdline" | cut -c1-60)"
-done; echo "now $(date +%s)"
+done; echo "now $(date +%s)"; echo "images $(jq -c .images /opt/oxarium/current/manifest.json)"
 """
+ROUTERS = {"oxarium-router": "router", "oxarium-http-router": "http_router"}  # programs, and their images in that file
 STARTED, STOPPED = "39f53479d3a045ac8e11786248231fbf", "9d1aaa27d60140bd96365438aad20286"  # systemd's own ids
 
 
 def processes():
     """The first process of each container, with the moment it was started (ticks since the boot)."""
-    out, now = {}, 0
+    out, now, images = {}, 0, {}
     for line in drive.on_machine("sh", "-c", CONTAINERS).splitlines():
         words = line.split(" ", 4)
         if words[0] == "now":
             now = int(words[1])
+        elif words[0] == "images":
+            images = json.loads(line.split(" ", 1)[1])
         elif len(words) >= 4:
             out[words[0]] = {"pid": int(words[1]), "since": int(words[2]), "program": words[3], "line": (words[4:] or [""])[0]}
-    return {"now": now, "containers": out}
+    return {"now": now, "containers": out, "images": images}
 
 
 def containerd(message, since):
@@ -248,19 +253,23 @@ def settled(out, when, before_path):
     def look():
         over = processes()["now"]  # the installer's command has just ended
         speed.settled(when)
-        after = processes()["containers"]
+        now = processes()
+        after = now["containers"]
         began = before["now"]
-        # The routers are a part of the release and are replaced on purpose. A database or an app is somebody's own.
-        own = {i: c for i, c in before["containers"].items() if not c["program"].startswith("oxarium-")}
-        anew = [c["line"] or c["program"] for i, c in own.items() if after.get(i, {}).get("since") != c["since"]]
+        # A router is a part of the release, and another image replaces it on purpose. With the same image it goes on: its end
+        # cuts every connection to a database. A database or an app is somebody's own.
+        keeps = {p for p, name in ROUTERS.items() if now["images"].get(name) and before["images"].get(name) == now["images"][name]}
+        own = {i: c for i, c in before["containers"].items() if c["program"] in keeps or not c["program"].startswith("oxarium-")}
+        gone = [c for i, c in own.items() if after.get(i, {}).get("since") != c["since"]]
         starts, stops = containerd(STARTED, began), containerd(STOPPED, began)
         during = [round(t - began) for t in starts if t <= over]
         facts = {
-            "installer_s": over - began, "went_on": len(own) - len(anew), "started_anew": anew,
+            "installer_s": over - began, "went_on": len(own) - len(gone), "started_anew": [c["line"] or c["program"] for c in gone],
+            "routers_with_the_same_image": sorted(keeps),
             "containerd_started_at_s": during, "containerd_started_later_at_s": [round(t - began) for t in starts if t > over],
             "containerd_stopped_at_s": [round(t - began) for t in stops],
         }
-        if len(during) > 1:
+        if len(during) > 1 or any(c["program"] in keeps for c in gone):
             raise Wrong(facts)
         return facts
 
@@ -307,8 +316,11 @@ APPS = ["miniflux", "memos"]  # one with its database on the shared Postgres, on
 
 
 def command(me, app, words, **more):
-    """Runs it in the app's container, as its owner."""
-    done = me.call("POST", f"/v1/environments/{app['environment']}/services/{app['service']}/commands", {"command": words, **more})
+    """Runs it in the app's container, as its owner. On a slow machine the first answer comes before the command's end."""
+    at = f"/v1/environments/{app['environment']}/services/{app['service']}/commands"
+    done, until = me.call("POST", at, {"command": words, **more}), time.monotonic() + more.get("timeout_s", 60) + 90
+    while done["state"] in ("waiting", "running") and time.monotonic() < until:
+        done = me.call("GET", f"{at}/{done['id']}?wait_s=20")
     if done["state"] != "ended" or done["exit_code"] != 0:
         raise RuntimeError(f"{words[0]}: {done['state']} {done['exit_code']} {done['problem']} {done['stderr'][:300]}")
     return done["stdout"]
@@ -438,6 +450,8 @@ def pages_met(out, walk_path, before_path=None):
             if answers or errors or page["empty"]:
                 wrong.append({"page": page["path"], "answers": answers, "errors": errors, "empty": page["empty"], "says": page["says"]})
         facts = {"pages": len(walk["pages"]), "of_it_with_a_fault": len(wrong), **({"known_answers": known} if KNOWN else {})}
+        for more in ("left", "images_not_looked_up"):
+            facts |= {more: walk[more]} if walk.get(more) else {}
         if wrong:
             facts["wrong"] = wrong[:20]
             raise Wrong(facts)

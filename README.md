@@ -1,11 +1,11 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.webp">
-    <img src="docs/images/hero-light.webp" width="100%" alt="Oxarium. Infrastructure that works at agent speed. Deploy, manage, and scale without the overhead.">
+    <img src="docs/images/hero-light.webp" width="100%" alt="Oxarium. Your entire infra on one tiny server. Apps, Postgres, auth and payments. Your agents deploy, you approve.">
   </picture>
 </h1>
 
-**The open-source Vercel and Supabase alternative, built with Rust.** Apps, Postgres, auth, payments and analytics on one server you own. [Battle-tested](#battle-tested) in public.
+**The open-source Vercel and Supabase alternative for your own server, built with Rust.** [Battle-tested](#battle-tested) in public.
 
 [![ci](https://github.com/oxarium/oxarium/actions/workflows/ci.yml/badge.svg)](https://github.com/oxarium/oxarium/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/oxarium/oxarium?color=c65129)](https://github.com/oxarium/oxarium/releases/latest)
@@ -16,10 +16,10 @@
 
 <table>
   <tr>
-    <td align="center"><b>91 MiB</b><br><sub>RAM at rest,<br>the whole platform</sub></td>
+    <td align="center"><b>86 MiB</b><br><sub>RAM at rest,<br>the whole platform</sub></td>
     <td align="center"><b>28,166 / s</b><br><sub>database queries<br>on 2 vCPUs</sub></td>
     <td align="center"><b>0.20 ms</b><br><sub>of CPU<br>per API call</sub></td>
-    <td align="center"><b>0.9 s</b><br><sub>until a sleeping app<br>answers</sub></td>
+    <td align="center"><b>0.8 s</b><br><sub>until a sleeping app<br>answers</sub></td>
   </tr>
 </table>
 
@@ -78,7 +78,9 @@ On a fresh Debian or Ubuntu server (x86_64, 1 GB of RAM or more), no domain need
 curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.sh | sudo sh
 ```
 
-It asks for your account and how people reach the server: its address (Enter), a free nip.io name or your domain. Deploy from your own machine:
+It asks for your account and how people reach the server: its address (Enter), a free nip.io name or your domain. New versions install from the console, with one click.
+
+Deploy from your own machine:
 
 ```sh
 curl -fsSL https://github.com/oxarium/cli/releases/latest/download/install.sh | sh
@@ -107,7 +109,7 @@ The CPU time is the whole server's: TLS, routing, database and kernel. [How it w
 <p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/memory-platforms-dark.svg">
-  <img src="docs/images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it: Oxarium 91 MiB, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
+  <img src="docs/images/memory-platforms-light.svg" alt="Memory a platform takes before anybody uses it: Oxarium 86 MiB, CapRover 356, Dokploy 545, Coolify 937, Supabase (self-hosted) 1,730">
 </picture>
 </p>
 
