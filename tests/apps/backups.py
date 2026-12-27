@@ -44,6 +44,8 @@ ALL_TAKEN, TIMES, BACK_S = "an app takes all the memory", 3, 300
 STAYED = "could not be deleted|were not deleted|next time again"
 # The agent has ended an app by itself, as containerd could not start.
 BY_THE_AGENT = "had taken the server's memory"
+# What it says, beside its warnings, on the way from an app that does not answer to one that does.
+STEPS = ("health check failed", "containerd started", "app instance ready")
 WATCHED = "/root/one-server/memory.jsonl"
 MIB = 1 << 20
 FILE = """\
@@ -243,12 +245,12 @@ def stored(id):
 
 
 def said_by_the_agent():
-    """When it warned of what: its own clock, as the journal gets the line late on a server without memory."""
+    """By its own clock: the journal gets a line late on a server without memory."""
     lines = drive.on_machine("journalctl", "--no-pager", "-o", "cat", "-u", "oxarium-node", timeout=60).splitlines()
-    said = [json.loads(line) for line in lines if line.startswith("{") and '"level":"WARN"' in line]
+    said = [json.loads(line) for line in lines if line.startswith("{")]
     return [
-        (datetime.datetime.fromisoformat(one.pop("timestamp")).timestamp(), {name: one[name] for name in one if name not in ("level", "target")})
-        for one in said
+        (datetime.datetime.fromisoformat(one["timestamp"]).timestamp(), {name: one[name] for name in one if name not in ("timestamp", "level", "target")})
+        for one in said if one["level"] == "WARN" or one["message"] in STEPS
     ]
 
 
