@@ -136,6 +136,11 @@ def fields(page):
         a = dict(re.findall(r'([\w:-]+)="([^"]*)"', tag))
         if "name" in a and (a.get("type") not in ("checkbox", "radio") or "checked" in tag):
             found[a["name"]] = html.unescape(a.get("value", ""))
+    for name, options in re.findall(r'<select\b[^>]*\bname="([^"]*)"[^>]*>(.*?)</select>', page, re.S):
+        values = re.findall(r"<option\b[^>]*>", options)
+        chosen = [o for o in values if "selected" in o] or values
+        value = re.search(r'value="([^"]*)"', chosen[0]) if chosen else None
+        found[name] = html.unescape(value[1]) if value else ""
     return found
 
 
@@ -273,12 +278,19 @@ def authentik(me):
     s, b = p.ask("GET", "/api/v3/core/users/me/")
     check("sign-in", s == 200 and me[0] in b, (s, b))
     check("it is the admin", of(b, "user", "is_superuser"), b)
+    token = {"X-authentik-CSRF": p.cookies.get("authentik_csrf", "")}
     if again:
         s, b = p.ask("GET", "/api/v3/core/groups/?search=Kept")
         check("still there", "Kept group" in b, (s, b))
+        s, b = p.ask("GET", "/api/v3/admin/file/?search=kept")
+        check("the uploaded file is still there", "kept.txt" in b, (s, b))
     else:
-        s, b = p.ask("POST", "/api/v3/core/groups/", headers={"X-authentik-CSRF": p.cookies.get("authentik_csrf", "")}, body={"name": "Kept group"})
+        s, b = p.ask("POST", "/api/v3/core/groups/", headers=token, body={"name": "Kept group"})
         check("test data", s == 201, (s, b))
+        file = ('--kept\r\nContent-Disposition: form-data; name="name"\r\n\r\nkept.txt\r\n'
+                '--kept\r\nContent-Disposition: form-data; name="file"; filename="kept.txt"\r\nContent-Type: text/plain\r\n\r\nkept\r\n--kept--\r\n')
+        s, b = p.ask("POST", "/api/v3/admin/file/", headers=token | {"Content-Type": "multipart/form-data; boundary=kept"}, body=file)
+        check("upload", s == 200, (s, b))
 
 
 def langflow(me):
@@ -467,11 +479,11 @@ def twenty(me):
         got, b = query("mutation($e: String!, $p: String!) { signUp(email: $e, password: $p) { tokens { accessOrWorkspaceAgnosticToken { token } } } }", e=MAIL, p=SECRET)
         check("the first account", got.get("signUp"), b)
         token = of(b, "data", "signUp", "tokens", "accessOrWorkspaceAgnosticToken", "token")
-        got, b = query("mutation { signUpInNewWorkspace { loginToken { token } workspace { id } } }", token)
+        got, b = query("mutation { signUpInNewWorkspace(input: { displayName: \"Kept\" }) { loginToken { token } workspace { id } } }", token)
         check("its workspace", got.get("signUpInNewWorkspace"), b)
         got, b = query("mutation($e: String!, $p: String!) { signUp(email: $e, password: $p) { tokens { accessOrWorkspaceAgnosticToken { token } } } }", e="visitor@example.com", p=SECRET)
         token = of(b, "data", "signUp", "tokens", "accessOrWorkspaceAgnosticToken", "token")
-        got, b = query("mutation { signUpInNewWorkspace { loginToken { token } workspace { id } } }", token)
+        got, b = query("mutation { signUpInNewWorkspace(input: { displayName: \"Kept\" }) { loginToken { token } workspace { id } } }", token)
         check("nobody else gets a workspace", not got.get("signUpInNewWorkspace"), b)
     got, b = query("mutation($e: String!, $p: String!, $o: String!) { getLoginTokenFromCredentials(email: $e, password: $p, origin: $o) { loginToken { token } } }", e=MAIL, p=SECRET, o=site())
     check("sign-in", got.get("getLoginTokenFromCredentials"), b)
@@ -558,24 +570,41 @@ def joplin_server(me):
 
 def matomo(me):
     b = wait("/", ok=lambda s: s == 200)
-    p = Person()
-    login = lambda: visit("POST", "/index.php?module=API&method=API.getMatomoVersion&format=json", headers=FORM, body="")
-    if again:
-        s, b = p.ask("GET", "/index.php?module=Login")
+    if not again:
+        check("the wizard", "Installation" in b or "action=systemCheck" in b, b)
+        p, at = Person(), "/index.php?action="
+        p.ask("GET", at + "systemCheck")
+        s, b = p.ask("GET", at + "databaseSetup")
         f = fields(b)
-        s, b = p.ask("POST", "/index.php?module=Login", headers=FORM, body=form(form_login="someone", form_password=SECRET, form_nonce=f.get("form_nonce", ""), form_redirect=""))
-        s, b = p.ask("GET", "/index.php?module=CoreHome&action=index&idSite=1&period=day&date=today")
-        return check("still there, and the sign-in", s == 200 and "form_password" not in b, (s, b))
-    check("the wizard", "Installation" in b or "action=systemCheck" in b, b)
-    p.ask("GET", "/index.php?action=systemCheck")
-    s, b = p.ask("GET", "/index.php?action=databaseSetup")
-    f = fields(b)
-    print("  filled in:", {k: ("(a password)" if "password" in k and v else v) for k, v in f.items()})
-    check("the database is filled in", f.get("host") == "db" and f.get("username") and f.get("dbname"), f)
+        check("the database is filled in", f.get("host") == "db" and f.get("username") and f.get("password") and f.get("dbname"), f)
+        s, b = p.ask("POST", at + "databaseSetup", headers=FORM, body=urllib.parse.urlencode(f))  # and on to the tables
+        s, b = p.ask("GET", at + "setupSuperUser")
+        f = {**fields(b), "login": "someone", "password": SECRET, "password_bis": SECRET, "email": MAIL}
+        s, b = p.ask("POST", at + "setupSuperUser", headers=FORM, body=urllib.parse.urlencode(f))
+        f = {**fields(b), "siteName": "Kept site", "url": "https://example.com", "timezone": "Asia/Jakarta"}
+        check("the first account", "siteName" in fields(b), (s, b))
+        s, b = p.ask("POST", at + "firstWebsiteSetup", headers=FORM, body=urllib.parse.urlencode(f))
+        s, b = p.ask("GET", at + "finished")
+        s, b = p.ask("POST", at + "finished", headers=FORM, body=urllib.parse.urlencode(fields(b)))
+        check("the wizard ends", "form_password" in b, (s, b))
+    check("nobody else can set it up", "siteName" not in visit("GET", "/index.php?module=Installation&action=setupSuperUser")[1])
+
+    def login(password):
+        p = Person()
+        s, b = p.ask("GET", "/index.php?module=Login")
+        # The page has a second form, for a new password: only what the first one holds is sent.
+        p.ask("POST", "/index.php?module=Login", headers=FORM, body=form(form_login="someone", form_password=password, form_redirect="",
+                                                                        form_nonce=fields(b).get("form_nonce", "")))
+        return p.ask("GET", "/index.php?module=CoreHome&action=index&idSite=1&period=day&date=today")
+
+    check("wrong password", "form_password" in login("not-this-one")[1])
+    s, b = login(SECRET)
+    check("sign-in", s == 200 and "form_password" not in b and "Kept site" in b, (s, b))
 
 
 def hoppscotch(me):
     wait("/", ok=lambda s: s == 200)
+    wait("/backend/ping", ok=lambda s: s == 200)  # the page is there before what is behind it
     for path in ("/admin", "/backend/ping"):
         s, b = visit("GET", path)
         check(path, s == 200, (s, b))

@@ -888,7 +888,7 @@ def signs_in(me, project, slug, url, again=False):
     else:
         return None
     login = me.call("GET", f"/v1/projects/{project['id']}/app")["login"] or {}
-    checker.again, checker.BASE, said = again, url.rstrip("/"), io.StringIO()
+    checker.again, checker.BASE, said = again, "/".join(url.split("/")[:3]), io.StringIO()  # without the page's path
     try:
         with contextlib.redirect_stdout(said):
             known((login.get("user") or "", login.get("password") or ""))
