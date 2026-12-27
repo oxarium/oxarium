@@ -22,15 +22,17 @@ A published release is installed by the line of its page, with a site that write
 - a visitor asks for every page in turn, four times a second on new connections and four times on kept ones, while the installer
   works and until the agent has replaced what it replaces. No request may go wrong;
 - the installer ends well and warns of nothing: a step that it can do without is a warning when it does not work;
-- containerd is started once at the most, and the site and its database are the same processes as before;
+- containerd is started once at the most, and the site and its database are the same processes as before. So is a router whose
+  image both releases name: its end would cut every connection to a database, and an app that asks for a pooled one gets an error;
 - the owner stays signed in, and what is in the database is the same;
 - a walk through the console in Chrome, by its links. An answer of 500 is always wrong, a refused call or a mistake of the page
   when the walk before did not have it. Of the store's apps each walk opens every fourth, and the next walk others: a page has the
   app's images looked up, and nobody may have all of them looked up in two minutes.
 
-Then two apps from the store, one on the shared Postgres and one with a disk, and a restart. The first release goes further:
-`oxarium-install rollback` with these apps on the server and the same questions, and the same command once more to come forward,
-after which both apps are installed over themselves.
+Then two apps from the store, one on the shared Postgres and one with a disk, and a restart. The first release goes further: these
+apps are on the server before the upgrade (after it, if that release has no store), and the visitor asks for their pages too. Then
+`oxarium-install rollback` with the same questions, and the same command once more to come forward, after which both apps are
+installed over themselves.
 Memory at rest and the speed of a page are measured on the same machine before and after each way. More than 3 MiB or 5 % worse
 stands in bold; it makes nothing red.
 

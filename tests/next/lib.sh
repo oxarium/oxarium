@@ -10,6 +10,7 @@
 #   this_build                      the release that is tried from now on: of dist/, served as GitHub serves one; or PUBLISHED, a
 #                                   version that is out, from GitHub and GHCR. Sets version, site and url (common.sh)
 #   upgrade                         to that release, by its command, or by the line of the published one's page
+#   has_store VERSION               whether that release, which is on the server, has the app store
 #   run, py WORD…                   a step of upgrade.py; `py` goes on when it has written down that something was wrong
 #   while_visited NAME COMMAND…     the command, while somebody asks for every page of state.json all the time; with it
 #                                   NAME.log, and what of the server went on as it was. `results` is the table's file
@@ -105,6 +106,7 @@ upgrade() {
     vm "sudo env OXARIUM_RELEASES_URL=$url sh /root/one-server/install.sh upgrade --yes"
   fi
 }
+has_store() { vm "sudo grep -qs project_apps /opt/oxarium/releases/$1/oxarium-backend"; }
 
 ended() {
   local status=$?
