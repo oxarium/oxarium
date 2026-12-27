@@ -245,6 +245,18 @@ def leak(out, me, project, there, rate, n):
             console=[(i["restarts"], i["last_exit"]) for i in said], memory=watch.over(16), visits=of, agent=agent_said(began))
 
 
+def patiently(make, *args):
+    """A registry that does not answer in time is asked again: nothing has begun then."""
+    for wait in (20, 40, 60, 120, None):
+        try:
+            return make(*args)
+        except RuntimeError as error:
+            if wait is None or "did not answer in time" not in f"{error}":
+                raise
+        print(f"a registry did not answer in time; again in {wait} s", flush=True)
+        time.sleep(wait)
+
+
 def main():
     state_path, out_path, folder, agent = sys.argv[1:]
     apps.names_lead_to_the_edge()
@@ -259,7 +271,7 @@ def main():
         "systemctl restart oxarium-node && sleep 15 && systemctl is-active oxarium-node"))
     there = []
     for slug in ("forgejo", "nextcloud"):
-        there.append(App(me, workspace, slug, folder))
+        there.append(patiently(App, me, workspace, slug, folder))
         there[-1].ready()
     for app, other in (there, there[::-1]):
         for way, prepare in (("a new container", app.anew), ("a restarted container", app.again)):
@@ -271,11 +283,14 @@ def main():
     projects = []
 
     def leaks():
-        apps.install(me, workspace, {"compose": FILE % json.dumps(TAKES)}, "Takes", projects)
+        patiently(apps.install, me, workspace, {"compose": FILE % json.dumps(TAKES)}, "Takes", projects)
         for rate in (200, 10):
             for n in range(ROUNDS):
                 large_files.attempt(out, f"takes {rate}, {n}", leak, out, me, projects[0], there, rate, n)
     large_files.attempt(out, "an app that takes more and more", leaks)
+    with open(out_path) as f:
+        failed = [said for said in map(json.loads, f) if "error" in said]
+    sys.exit(f"{len(failed)} parts were not measured: {failed}" if failed else 0)
 
 
 main()
