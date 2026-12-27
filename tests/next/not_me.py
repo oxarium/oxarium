@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The button "That was not me" in the mails about changes, on a whole server (new-version.sh).
 
-    not_me.py before STATE.json OUT.jsonl      on the release from before the button: a visitor of two apps, with a password
+    not_me.py before STATE.json OUT.jsonl      on the release from before: a visitor of two apps, with a password
     not_me.py after STATE.json OUT.jsonl       on this build: they are still there; what a link does, and what a press ends
     not_me.py restored STATE.json OUT.jsonl    the workspace's database as it was before the upgrade, and the button again
 
-env: as upgrade.py. The page in Chrome is in tests/one-server/hosted.mjs. A link takes somebody's sign-ins away for seven days, so
-none is ever printed: what goes wrong names the step, never the link. STATE.json stays on the runner.
+env: as upgrade.py, and FROM_VERSION, the release from before. The page in Chrome is in tests/one-server/hosted.mjs. A link takes
+somebody's sign-ins away for seven days, so none is ever printed: what goes wrong names the step, never the link. STATE.json stays on
+the runner.
 """
 import datetime
 import html
@@ -29,6 +30,8 @@ LINK = re.compile(r"https://[^\s\"<>]+/not-me\?t=[\w-]+")
 OVER = "This link has been used, or it is older than seven days"
 PRESS = {"Sec-Fetch-Site": "same-origin"}
 PEOPLE = ("ana", "budi", "citra")  # who presses, who notices nothing, and who presses after the restore
+FROM = os.environ.get("FROM_VERSION", "")
+HAD_IT = [int(n) for n in re.findall(r"\d+", FROM.partition("-")[0])] >= [0, 1, 1]  # the release from before has the button too
 
 # Runs on the machine as root: the mails to an address after a moment, as a mail program reads them.
 MAILS = """
@@ -210,13 +213,15 @@ def before(state_path, out):
         for person in PEOPLE:
             is_(f"{person} is one person at both apps", state[person]["site"]["id"], state[person]["second"]["id"])
 
-    def no_button():
+    def mail_of_before():
         ana, site = state["ana"], App(state["ref"])
         ana["site"]["password"], since = new_password(site, ana["site"]["session"])
         ana["site"]["session"] = site.signs_in(ana["email"], ana["site"]["password"])
         subject, text, page_of_it = mail_about(ana["email"], since, "password")
-        need(not LINK.search(text) and "not-me" not in page_of_it, "the release from before has a button already")
-        return {"mail": subject}
+        link = LINK.search(text)
+        need(bool(link) == ("not-me" in page_of_it) == HAD_IT, f"the mail of {FROM}: {'a' if link else 'no'} button")
+        state["mailed_before"] = link and link.group()
+        return {"mail": subject, "button": HAD_IT}
 
     def backed_up():
         """Something to go back to: what comes after it is in the log of changes."""
@@ -226,7 +231,7 @@ def before(state_path, out):
 
     ok = apps.step(out, "a second app in the workspace, and rows that signed-in people read (the Data API)", second_app)
     ok = ok and apps.step(out, "three people sign in to both apps with a mailed code, and give themselves a password at each", visitors)
-    ok = ok and apps.step(out, "one of them has a new password, and the release from before mails it without a button", no_button)
+    ok = ok and apps.step(out, "one of them has a new password, and the release from before mails it", mail_of_before)
     ok = ok and apps.step(out, "the workspace's database has a backup", backed_up)
     time.sleep(2)
     state["before_the_upgrade"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
@@ -355,11 +360,20 @@ def after(state_path, out):
         is_("who did it", (entries[0].get("metadata") or {}).get("actor"), "user")
         return {"audit_after_s": round(time.time() - links["pressed"])}
 
+    def of_before():
+        """Pressed when the server has another release. It is older than the mail whose button was pressed, so it still counts."""
+        links["before"] = state["mailed_before"]
+        status, said = page(links["before"])
+        need(status == 200 and "That was not me" in html.unescape(said), f"its page: {status}")
+        status, said = sent(links["before"], {**PRESS, "Origin": site.host})
+        need(status == 200 and "Everybody is signed out" in said, f"the press: {status}")
+        over("the same link again", sent(links["before"], {**PRESS, "Origin": site.host}))
+
     def journals():
         logs = drive.on_machine("sh", "-c", "journalctl --no-pager -o cat -u 'oxarium-*' -u 'postgresql@*' -u containerd; cat /var/log/oxarium-node/*.log 2>/dev/null || true", timeout=120)
         need(len(logs) > 1000, "there is no journal to look through")
         need("not-me?t=" not in logs, f"a link stands in a journal, {logs.count('not-me?t=')} times")
-        need(not [name for name in ("first", "later") if links[name].partition("?t=")[2] in logs], "the secret of a link stands in a journal")
+        need(not [link for name, link in links.items() if name != "pressed" and link.partition("?t=")[2] in logs], "the secret of a link stands in a journal")
         return {"looked_through_kb": len(logs) // 1024}
 
     def guesses():
@@ -383,6 +397,7 @@ def after(state_path, out):
         ("not me: with a mailed code they are back, and the authenticator app has stayed", back),
         ("not me: another visitor of both apps has noticed nothing", beside),
         ("not me: the console and the audit log say that the owner said so", written),
+        *([("not me: the link of a mail from before the upgrade counts, once", of_before)] if state.get("mailed_before") else []),
         ("not me: no link in a journal", journals),
         ("not me: made-up links make one address wait, and no other", guesses),
     ]

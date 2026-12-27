@@ -98,6 +98,9 @@ else
   failed=1
 fi
 not_me after
+# A console asks once a day, and the release from before may have done it today, at the real address. By now this one has asked by itself, or it
+# would tomorrow.
+[ -s next/asked.jsonl ] || vm "cd / && sudo -u postgres psql -XAtq oxarium -c 'UPDATE platform_installation SET release_ask_at = now()'"
 not_me restored
 if [ -n "$visited" ]; then
   # shellcheck disable=SC2034  # as above
