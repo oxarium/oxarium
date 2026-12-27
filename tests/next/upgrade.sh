@@ -96,8 +96,17 @@ if [ "${WAY:-whole}" = up ]; then
   exit 0
 fi
 walk with-apps before
+# A release from before the app store starts none of the store's containers and gives them no visitors, and its list of
+# all databases is an error. The installer says the first before it goes there; both are over with the way forward.
+NO_STORE=false KNOWN=""
+vm "sudo grep -qs project_apps /opt/oxarium/releases/$FROM_VERSION/oxarium-backend" ||
+  NO_STORE=true KNOWN="500 /v1/admin/databases"
+export NO_STORE KNOWN
 while_visited rollback vm 'sudo oxarium-install rollback'
 check "the console answers after the way back" healthy
+if $NO_STORE && vm "sudo grep -qs 'has no app store' /opt/oxarium/releases/$version/selfhost/oxarium-install"; then
+  check "the installer has said what becomes of the store's apps" grep -q "has no app store: apps from it (2 here)" next/rollback.log
+fi
 py data state.json next/data.json "$results" "after the way back"
 py open state.json "$results" "after the way back"
 walk back before
@@ -105,6 +114,7 @@ measured "$FROM_VERSION, with the apps"
 
 # --- forward again ------------------------------------------------------------------------------------
 while_visited forward vm 'sudo oxarium-install rollback'
+NO_STORE=false KNOWN=""
 check "the console answers after the way forward" healthy
 py data state.json next/data.json "$results" "after the way forward"
 py open state.json "$results" "after the way forward"

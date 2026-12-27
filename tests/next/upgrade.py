@@ -15,7 +15,10 @@
     upgrade.py pages OUT.jsonl WALK.json [BEFORE.json]  what a walk through the console met (pages.mjs)
     upgrade.py measure STATE.json ROUNDS.jsonl WHAT SECONDS   memory at rest, then the speed of a page
 
-env: as tests/one-server/drive.py, and EDGE. STATE.json holds the run's secrets and stays on the runner.
+env: as tests/one-server/drive.py, and EDGE. NO_STORE=true: the release that runs is from before the app store, and gives
+the store's apps no visitors: their pages have to say so, and the visitor looks at the site alone. KNOWN: what such a
+release answers wrongly and nobody can change any more ("500 /v1/admin/databases"), by commas.
+STATE.json holds the run's secrets and stays on the runner.
 """
 import base64
 import http.client
@@ -42,6 +45,8 @@ import pss  # noqa: E402 - which services are the platform
 import speed  # noqa: E402 - wrk, and the CPU caps
 
 step = apps.step
+NO_STORE = os.environ.get("NO_STORE") == "true"
+KNOWN = {k for k in os.environ.get("KNOWN", "").split(",") if k}
 
 
 def load(path):
@@ -69,12 +74,14 @@ def owner(state):
     return me
 
 
+def of_the_store(state):
+    looks = {"miniflux": "/healthcheck"}
+    return [urllib.parse.urljoin(app["url"], looks.get(slug, "/")) for slug, app in state.get("apps", {}).items()]
+
+
 def pages(state):
     """Every page that a visitor looks at. The site's reads its database, and so does Miniflux's."""
-    looks = {"miniflux": "/healthcheck"}
-    return [state["app"] + "/"] + [
-        urllib.parse.urljoin(app["url"], looks.get(slug, "/")) for slug, app in state.get("apps", {}).items()
-    ]
+    return [state["app"] + "/"] + ([] if NO_STORE else of_the_store(state))
 
 
 # ---------------------------------------------------------------- a visitor
@@ -370,12 +377,29 @@ def opened(url):
     return {"answered_after_s": round(time.monotonic() - began, 1)}
 
 
+def paused(url):
+    """The page says that the app does not run: a sentence with 503, not a broken connection."""
+    def said():
+        try:
+            with urllib.request.build_opener(urllib.request.HTTPSHandler(context=drive.tls())).open(url, timeout=10) as answer:
+                return answer.status == 503
+        except urllib.error.HTTPError as error:
+            return error.code == 503 and "not running right now" in error.read(2000).decode(errors="replace")
+
+    drive.wait(f"{url} says that it does not run", said, seconds=60)
+    return {}
+
+
 def look_at_all(state_path, out, when):
     state, ok = load(state_path), True
     for url in pages(state):
         name = urllib.parse.urlsplit(url).netloc.split(".")[0]
         ok &= step(out, f"{name} is open: {when}", lambda url=url: opened(url))
-    if state.get("apps"):
+    if NO_STORE:
+        for url in of_the_store(state):
+            name = urllib.parse.urlsplit(url).netloc.split(".")[0]
+            ok &= step(out, f"{name} says that it does not run: {when}", lambda url=url: paused(url))
+    elif state.get("apps"):
         ok &= step(out, f"Miniflux reads and shows what is in its database: {when}", lambda: written(state))
     return ok
 
@@ -405,13 +429,15 @@ def pages_met(out, walk_path, before_path=None):
         usual |= {(page["shape"], a["status"], a["path"]) for a in page["answers"]} | {(page["shape"], e) for e in page["errors"]}
 
     def look():
-        wrong = []
+        wrong, known = [], 0
         for page in walk["pages"]:
-            answers = [a for a in page["answers"] if a["status"] >= 500 or (before_path and (page["shape"], a["status"], a["path"]) not in usual)]
+            known += sum(f"{a['status']} {a['path']}" in KNOWN for a in page["answers"])
+            answers = [a for a in page["answers"] if f"{a['status']} {a['path']}" not in KNOWN
+                       and (a["status"] >= 500 or (before_path and (page["shape"], a["status"], a["path"]) not in usual))]
             errors = [e for e in page["errors"] if (page["shape"], e) not in usual]
             if answers or errors or page["empty"]:
                 wrong.append({"page": page["path"], "answers": answers, "errors": errors, "empty": page["empty"], "says": page["says"]})
-        facts = {"pages": len(walk["pages"]), "of_it_with_a_fault": len(wrong)}
+        facts = {"pages": len(walk["pages"]), "of_it_with_a_fault": len(wrong), **({"known_answers": known} if KNOWN else {})}
         if wrong:
             facts["wrong"] = wrong[:20]
             raise Wrong(facts)
