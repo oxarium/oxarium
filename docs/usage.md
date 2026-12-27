@@ -149,7 +149,25 @@ CREATE POLICY own_rows ON tasks TO authenticated
 - The secret key (`OXARIUM_SECRET_KEY`) skips RLS. Keep it on your server: a browser that sends it is refused.
 - Your app's server goes on reading every row through `DATABASE_URL`. If your tables have RLS already, the console asks.
 - **Advice** beside the switch names policies that let too much through or are slow, with the SQL that repairs them.
+- **Limits per request** are yours to set there: 1,000 rows at first, and 3 seconds for visitors, 8 for signed-in users and for your server. A function
+  can have a time of its own: `ALTER FUNCTION report() SET statement_timeout = '30s'`.
+- The database's overview shows the requests, the errors and how long the answers take.
 - Not there: realtime, file storage, GraphQL, and computed columns.
+
+Your tables are at Supabase now? [Moving from Supabase](import.md)
+
+## Sign-in, payments and analytics in your app
+
+The [SDK](https://github.com/oxarium/sdk) has a short guide for each ([Bahasa Indonesia](https://github.com/oxarium/sdk/tree/main/docs/id)):
+
+- [Add sign-in in 5 minutes](https://github.com/oxarium/sdk/blob/main/docs/en/auth.md)
+- [Sell a plan and gate a feature on it](https://github.com/oxarium/sdk/blob/main/docs/en/billing.md)
+- [Charge credits per use](https://github.com/oxarium/sdk/blob/main/docs/en/ledger.md)
+- [Count page views and events without cookies](https://github.com/oxarium/sdk/blob/main/docs/en/analytics.md)
+- [React to payments and user changes](https://github.com/oxarium/sdk/blob/main/docs/en/webhooks.md)
+
+`oxa init` starts a small app that has sign-in and a checkout already. An app made for Supabase Auth keeps its `supabase-js` calls;
+[Moving from Supabase](import.md) says what stays behind.
 
 ## Connection pools
 

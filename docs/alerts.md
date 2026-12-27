@@ -9,6 +9,9 @@
 | Crash loop | A service restarts 5 times in 10 minutes |
 | Cron job failed | Its last run failed, ran out of time or did not start |
 | Database failed | It failed, or has no backup of the last 26 hours |
+| Sign-in not working | Nobody could sign in to your apps for 5 minutes, because the database that has their users does not answer |
+| App without a backup for two nights | There was none, or none that is good |
+| App backup damaged | The monthly check could not read an app's backups |
 | Server disk almost full | 85 % is used; the number can be changed. For whoever runs the server |
 | Webhook failing | An endpoint of your app was turned off, or its last 10 deliveries failed |
 | Payment provider error | A connection to a payment provider reports an error |

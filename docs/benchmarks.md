@@ -45,7 +45,8 @@ During the load the server answered 119,195 requests, all of them:
 Memory is **PSS**, read from `/proc/<pid>/smaps_rollup` every five seconds: a page that several processes share is divided between them, so the
 numbers add up. All processes of a service are counted.
 
-The optional full analytics service adds about 45 MiB.
+The optional full analytics service adds about 45 MiB. While an app runs whose compose file has a `healthcheck`, containerd does not stop: about
+35 MiB more, once for all such apps ([the run](https://github.com/oxarium/oxarium/actions/runs/52044915956)).
 
 ## Waking up
 

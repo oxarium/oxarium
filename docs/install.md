@@ -158,6 +158,14 @@ downloading one.
 
 ## Upgrade, status, uninstall
 
+To the newest release, with your apps staying up:
+
+```sh
+curl -fsSL https://github.com/oxarium/oxarium/releases/latest/download/install.sh | sudo sh -s -- upgrade
+```
+
+The script itself (`curl -fsSLO https://github.com/oxarium/oxarium/releases/latest/download/install.sh`), as root:
+
 ```sh
 sh install.sh upgrade [--version <v>]   # zero-downtime: sockets stay open, rolls back if unhealthy
                                         # (a platform backup first; --no-backup upgrades without one)
@@ -166,7 +174,8 @@ sh install.sh uninstall                 # removes the platform; keeps the databa
 sh install.sh uninstall --purge         # also removes them (asks you to type 'delete everything')
 ```
 
-`oxarium-install rollback` goes back one release.
+`oxarium-install rollback` goes back one release. A release before 0.1.0 has no app store: apps from it cannot be opened
+there until you upgrade again, and their data stay.
 
 ## The platform's own backup, and a lost server
 
