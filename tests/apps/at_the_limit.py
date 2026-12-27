@@ -19,8 +19,12 @@ import drive  # noqa: E402
 import large_files  # noqa: E402
 from large_files import on_server  # noqa: E402
 
-PATIENCE = 150
-WAYS = ("as it is", "without the agent", "ends at its limit", "waits and never ends")
+PATIENCE = 60
+# MiB above its limit where it waits (None: as the agent has set it), and what Go is told about its memory.
+WAYS = {
+    "16 for files": (16, None), "32 for files": (32, None), "48 for files": (48, None),
+    "told 180": (None, "180MiB"), "told 180, 32 for files": (32, "180MiB"),
+}
 
 SAMPLE = r'''
 import collections, glob, json, os, sys, time
@@ -45,7 +49,7 @@ def stacks(folder):
     return seen.most_common(14)
 sys.stdout = open("/run/look.txt", "w", buffering=1)
 began, last, shown = time.monotonic(), None, 0
-print("t | now high max | anon shmem file mapped dirty writing | sock kernel | taken/s back/s | waits: memory io ms | cpu ms | read wrote MB | events high max oom_kill | whole server: dirty writing free", flush=True)
+print("t | now high max | anon shmem file mapped dirty writing | sock kernel | taken/s back/s | waits: memory io ms | user system ms | read wrote MB | events high max oom_kill | whole server: dirty writing free", flush=True)
 while not os.path.exists("/run/look-over") and time.monotonic() - began < patience:
     at = time.monotonic() - began
     for folder in glob.glob("/sys/fs/cgroup/oxarium/i-*"):
@@ -60,7 +64,7 @@ while not os.path.exists("/run/look-over") and time.monotonic() - began < patien
                 key, _, value = word.partition("=")
                 io[key] += int(value) if value.isdigit() else 0
         now = dict(taken=stat.get("pgsteal", 0), back=stat.get("workingset_refault_file", 0), memory=full(read(folder + "/memory.pressure")),
-                   io=full(read(folder + "/io.pressure")), cpu=pairs(read(folder + "/cpu.stat")).get("usage_usec", 0) // 1000)
+                   io=full(read(folder + "/io.pressure")), **{k: pairs(read(folder + "/cpu.stat")).get(k + "_usec", 0) // 1000 for k in ("user", "system")})
         before, last = last or now, now
         mib = lambda name: stat.get(name, 0) >> 20
         limit = lambda name: (lambda v: v if v == "max" else str(int(v or 0) >> 20))(read(folder + "/" + name).strip())
@@ -68,7 +72,7 @@ while not os.path.exists("/run/look-over") and time.monotonic() - began < patien
         free = next((int(l.split()[1]) >> 10 for l in read("/proc/meminfo").splitlines() if l.startswith("MemAvailable")), 0)
         d = {k: now[k] - before[k] for k in now}
         print(f"{at:5.1f} | {int(read(folder + '/memory.current') or 0) >> 20} {limit('memory.high')} {limit('memory.max')} | {mib('anon')} {mib('shmem')} {mib('file')} {mib('file_mapped')} "
-              f"{mib('file_dirty')} {mib('file_writeback')} | {mib('sock')} {mib('kernel')} | {d['taken'] * 2} {d['back'] * 2} | {d['memory']} {d['io']} | {d['cpu']} | "
+              f"{mib('file_dirty')} {mib('file_writeback')} | {mib('sock')} {mib('kernel')} | {d['taken'] * 2} {d['back'] * 2} | {d['memory']} {d['io']} | {d['user']} {d['system']} | "
               f"{io['rbytes'] // 1000000} {io['wbytes'] // 1000000} | {events.get('high')} {events.get('max')} {events.get('oom_kill')} | "
               f"{whole.get('nr_dirty', 0) >> 8} {whole.get('nr_writeback', 0) >> 8} {free}", flush=True)
         if at > (12, 40, 90, 9999)[shown]:
@@ -146,13 +150,13 @@ def send(app, name, sent):
 
 def prepare(way, instances):
     """What this way changes, at the container that runs."""
+    files, _ = WAYS[way]
+    if files is None:
+        return
+    # Nobody ends it but the kernel.
     folders = " ".join(f"/sys/fs/cgroup/oxarium/i-{id}-g*" for id in instances)
-    if way in ("without the agent", "waits and never ends"):
-        on_server("systemctl stop oxarium-node")
-    if way == "ends at its limit":
-        on_server(f"for f in {folders}; do [ -d $f ] && echo max > $f/memory.high && echo 256M > $f/memory.max; done; true")
-    if way == "waits and never ends":
-        on_server(f"for f in {folders}; do [ -d $f ] && echo max > $f/memory.max; done; true")
+    on_server("systemctl stop oxarium-node; "
+              f"for f in {folders}; do [ -d $f ] && echo {256 + files + 32}M > $f/memory.max && echo {256 + files}M > $f/memory.high; done; true")
 
 
 def one(out, app, way, n):
@@ -200,12 +204,14 @@ def main():
         "systemctl restart oxarium-node && sleep 15 && systemctl is-active oxarium-node"))
     app = large_files.App(me, workspace, "forgejo", folder)
     app.ready()
-    for n in range(2):
-        for way in WAYS:
-            def turn(way=way, n=n):
-                one(out, app, way, n)
-                apps.update(me, app.project)
+    for n in range(3):
+        for way, (_, told) in WAYS.items():
+            def turn(way=way, told=told, n=n):
+                # Each in a new container.
+                more = f'      GOMEMLIMIT: "{told}"\n' if told else ""
+                apps.update(me, app.project, {"compose": app.compose.replace("    environment:\n", "    environment:\n" + more, 1), "settings": app.settings})
                 drive.wait("its page", lambda: app.ask("GET", "/api/healthz", timeout=5)[0] == 200, 300, 3)
+                one(out, app, way, n)
             large_files.attempt(out, way, turn)
 
 

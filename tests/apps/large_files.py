@@ -66,7 +66,7 @@ class App:
         # The first image is that of the service that people use.
         compose = re.sub(r"^(    image: .*)$", rf"\1\n    mem_limit: {LIMIT}", compose, count=1, flags=re.M)
         values = {"ADMIN_USER": "admin"} if slug == "nextcloud" else {}
-        self.me, self.slug, projects = me, slug, []
+        self.me, self.slug, self.compose, self.settings, projects = me, slug, compose, settings, []
         made = apps.install(me, workspace, {"compose": compose, "settings": settings, "values": values}, slug.title(), projects)
         self.project, self.url = projects[0], next(iter(made["pages"]))
         login = me.call("GET", f"/v1/projects/{self.project['id']}/app")["login"] or {}
