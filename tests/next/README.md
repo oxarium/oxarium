@@ -35,7 +35,8 @@ A server of a release before 0.1.0-rc.4 has no database without a bucket. `start
 On a machine with 1 GB and on one with 2 GB the installer goes from the published release to this build and back, five times. Each
 time the clients of `tests/one-server/speed.py` ask as fast as they get answers, 10, 60 and 600 of them: one row through the Postgres
 router, a call of the API with a token, and who a signed-in person is. The table has both, from the same processor. A server with
-1 GB has room for a little fewer than 600 connections to databases, so there it is 10 and 60 of those.
+1 GB has room for a little fewer than 600 connections to databases, so there it is 10 and 60 of those. The one with 2 GB also opens
+a connection of its own for every request and renews sessions: every row of the table in `docs/benchmarks.md`, from one run.
 
 ## Commands in containers, and alerts (`commands.sh`, `commands.py`, `hook.py`)
 

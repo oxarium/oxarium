@@ -25,11 +25,21 @@ serve_release "$repo"
 upgrade > next/upgrade.log 2>&1 || { tail -n 40 next/upgrade.log; result "the installer ends well" false; exit 1; }
 check "the console answers after the upgrade" healthy
 # The kernel of a server with 1 GB has room for a little fewer than 600 connections to databases, in every release.
-few='{}'
-[ "${MEMORY_MB:-1024}" -ge 2048 ] || few='{"database": [10, 60]}'
-jq -nc --arg from "$FROM_VERSION" --arg to "$version" --argjson rounds "${ROUNDS:-5}" --argjson few "$few" \
-  '{rounds: $rounds, seconds: 12, clients: [10, 60, 600], clients_of: $few, workloads: ["database", "api", "user"],
+# With 2 GB it is every row of the table in docs/benchmarks.md, from one run.
+few='{"database": [10, 60]}' workloads='["database", "api", "user"]'
+if [ "${MEMORY_MB:-1024}" -ge 2048 ]; then few='{}' workloads='["database", "api", "user", "connect", "refresh"]'; fi
+jq -nc --arg from "$FROM_VERSION" --arg to "$version" --argjson rounds "${ROUNDS:-5}" --argjson few "$few" --argjson workloads "$workloads" \
+  '{rounds: $rounds, seconds: 12, clients: [10, 60, 600], clients_of: $few, workloads: $workloads,
     variants: [$from, $to | {name: ., release: .}]}' > next/compare.json
 check "both releases are measured in turns" python3 -I -B "$gate/speed.py" run state.json next/compare.json next/speed.jsonl
 python3 -I -B "$gate/speed.py" report next/compare.json next/speed.jsonl > next/speed.md
-check "no request is refused, and none is without its answer" jq -se 'map(select(.workload) | .refused + .broken) | add == 0' next/speed.jsonl
+check "no request is refused, and none is without its answer" \
+  jq -se 'map(select(.workload | IN("database", "api", "user")) | .refused + .broken) | add == 0' next/speed.jsonl
+# These two ask for as many new connections and sessions as the machine can give: none that fails is hidden, and this
+# build may not fail more of them than the release before.
+unanswered() { jq -s --arg v "$1" '[.[] | select(.variant == $v and (.workload | IN("connect", "refresh"))) | .refused + .broken] | add // 0' next/speed.jsonl; }
+if [ "${MEMORY_MB:-1024}" -ge 2048 ]; then
+  had=$(unanswered "$FROM_VERSION") has=$(unanswered "$version")
+  [ "$has" -le "$had" ] && fine=true || fine=false
+  result "new connections and renewed sessions: no more of them fail than before" "$fine" "{\"failed_before\": $had, \"failed\": $has}"
+fi
