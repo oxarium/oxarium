@@ -51,6 +51,10 @@ on:
         description: "Also one server with 2 GB that builds projects from their Git repositories, a private one in its own Forgejo too, and one with 1 GB that is too small for it"
         type: boolean
         default: false
+      size:
+        description: "Also one server with 1 GB that is started again with 4 GB, and with 1 GB once more: what it takes, builds and keeps"
+        type: boolean
+        default: false
       building:
         description: "Also servers with this much memory in MiB, with spaces between them, that build a project from Git beside two apps with visitors. 2048:0:1000 does it once for each: as much of the processors as the console gives a build, and 1000 thousandths of one (empty = none)"
         required: false
@@ -137,6 +141,7 @@ jobs:
           BACKUPS: ${{ inputs.backups }}
           ADDONS: ${{ inputs.addons }}
           GIT: ${{ inputs.git }}
+          SIZE: ${{ inputs.size }}
           BUILDING: ${{ inputs.building }}
         run: |
           from=published
@@ -147,13 +152,14 @@ jobs:
           read -ra wanted <<<"$APPS"
           groups=$(python3 -I -B tests/apps/apps.py shards "$from/catalog.json" "$MACHINES" "${wanted[@]}")
           # What people rent for WordPress has 2 GB.
-          jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" --argjson addons "$ADDONS" --argjson git "$GIT" --arg building "$BUILDING" '.
+          jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" --argjson addons "$ADDONS" --argjson git "$GIT" --argjson size "$SIZE" --arg building "$BUILDING" '.
             + (if $together then [{name: "together", apps: "together", memory: "2048"}] else [] end)
             + (if $backups == "true" or $backups == "both" then [{name: "backups", apps: "backups", memory: "2048"}] else [] end)
             + (if $backups == "database" or $backups == "both" then [{name: "backups-database", apps: "backups database", memory: "2048"}] else [] end)
             + (if $backups == "memory" then [{name: "backups-memory", apps: "backups memory", memory: "2048"}] else [] end)
             + (if $addons then [{name: "addons", apps: "addons", memory: "4096"}] else [] end)
             + (if $git then [{name: "git", apps: "git", memory: "2048"}, {name: "git-small", apps: "git", memory: "1024"}] else [] end)
+            + (if $size then [{name: "size", apps: "size", memory: "1024"}] else [] end)
             + [$building | splits(" +") | select(. != "") / ":" | {name: "building-\(.[0])", apps: (["building"] + .[1:] | join(" ")), memory: .[0]}]' <<<"$groups" |
             sed 's/^/machines=/' | tee -a "$GITHUB_OUTPUT"
 

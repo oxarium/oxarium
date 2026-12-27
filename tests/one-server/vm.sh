@@ -22,7 +22,8 @@
 #
 # MACHINE=2 boots a second machine beside the first on the same runner: its SSH is on 127.0.0.1:2223, its
 # second network card on 10.9.1.0/24, and nothing else of it is forwarded.
-# AGAIN=1 boots the disk that WORKDIR holds already (a machine that was killed comes back as it was).
+# AGAIN=1 boots the disk that WORKDIR holds already: a machine that was killed comes back as it was, and with another
+# MEMORY_MB or CPUS it is the same server on other hardware.
 set -euo pipefail
 work=${1:?usage: vm.sh WORKDIR}
 mkdir -p "$work"
@@ -128,8 +129,11 @@ if [ -n "${SPEED_NET:-}${SCAN_NET:-}" ]; then
   vhost=$([ -w /dev/vhost-net ] && echo on || echo off)
   tap=oxa-speed
   [ "$n" = 1 ] || tap+=$n
-  sudo ip tuntap add dev "$tap" mode tap user "$(id -un)"
-  sudo ip addr add "10.9.$((n - 1)).1/24" dev "$tap"
+  # With AGAIN it is there already.
+  if [ ! -e "/sys/class/net/$tap" ]; then
+    sudo ip tuntap add dev "$tap" mode tap user "$(id -un)"
+    sudo ip addr add "10.9.$((n - 1)).1/24" dev "$tap"
+  fi
   sudo ip link set "$tap" up
   second=(-netdev "tap,id=n1,ifname=$tap,script=no,downscript=no,vhost=$vhost"
     -device "virtio-net-pci,netdev=n1,mac=52:54:00:09:00:0$((n + 1))")

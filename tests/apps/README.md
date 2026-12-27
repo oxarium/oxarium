@@ -89,6 +89,21 @@ gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f apps=- -f together
   -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
 ```
 
+On another one, when it is asked for (`size`), its owner makes the server larger, and then as small as before, as providers do it: the
+machine is shut down, and started with other hardware (`server_size.py`).
+
+- With 1 GB an app with a database runs. An app whose file says that its three containers need 512 MiB each is refused, and the
+  console says that the server is too small to build.
+- With 4 GB, more processors and a larger disk the console knows all of it within a minute. The Postgres that the apps share may have
+  half of the larger server, the app that was refused is there, and a project from Git is built with two fifths of the memory.
+- With 1 GB again everything goes on in the same containers, though they count more than the server has. The next versions of all three
+  run, each in the place of the one before. The large app is refused as a new one, and nothing is built.
+
+```sh
+gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f apps=- -f together=false -f size=true \
+  -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
+```
+
 On others, when it is asked for (`building`, with the memory of each), a project is built from Git beside two apps that have
 visitors (`building.py`): WordPress twice a second, a small app ten times, and the console once. A Next.js app is deployed from
 its repository, five commits one after the other; the first build loads everything:

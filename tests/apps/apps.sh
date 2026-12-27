@@ -11,10 +11,12 @@
 #                                                   full, or only an app that takes all the memory (backups.py)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT git        projects from their Git repositories: a public one, and a private one in the
 #                                                   server's own Forgejo, over a restart of the server too (from_git.py)
+#   tests/apps/apps.sh WORKDIR REPO_ROOT size       the server is started again with 4 GB, and with as little as before once more
+#                                                   (server_size.py)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT building [MILLIS …]
 #                                                   two apps and the console while a project is built from Git, once for each
 #                                                   MILLIS that the build may use of the processors (building.py)
-#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR
+#   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR; for `size` also what vm.sh was started with
 #
 # The machine loads the images from the registries that the compose files name, as any server does. With a
 # WORKDIR/catalogue/catalog.tar.gz it installs from that catalogue, and otherwise from the one that it brings.
@@ -68,6 +70,18 @@ restart_machine() {
   done
   "$gate/card.sh" "$work" >/dev/null
 }
+# The machine is shut down, and started with other hardware, as its provider does it: so many MiB of memory, so many
+# processors, and a disk of so many GB, which the system makes use of when it starts.
+other_hardware() { # MIB CPUS [GB]
+  local pid
+  pid=$(cat qemu.pid)
+  vm 'sudo systemctl poweroff' || true
+  for _ in $(seq 1 90); do kill -0 "$pid" 2>/dev/null || break; sleep 2; done
+  ! kill -0 "$pid" 2>/dev/null || { echo "the machine does not shut down" >&2; return 1; }
+  [ -z "${3:-}" ] || qemu-img resize -q disk.qcow2 "${3}G" || return 1
+  AGAIN=1 MEMORY_MB=$1 CPUS=$2 "$gate/vm.sh" "$work" > "apps/vm-$1.log" 2>&1 || { tail -n 30 "apps/vm-$1.log" >&2; return 1; }
+  "$gate/card.sh" "$work" >/dev/null
+}
 
 status=0
 if [ "$*" = store ]; then
@@ -97,6 +111,14 @@ elif [ "$*" = git ]; then
     restart_machine
     python3 -I -B "$here/from_git.py" after state.json apps/results.jsonl || status=1
   fi
+elif [ "$*" = size ]; then
+  python3 -I -B "$here/server_size.py" small state.json apps/results.jsonl || status=1
+  if other_hardware 4096 4 "$((${DISK_GB:-20} + 20))"; then
+    python3 -I -B "$here/server_size.py" larger state.json apps/results.jsonl || status=1
+  else status=1; fi
+  if other_hardware "${MEMORY_MB:-1024}" "${CPUS:-2}"; then
+    python3 -I -B "$here/server_size.py" again state.json apps/results.jsonl || status=1
+  else status=1; fi
 elif [ "$1" = backups ] || [ "$1" = building ]; then
   vm 'sudo tee /root/one-server/watch_memory.py >/dev/null' < "$here/watch_memory.py"
   vm 'sudo systemd-run --quiet --unit one-server-memory python3 -I -B /root/one-server/watch_memory.py /root/one-server/memory.jsonl'
