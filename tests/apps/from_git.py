@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+"""Projects from their Git repositories on the installed server, as their owner has them: an address is typed in, the server
+builds what is there, and a push does it again. The part `git` of apps.sh (README.md beside this file).
+
+    from_git.py run STATE.json OUT.jsonl      a public repository; then a private one in the server's own Forgejo, from the store:
+                                              linked with a token, pushed to, and taken back to a backup of its disk
+    from_git.py after STATE.json OUT.jsonl    after a restart of the machine: the project is there with its data, and a push is live.
+                                              Then it is deleted, and nothing of it is left
+
+On a server that is too small to build, `run` looks only whether it says so.
+
+env: as apps.py, and MEMORY_MB. The server's certificate is its own, and at first its names are in no DNS, as at home, where they often
+lead there from the outside only. Tokens are made here and never printed.
+"""
+import base64
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, "..", "one-server")]
+import addons  # noqa: E402 - a project with code of its own
+import apps  # noqa: E402 - the client of the store
+import backups  # noqa: E402 - the backups of its disks
+import drive  # noqa: E402 - the gate's own client
+
+# Our template for Next.js without its Dockerfile, so that the server finds out by itself what it is.
+PUBLIC, BRANCH, TITLE = "https://github.com/oxarium/node", "try/next-app", "Next.js on Oxarium"
+LIVE_S = 300  # from the address to the page
+BUILDS_MB = 1800  # with less memory a server builds nothing
+STARTS_S = 60  # from a push to its deployment
+FORGES_NAME_SERVER = "10.0.2.3"  # QEMU's, which asks the runner and so knows its /etc/hosts
+# As its documentation says: it calls no private address, and trusts no certificate that only its server knows.
+WEBHOOKS = "[webhook]\\nALLOWED_HOST_LIST = private\\nSKIP_TLS_VERIFY = true"
+WHO = "someone"
+
+
+class Forge:
+    """The server's own Forgejo, as the one person who uses it."""
+
+    def __init__(self, url, password):
+        self.url, self.password, self.host = url.rstrip("/"), password, urllib.parse.urlsplit(url).hostname
+        self.basic = "Basic " + base64.b64encode(f"{WHO}:{password}".encode()).decode()
+
+    def register(self):
+        """The first who does it is its admin."""
+        browser = apps.Page()
+        status, page = browser.open(f"{self.url}/user/sign_up")
+        hidden = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', page))
+        form = {**hidden, "user_name": WHO, "email": "someone@example.com", "password": self.password, "retype": self.password}
+        status, page = browser.open(f"{self.url}/user/sign_up", form)
+        if status != 200:
+            raise RuntimeError(f"nobody can register: {status} {' '.join(re.sub('<[^>]+>', ' ', page).split())[:300]}")
+
+    def call(self, path, body):
+        status, said = apps.Page().open(
+            f"{self.url}/api/v1{path}", json.dumps(body).encode(), Content_Type="application/json", Authorization=self.basic
+        )
+        if status != 201:
+            raise RuntimeError(f"Forgejo answers {path} with {status} {said[:300]}")
+        return json.loads(said)
+
+
+class Code:
+    """The project's folder, where its owner writes. It is pushed to `forge`."""
+
+    def __init__(self, folder, forge):
+        self.folder, self.forge = folder, forge
+
+    def git(self, *args):
+        edge = f"http.curloptResolve={self.forge.host}:443:{os.environ['EDGE']}"
+        settings = ("user.name=Someone", "user.email=someone@example.com", edge, f"http.extraHeader=Authorization: {self.forge.basic}")
+        line = ["git", "-C", self.folder, *(word for one in settings for word in ("-c", one)), *args]
+        env = {**os.environ, "GIT_SSL_CAINFO": os.environ["CA"], "GIT_TERMINAL_PROMPT": "0"}
+        done = subprocess.run(line, capture_output=True, text=True, env=env, timeout=120)
+        if done.returncode:
+            raise RuntimeError(f"git {args[0]}: {done.stderr.strip()[:500]}")
+        return done.stdout.strip()
+
+    def push(self, message, branch="main", **files):
+        """One more commit, with these files (`app_py` is app.py), on that branch. Which one it is."""
+        for name, change in files.items():
+            path = os.path.join(self.folder, name.replace("_", "."))
+            with open(path) as f:
+                text = f.read()
+            with open(path, "w") as f:
+                f.write(change(text))
+        self.git("add", "--all")
+        self.git("commit", "-q", "-m", message)
+        self.git("push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+        return self.git("rev-parse", "HEAD")
+
+
+def titled(title):
+    return lambda text: re.sub(r'(?m)^TITLE = .*$', f"TITLE = {json.dumps(title)}", text)
+
+
+class Project(addons.Shop):
+    """A project whose code comes from a repository."""
+
+    def link(self, **repository):
+        return self.me.call("PUT", f"/v1/projects/{self.project['id']}/repository", {"provider": "git", **repository})
+
+    def linked(self):
+        return self.me.call("GET", f"/v1/projects/{self.project['id']}/repository")
+
+    def deploy(self, **more):
+        made = self.me.call("POST", f"/v1/environments/{self.environment}/deployments", {"source": {"type": "git"}, **more})
+        apps.deployed(self.me, made["id"])
+        return self.me.call("GET", f"/v1/deployments/{made['id']}")
+
+    def deployments(self):
+        return self.me.call("GET", f"/v1/environments/{self.environment}/deployments")["data"]
+
+    def of(self, sha):
+        """The deployment that a push of this commit has started by itself."""
+        def there():
+            return next((d for d in self.deployments() if (d["git"] or {}).get("sha") == sha), None)
+
+        found = drive.wait(f"a deployment of {sha[:7]}", there, STARTS_S, 0.5)
+        if found["trigger"] != "git_push":
+            raise RuntimeError(f"what has started the deployment of {sha[:7]} is {found['trigger']}")
+        return found
+
+    def url(self):
+        """Without a question to its code, which may be another one than addons.py's."""
+        return self.services()[0]["url"]
+
+    def says(self):
+        status, said = apps.Page().open(self.url())
+        if status != 200:
+            raise RuntimeError(f"its page: {status} {said[:300]}")
+        return json.loads(said)
+
+    def keeps(self, title, words, when):
+        if (there := self.says()) != {"title": title, "notes": words}:
+            raise RuntimeError(f"{when} its page says {there}, and not {title!r} with {words}")
+
+    def write(self, word):
+        status, said = apps.Page().open(self.url(), {"text": word})
+        if status != 200:
+            raise RuntimeError(f"it takes no word: {status} {said[:300]}")
+
+
+def new_project(me, workspace, name, projects):
+    projects.append(me.call("POST", f"/v1/workspaces/{workspace}/projects", {"name": name}))
+    return Project(me, projects[-1])
+
+
+def too_small(me, workspace):
+    """It says so before anybody has made a repository ready for it."""
+    meta = me.call("GET", "/v1/meta")
+    if "git" in meta["features"] or meta["cannot_build"] != "too_small":
+        raise RuntimeError(f"it says {meta['cannot_build']}, and offers {meta['features']}")
+    try:
+        new_project(me, workspace, "Too small", []).link(url=PUBLIC)
+    except drive.Refused as refused:
+        if refused.status == 409 and "takes 2 GB of memory" in f"{refused}":
+            return
+        raise
+    raise RuntimeError("it takes a repository that it cannot build")
+
+
+def public_one(me, workspace, projects):
+    """Nothing but its address, and the branch, which is not the usual one here."""
+    began = time.monotonic()
+    project = new_project(me, workspace, "Public", projects)
+    project.link(url=PUBLIC, production_branch=BRANCH)
+    project.deploy()
+    page = apps.answers(project.url())
+    seconds = round(time.monotonic() - began, 1)
+    if TITLE not in page:
+        raise RuntimeError(f"its page is {page}")
+    if seconds > LIVE_S:
+        raise RuntimeError(f"it took {seconds} s from the address to the page, not {LIVE_S}")
+    return {"live_s": seconds, "page": page}
+
+
+def names_lead_here(*names):
+    """From now on a DNS knows them: the runner's, through its own list."""
+    lines = "".join(f"{os.environ['EDGE']} {name}\n" for name in names)
+    subprocess.run(["sudo", "tee", "-a", "/etc/hosts"], input=lines, text=True, check=True, stdout=subprocess.DEVNULL)
+
+
+def run(state_path, out_path):
+    state = json.load(open(state_path))
+    me, workspace, projects, began = apps.owner(state), state["workspace"], [], time.time()
+    if int(os.environ["MEMORY_MB"]) < BUILDS_MB:
+        return not apps.step(out_path, "a server with too little memory says that it builds nothing", lambda: too_small(me, workspace))
+    ok = apps.step(out_path, "a public repository: from its address to its page", lambda: public_one(me, workspace, projects))
+    ok &= private(state, me, workspace, out_path, projects)
+
+    def nobody_was_ended():
+        if ended := apps.ended_for_memory(began):
+            raise RuntimeError(f"the kernel has ended {', '.join(ended)}")
+
+    ok &= apps.step(out_path, "nobody was ended for memory meanwhile", nobody_was_ended)
+    with open(state_path, "w") as f:
+        json.dump(state, f)
+    return not ok
+
+
+def private(state, me, workspace, out_path, projects):
+    """A private repository on the same server: what its owner does with it on the first day."""
+    kept = state["git"] = {"folder": os.path.abspath("notes"), "password": secrets.token_urlsafe(18), "words": [secrets.token_hex(8)]}
+    words, them = kept["words"], {}
+
+    def step(what, fn):
+        return apps.step(out_path, what, fn)
+
+    def forgejo():
+        # Its containers ask the name server that is in the settings when they start.
+        drive.on_machine("sh", "-c", f"echo OXARIUM_NODE_INSTANCE_DNS={FORGES_NAME_SERVER} >> /etc/oxarium/node.env && systemctl restart oxarium-node")
+        apps.catalogue_is_there(me)
+        seen = apps.install(me, workspace, {"slug": "forgejo"}, "Forgejo", projects)
+        kept["forge"], kept["forge_project"] = apps.address(me, projects[-1]), projects[-1]
+        them["forge"] = forge = Forge(kept["forge"], kept["password"])
+        forge.register()
+        forge.call("/user/repos", {"name": "notes", "private": True, "default_branch": "main"})
+        shutil.copytree(os.path.join(HERE, "notes"), kept["folder"])
+        them["code"] = code = Code(kept["folder"], forge)
+        code.git("init", "-q", "-b", "main")
+        code.git("remote", "add", "origin", f"{forge.url}/{WHO}/notes.git")
+        them["first"] = code.push("Some words in a file")
+        return {name: seen[name] for name in ("ready_s", "open_s")}
+
+    def first():
+        forge, began = them["forge"], time.monotonic()
+        token = forge.call(f"/users/{WHO}/tokens", {"name": "Oxarium", "scopes": ["read:repository"]})["sha1"]
+        addons.PASSWORDS.add(token)
+        them["project"] = project = new_project(me, workspace, "Notes", projects)
+        kept["project"] = project.project
+        link = project.link(url=f"{forge.url}/{WHO}/notes", auth="token", username=WHO, token=token)
+        them["hook"] = {"url": link["git"]["webhook"]["url"], "secret": link["webhook_secret"]}
+        addons.PASSWORDS.add(link["webhook_secret"])
+        made = project.deploy()
+        project.keeps("The first version", [], "at first")
+        seconds = round(time.monotonic() - began, 1)
+        if made["git"]["sha"] != them["first"] or made["git"]["message"] != "Some words in a file":
+            raise RuntimeError(f"it has deployed {made['git']}, and not {them['first']}")
+        if (branch := project.linked()["production_branch"]) != "main":
+            raise RuntimeError(f"it calls the repository's own branch {branch}")
+        disks = [(one["service_name"], one["path"], one["made"]) for one in made["needs"]["disks"]]
+        if disks != [("web", "/data", True)]:
+            raise RuntimeError(f"its data lies in a file, and it has made these disks: {made['needs']['disks']}")
+        project.write(words[0])
+        if seconds > LIVE_S:
+            raise RuntimeError(f"it took {seconds} s from the address to the page, not {LIVE_S}")
+        return {"live_s": seconds}
+
+    def hook():
+        """What its owner pastes into Forgejo, once."""
+        forge = them["forge"]
+        names_lead_here(urllib.parse.urlsplit(them["hook"]["url"]).hostname, forge.host)
+        its = addons.Shop(me, kept["forge_project"])
+        service = next(s["service_id"] for s in its.services() if s["service_name"] == "forgejo")
+        its.run(f"printf '\\n{WEBHOOKS}\\n' >> /data/gitea/conf/app.ini", service)
+        its.restart()
+        apps.answers(forge.url)
+        config = {"url": them["hook"]["url"], "content_type": "json", "secret": them["hook"]["secret"]}
+        forge.call(f"/repos/{WHO}/notes/hooks", {"type": "forgejo", "active": True, "events": ["push"], "config": config})
+        status, _ = apps.Page().open(them["hook"]["url"], b'{"ref": "refs/heads/main"}', Content_Type="application/json")
+        if status != 401:
+            raise RuntimeError(f"somebody without the secret gets {status}")
+
+    def pushed():
+        return live(them["project"], them["code"], "The second version", words)
+
+    def broken():
+        project, code, before = them["project"], them["code"], them["project"].runs()
+        sha = code.push("A package that nobody has", requirements_txt=lambda text: text + "no-such-package-of-oxarium==1\n")
+        deployment = project.of(sha)
+        over = lambda: (lambda d: d["status"] in ("failed", "ready") and d)(me.call("GET", f"/v1/deployments/{deployment['id']}"))  # noqa: E731
+        ended = drive.wait("its end", over, 600, 1)
+        if (ended["status"], ended["status_message"]) != ("failed", "build_failed") or "no-such-package-of-oxarium" not in (ended["status_detail"] or ""):
+            raise RuntimeError(f"it is {ended['status']}: {ended['status_message']} {ended['status_detail']}")
+        project.keeps("The second version", words, "after a push that cannot be built")
+        if project.runs() != before:
+            raise RuntimeError("what was live has started again")
+        return live(project, code, "The third version", words, requirements_txt=lambda text: text.replace("no-such-package-of-oxarium==1\n", ""))
+
+    def another_branch():
+        project, code, before = them["project"], them["code"], len(them["project"].deployments())
+        code.push("Not ready", "wip", app_py=titled("Not ready"))
+        drive.wait("the message", lambda: project.linked()["git"]["webhook"]["last_result"] == "ignored", STARTS_S, 1)
+        code.git("reset", "-q", "--hard", "HEAD~1")
+        if (now := len(project.deployments())) != before:
+            raise RuntimeError(f"it has started {now - before} deployments")
+        project.keeps("The third version", words, "after a push to another branch")
+
+    def back():
+        project = them["project"]
+        its = backups.App(me, project.project, project.url())
+        made = its.back_up()
+        if made["state"] != "done":
+            raise RuntimeError(f"the backup: {made}")
+        project.write("after-the-backup")
+        answer = me.call("POST", f"{its.path}/restore", {"backup_id": made["id"], "version": "now"})
+        seconds = apps.deployed(me, answer["deployment_id"])
+        project.keeps("The third version", words, "after it went back to its backup")
+        return {"stood_still_ms": made["stood_still_ms"], "back_s": seconds}
+
+    ok = step("a private repository in the server's own Forgejo", forgejo)
+    ok = ok and step("its address and a token: from there to its page, with a disk for its data", first)
+    ok = ok and step("one address to call: Forgejo has it, and nobody can use it without its secret", hook)
+    if ok and (ok := step("a push is live, and the data is there", pushed)):
+        ok = step("a push that cannot be built says why, and what is live stays", broken)
+        ok &= step("a push to another branch starts nothing", another_branch)
+        ok &= step("back to a backup of its disk", back)
+    if addons.PASSWORDS:
+        ok &= step("neither the token nor the secret is in the server's logs, or open in its database", addons.none_is_kept_open)
+    return ok
+
+
+def live(project, code, title, words, **files):
+    """A push of its next version, and how long until its page is that."""
+    began = time.monotonic()
+    sha = code.push(title, app_py=titled(title), **files)
+    deployment = project.of(sha)
+    started = round(time.monotonic() - began, 1)
+    apps.deployed(project.me, deployment["id"])
+    project.keeps(title, words, "after a push")
+    return {"started_s": started, "live_s": round(time.monotonic() - began, 1)}
+
+
+def after(state_path, out_path):
+    state = json.load(open(state_path))
+    kept = state["git"]
+    if "project" not in kept:
+        return True
+    me, words = apps.owner(state), kept["words"]
+    project, forge = Project(me, kept["project"]), Forge(kept["forge"], kept["password"])
+
+    def back():
+        apps.answers(project.url())
+        if (there := project.says()["notes"]) != words:
+            raise RuntimeError(f"it has {there}, and not {words}")
+
+    def pushed():
+        apps.answers(forge.url)
+        return live(project, Code(kept["folder"], forge), "After a restart", words)
+
+    def deleted():
+        containers, disks = {id for id, _ in project.runs()}, me.call("GET", f"/v1/environments/{project.environment}/disks")["data"]
+        url, result = project.url(), {"ok": True}
+        apps.remove(me, project.project)
+        more = apps.nothing_is_left([(result, containers, {disk["id"] for disk in disks}, [url])])
+        if more or not result["ok"] or len(disks) != 1:
+            raise RuntimeError(f"{more or ''} {result.get('error', '')} It had {len(disks)} disks.".strip())
+
+    ok = apps.step(out_path, "after a restart of the server the project is there with its data", back)
+    ok &= apps.step(out_path, "after a restart of the server a push is live", pushed)
+    ok &= apps.step(out_path, "a project that is deleted takes its disk with it", deleted)
+    return not ok
+
+
+if __name__ == "__main__":
+    apps.names_lead_to_the_edge()
+    sys.exit(1 if {"run": run, "after": after}[sys.argv[1]](*sys.argv[2:]) else 0)

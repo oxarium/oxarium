@@ -63,6 +63,25 @@ its database on the shared Postgres, while the server is nearly full (`backups.p
 - At last a backup is ended in the middle. The next one deletes what nobody needs of it in the server's storage, as it deletes
   the backups that are too old. It is red when a service says in its journal that something old could not be deleted.
 
+On another one with 2 GB, when it is asked for (`git`), projects come from their Git repositories (`from_git.py`). At first the
+server's names are in no DNS, and its certificate is one that nobody else knows, as on many a server at home:
+
+- A public repository with a Next.js app: from its address to its page within five minutes, with nothing else to fill in.
+- A private one in the server's own Forgejo, which comes from the store. Its owner gives the address and a token that may only read,
+  and the page is there within five minutes. The data of its code (`notes/`) lies in a file of SQLite, so the server has made a disk
+  for it. Then Forgejo gets one address to call, and a push is live, with the data.
+- A push that cannot be built says why, and what is live stays. A push to another branch starts nothing, and neither does somebody
+  without the secret. Neither the token nor the secret stands in a log, or open in the console's database.
+- The project goes back to a backup of its disk. After a restart of the machine it is there with its data, and the next push is live.
+  Nothing is left of it once it is deleted.
+
+A second machine with 1 GB says that it is too small to build, before anybody has prepared a repository for it.
+
+```sh
+gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f apps=- -f together=false -f git=true \
+  -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
+```
+
 On others, when it is asked for (`building`, with the memory of each), a project is built from Git beside two apps that have
 visitors (`building.py`): WordPress twice a second, a small app ten times, and the console once. A Next.js app is deployed from
 its repository, five commits one after the other; the first build loads everything:

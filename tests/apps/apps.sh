@@ -9,6 +9,8 @@
 #   tests/apps/apps.sh WORKDIR REPO_ROOT backups [database]
 #                                                   backups of an app's disks, and of its database, while the server is nearly
 #                                                   full (backups.py)
+#   tests/apps/apps.sh WORKDIR REPO_ROOT git        projects from their Git repositories: a public one, and a private one in the
+#                                                   server's own Forgejo, over a restart of the server too (from_git.py)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT building [MILLIS …]
 #                                                   two apps and the console while a project is built from Git, once for each
 #                                                   MILLIS that the build may use of the processors (building.py)
@@ -89,6 +91,12 @@ elif [ "$*" = addons ]; then
   python3 -I -B "$here/addons.py" run state.json apps/results.jsonl || status=1
   restart_machine
   python3 -I -B "$here/addons.py" after state.json apps/results.jsonl || status=1
+elif [ "$*" = git ]; then
+  python3 -I -B "$here/from_git.py" run state.json apps/results.jsonl || status=1
+  if [ -d notes ]; then
+    restart_machine
+    python3 -I -B "$here/from_git.py" after state.json apps/results.jsonl || status=1
+  fi
 elif [ "$1" = backups ] || [ "$1" = building ]; then
   vm 'sudo tee /root/one-server/watch_memory.py >/dev/null' < "$here/watch_memory.py"
   vm 'sudo systemd-run --quiet --unit one-server-memory python3 -I -B /root/one-server/watch_memory.py /root/one-server/memory.jsonl'
