@@ -437,12 +437,12 @@ def mattermost(me):
 def memos(me):
     wait("/healthz", ok=lambda s: s == 200)
     if not again:
-        s, b = visit("POST", "/api/v1/users", body={"username": "someone", "password": SECRET, "role": "ADMIN"})
+        s, b = visit("POST", "/api/users", body={"username": "someone", "password": SECRET})
         check("the first visitor makes the account", s == 200, (s, b))
     way = {"passwordCredentials": {"username": "someone", "password": "not-this-one"}}
-    check("wrong password", visit("POST", "/api/v1/auth/signin", body=way)[0] >= 400)
+    check("wrong password", visit("POST", "/api/auth/signin", body=way)[0] >= 400)
     way["passwordCredentials"]["password"] = SECRET
-    s, b = visit("POST", "/api/v1/auth/signin", body=way)
+    s, b = visit("POST", "/api/auth/signin", body=way)
     check("sign-in", s == 200 and "someone" in b, (s, b))
 
 
@@ -627,15 +627,13 @@ def trilium(me):
         s, b = p.ask("POST", "/set-password", headers=FORM, body=form(password1=SECRET, password2=SECRET))
         check("and sets the password", s == 200, (s, b))
 
-    def login(password):
-        p = Person()
-        p.ask("POST", "/login", headers=FORM, body=form(password=password))
-        return p.ask("GET", "/")
-
-    s, b = login("not-this-one")
-    check("wrong password", 'name="password"' in b, (s, b))
-    s, b = login(SECRET)
-    check("sign-in", s == 200 and 'name="password"' not in b, (s, b))
+    closed("/api/options")
+    check("wrong password", visit("POST", "/login", headers=FORM, body=form(password="not-this-one"))[0] == 401)
+    p = Person()
+    s, b = p.ask("POST", "/login", headers=FORM, body=form(password=SECRET))
+    check("sign-in", s == 200, (s, b))
+    s, b = p.ask("GET", "/api/options")
+    check("it stays signed in", s == 200, (s, b))
 
 
 def umami(me):
