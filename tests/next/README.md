@@ -1,0 +1,40 @@
+# All parts of one version together
+
+The other gates look at one thing each. This one takes the parts of a version as they will be published, lets the installer
+bring them to a server that somebody uses, and looks at what changes for the people on it. The workflow `next`
+(`.github/workflows/next.yml`) runs it on virtual machines of its own (`tests/one-server/vm.sh`).
+
+**Which parts** is the one line in [`parts`](parts): the run ids of the release dry runs, the published releases that a server
+may come from (`from`, the first one goes the whole way), and the version that the build calls itself. Another set is another line:
+
+    tests/next/start.sh ci/next-gate              every gate for these parts
+    tests/next/start.sh ci/next-gate next         only this one
+    PARTS="backend=… from=0.1.0-rc.2 version=… only=upgrade-0.1.0-rc.2" tests/next/start.sh ci/next-gate next
+
+A push to `ci/next-gate` starts `next` with the line as it is there.
+
+## An upgrade under visitors (`upgrade.sh`, `upgrade.py`, `pages.mjs`)
+
+A published release is installed by the line of its page, with a site that writes into its database. From then on:
+
+- a visitor asks for every page in turn, four times a second on new connections and four times on kept ones, while the installer
+  works and until the agent has replaced what it replaces. No request may go wrong;
+- containerd is started once at the most, and the site and its database are the same processes as before;
+- the owner stays signed in, and what is in the database is the same;
+- a walk through the console in Chrome, by its links. An answer of 500 is always wrong, a refused call or a mistake of the page
+  when the walk before did not have it.
+
+The first release goes further: two apps from the store (one on the shared Postgres, one with a disk), `oxarium-install rollback`
+with the same questions, and the same command once more to come forward, after which both apps are installed over themselves.
+Memory at rest and the speed of a page are measured on the same machine before and after each way. More than 3 MiB or 5 % worse
+stands in bold; it makes nothing red.
+
+## Commands in containers, and alerts (`commands.sh`, `commands.py`, `hook.py`)
+
+With the released `oxa` against a fresh server: the command's own exit code, `--json`, 100 MB through `oxa exec -- cat` with their
+checksum, a terminal with Ctrl-C and a new window size, a fifth one at the same time, a quiet one of ten minutes; on production the
+call with an approval that only a person can give; `services_exec` of `oxa mcp`; a password set with an app's own tool. Then the
+same with two processes of the console behind one address, where the agent reaches the one and the person the other.
+
+A service that crashes tells a webhook once that it does, and its repair once, both signed. At the end the server is searched for
+what was typed and for the values of variables: neither its journal nor its database nor its files have them.
