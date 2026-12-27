@@ -1,9 +1,10 @@
-# From a call to the first line that a program prints in a container of its own, on servers with 1, 2 and 4 GB.
+# From a call to the first line that a program prints in a container of its own, on a server with 1, 2 or 4 GB:
+# the end of the branch's name says which.
 name: try
 
 on:
   push:
-    branches: ["try/first-line"]
+    branches: ["try/first-line-*"]
 
 permissions:
   contents: read
@@ -14,23 +15,16 @@ env:
 
 jobs:
   look:
-    name: The first line with ${{ matrix.memory }} MiB
+    name: The first line (${{ github.ref_name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { memory: 1024, cpus: 1 }
-          - { memory: 2048, cpus: 2 }
-          - { memory: 4096, cpus: 2 }
     env:
       DOMAIN: one-server.test
       CONSOLE: console.one-server.test
       ADMIN_EMAIL: owner@one-server.test
       MAIL_DIR: /run/oxarium-backend/mail
-      MEMORY_MB: ${{ matrix.memory }}
-      CPUS: ${{ matrix.cpus }}
+      MEMORY_MB: ${{ endsWith(github.ref, '-1024') && '1024' || endsWith(github.ref, '-2048') && '2048' || '4096' }}
+      CPUS: ${{ endsWith(github.ref, '-1024') && '1' || '2' }}
       DISK_GB: "40"
       DISK_CACHE: none
       SCAN_NET: "1"
@@ -57,4 +51,4 @@ jobs:
         run: tests/apps/apps.sh "$WORK" "$GITHUB_WORKSPACE" first-line
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() }}
-        with: { name: "first-line-${{ matrix.memory }}", path: "${{ env.WORK }}/apps/first-line.json", retention-days: 7, if-no-files-found: ignore }
+        with: { name: "first-line-${{ env.MEMORY_MB }}", path: "${{ env.WORK }}/apps/first-line.json", retention-days: 7, if-no-files-found: ignore }
