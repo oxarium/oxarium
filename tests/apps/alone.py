@@ -84,6 +84,8 @@ def one(out, app, agent, n):
          "debian@127.0.0.1", "sudo", "python3", "-", was["id"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     looks.stdin.write(LOOK)
     looks.stdin.close()
+    # Else communicate would close it once more, and fail.
+    looks.stdin = None
     time.sleep(3)
     forms = [status for status, *_ in proof.at_once(8, lambda: proof.ask(app.host, "POST", "/status.php", "a=1", FORM))]
     sent = round(time.time() - began_again, 1)

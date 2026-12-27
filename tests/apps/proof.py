@@ -410,4 +410,5 @@ def main():
     sys.exit(f"{len(failed)} parts are not as they should be: {failed}" if failed else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()
