@@ -60,4 +60,22 @@ its database on the shared Postgres, while the server is nearly full (`backups.p
 - Then the app takes nearly all that is left. When the kernel has to end something now, it is the backup and nothing else, and
   the next backup goes well. A visit that waited too long and an app that was started again are said here and do not count.
 
+On another one with 4 GB, when it is asked for (`addons`), everything of the catalogue that can be added to a project: Redis, MySQL and
+the others with `gives` in their `oxarium.json` (`addons.py`). A project has code of its own there (`client/`), which keeps a word in
+each of them with the libraries that people use, and knows them by the variables that they give:
+
+- Each of them alone: added while the project's code runs on, and used after its next start. The word is there after an update, after
+  each question with a choice got another answer, and after it was taken away and brought back; the project's code finds it each
+  time without a start of its own. Redis runs within 15 seconds of the click. No password stands in a log. The table says how much
+  memory each takes, and what its settings say.
+- Redis and MySQL beside the code of one project: a deployment, a restart and a rollback leave them alone. A preview has its own, which
+  are empty and gone with it, and reaches those of production not even by their addresses. MySQL goes back to a backup.
+- After a restart of the machine both are back with what was written. Of those that were taken away nothing is left once their day is
+  over, and of the others once their project is deleted.
+
+```sh
+gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f catalogue=<branch of oxarium/apps> -f apps=- -f together=false \
+  -f addons=true -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
+```
+
 The last job puts all machines into one table. A failed app fails the run, and its machine keeps what the services wrote.

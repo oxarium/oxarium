@@ -4,6 +4,8 @@
 #   tests/apps/apps.sh WORKDIR REPO_ROOT APP…       each of them alone, one after the other
 #   tests/apps/apps.sh WORKDIR REPO_ROOT store      the store in Chrome: one click, and a file that is pasted (store.mjs)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT together   what stays on one server at the same time, over a restart of it
+#   tests/apps/apps.sh WORKDIR REPO_ROOT addons     what can be added to a project, used by a project's own code, over a restart
+#                                                   of the server too (addons.py)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT backups [database]
 #                                                   backups of an app's disks, and of its database, while the server is nearly
 #                                                   full (backups.py)
@@ -50,14 +52,8 @@ fi
 # five apps have the same machine one after the other.
 vm "sudo systemctl stop one-server-available 2>/dev/null; sudo systemctl reset-failed one-server-available 2>/dev/null
   sudo systemd-run --quiet --unit one-server-available sh -c 'exec /root/one-server/install-mem.sh > /root/one-server/available.txt'"
-status=0
-if [ "$*" = store ]; then
-  # playwright-core: the version of the dashboard's own browser tests; it drives the Chrome that the runner has.
-  [ -d browser/node_modules/playwright-core ] ||
-    npm install --prefix browser --no-save --no-audit --no-fund --ignore-scripts --loglevel=error playwright-core@1.66.0 >/dev/null
-  BROWSER_DIR="$work/browser" node "$here/store.mjs" state.json apps/results.jsonl apps/store || status=1
-elif [ "$*" = together ]; then
-  python3 -I -B "$here/apps.py" together state.json apps/results.jsonl || status=1
+restart_machine() {
+  local boot now
   boot=$(vm 'cat /proc/sys/kernel/random/boot_id')
   vm 'sudo systemctl reboot' || true
   for _ in $(seq 1 150); do
@@ -66,7 +62,30 @@ elif [ "$*" = together ]; then
     sleep 2
   done
   "$gate/card.sh" "$work" >/dev/null
+}
+
+status=0
+if [ "$*" = store ]; then
+  # playwright-core: the version of the dashboard's own browser tests; it drives the Chrome that the runner has.
+  [ -d browser/node_modules/playwright-core ] ||
+    npm install --prefix browser --no-save --no-audit --no-fund --ignore-scripts --loglevel=error playwright-core@1.66.0 >/dev/null
+  BROWSER_DIR="$work/browser" node "$here/store.mjs" state.json apps/results.jsonl apps/store || status=1
+elif [ "$*" = together ]; then
+  python3 -I -B "$here/apps.py" together state.json apps/results.jsonl || status=1
+  restart_machine
   python3 -I -B "$here/apps.py" after state.json apps/results.jsonl || status=1
+elif [ "$*" = addons ]; then
+  # The project's own code, built here and loaded by the machine from this run's registry by its digest (as in site.sh).
+  docker build -q -t 127.0.0.1:5000/one-server/client:run "$here/client" >/dev/null
+  docker push -q 127.0.0.1:5000/one-server/client:run >/dev/null
+  digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' 127.0.0.1:5000/one-server/client:run |
+    sed -n 's|^127.0.0.1:5000/one-server/client@||p')
+  digest=${digest%%$'\n'*}
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for the project's image" >&2; exit 1; }
+  export CLIENT_IMAGE="10.0.2.2:5000/one-server/client@$digest"
+  python3 -I -B "$here/addons.py" run state.json apps/results.jsonl || status=1
+  restart_machine
+  python3 -I -B "$here/addons.py" after state.json apps/results.jsonl || status=1
 elif [ "$1" = backups ]; then
   vm 'sudo tee /root/one-server/watch_memory.py >/dev/null' < "$here/watch_memory.py"
   vm 'sudo systemd-run --quiet --unit one-server-memory python3 -I -B /root/one-server/watch_memory.py /root/one-server/memory.jsonl'

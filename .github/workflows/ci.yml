@@ -28,7 +28,7 @@ jobs:
         run: shellcheck -S warning install.sh release/*.sh tests/run.sh tests/one-server/*.sh tests/compare/*.sh tests/recover/*.sh tests/apps/*.sh tests/next/*.sh
       - name: The one-server scripts parse
         run: |
-          for f in tests/one-server/*.py tests/one-server/site/*.py tests/compare/*.py tests/recover/*.py tests/recover/app/*.py tests/apps/*.py tests/next/*.py tests/next/app/*.py; do
+          for f in tests/one-server/*.py tests/one-server/site/*.py tests/compare/*.py tests/recover/*.py tests/recover/app/*.py tests/apps/*.py tests/apps/client/*.py tests/next/*.py tests/next/app/*.py; do
             python3 -I -B -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$f"
           done
 

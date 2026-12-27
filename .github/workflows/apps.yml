@@ -43,6 +43,10 @@ on:
         type: choice
         options: ["false", "true", database, both]
         default: "false"
+      addons:
+        description: "Also one server with 4 GB: everything that can be added to a project (Redis, MySQL and others), added to one"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -100,9 +104,14 @@ jobs:
         env:
           # The other machines need the usual ones too.
           APPS: ${{ inputs.together && '-' || steps.asked.outputs.apps }}
+          ALONE: ${{ inputs.addons && !inputs.together }}
         run: |
           python3 -m pip install --quiet --break-system-packages -r branch/requirements.txt
           read -ra wanted <<<"${APPS#-}"
+          # Of a few apps, those that can be added to a project are not among the ones left out.
+          if [ "$ALONE" = true ] && [ -n "$APPS" ]; then
+            mapfile -t wanted < <({ printf '%s\n' "${wanted[@]}"; grep -l '"gives"' branch/apps/*/oxarium.json | cut -d/ -f3; } | sed '/^$/d' | sort -u)
+          fi
           python3 -I -B tests/apps/apps.py catalogue branch catalogue "${wanted[@]}"
       - name: Keep it for the machines
         if: inputs.catalogue != ''
@@ -119,6 +128,7 @@ jobs:
           MACHINES: ${{ inputs.machines }}
           TOGETHER: ${{ inputs.together }}
           BACKUPS: ${{ inputs.backups }}
+          ADDONS: ${{ inputs.addons }}
         run: |
           from=published
           if [ -n "$CATALOGUE" ]; then
@@ -128,10 +138,11 @@ jobs:
           read -ra wanted <<<"$APPS"
           groups=$(python3 -I -B tests/apps/apps.py shards "$from/catalog.json" "$MACHINES" "${wanted[@]}")
           # What people rent for WordPress has 2 GB.
-          jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" '.
+          jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" --argjson addons "$ADDONS" '.
             + (if $together then [{name: "together", apps: "together", memory: "2048"}] else [] end)
             + (if $backups == "true" or $backups == "both" then [{name: "backups", apps: "backups", memory: "2048"}] else [] end)
-            + (if $backups == "database" or $backups == "both" then [{name: "backups-database", apps: "backups database", memory: "2048"}] else [] end)' <<<"$groups" |
+            + (if $backups == "database" or $backups == "both" then [{name: "backups-database", apps: "backups database", memory: "2048"}] else [] end)
+            + (if $addons then [{name: "addons", apps: "addons", memory: "4096"}] else [] end)' <<<"$groups" |
             sed 's/^/machines=/' | tee -a "$GITHUB_OUTPUT"
 
   install:
