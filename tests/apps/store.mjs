@@ -151,10 +151,14 @@ await step('the store shows every app of the catalogue, with its logo', async ()
 		.getByRole('listitem')
 		.evaluateAll((all) => all.filter((one) => !one.querySelector('img')?.naturalWidth).map((one) => one.innerText.split('\n')[0]));
 	await picture('01-store');
-	const count = await list.getByRole('listitem').count();
-	if (count !== apps.length) throw new Error(`${count} of ${apps.length} apps`);
+	// The popular ones stand at the top and once more among their kind: what counts are the apps, not the places.
+	const places = await list.getByRole('listitem').getByRole('link').evaluateAll((all) => all.map((one) => one.getAttribute('href').split('/').pop()));
+	const shown = new Set(places);
+	const missing = apps.filter((one) => !shown.has(one.slug)).map((one) => one.slug);
+	if (missing.length > 0 || shown.size !== apps.length)
+		throw new Error(`${shown.size} of ${apps.length} apps; not there: ${missing.join(', ') || 'none'}`);
 	if (without.length > 0) throw new Error(`without a logo: ${without.join(', ')}`);
-	return { apps: count };
+	return { apps: shown.size, places: places.length };
 });
 
 await step(`WordPress within ${WORDPRESS_S} s of the click in the console, nothing typed`, async () => {
