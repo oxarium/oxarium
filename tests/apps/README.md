@@ -65,7 +65,8 @@ uses the console, somebody looks at a third app's page and somebody comes in ove
 
 - First both take it at the same time, then they leave hardly anything and stay there. Every visit has its answer within a
   second, and nobody ends for it but the two.
-- With numbers behind the size (`2048:256:384:256:384`) it is done once for each, with so many MiB for the server itself. That is
-  how the size of that part was found, and it is said and does not count.
+- With numbers behind the size (`2048:384:256:384:256`) it is done once for each, with so many MiB for the server itself, each on a
+  machine that has just started. When nobody at all has an answer for a minute, that is said, the machine is reset, and nothing
+  smaller is tried. That is how the size of that part was found, and it is said and does not count.
 
 The last job puts all machines into one table. A failed app fails the run, and its machine keeps what the services wrote.

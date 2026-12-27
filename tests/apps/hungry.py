@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two apps take all the memory that they can get (apps.sh, `hungry`; README.md beside this file).
 
-    hungry.py STATE.json OUT.jsonl DETAILS.json [MIB ...]    does it, and writes a line for each part of it
+    hungry.py STATE.json OUT.jsonl DETAILS.json [MIB ...]    does it, in WORKDIR, and writes a line for each part of it
     hungry.py report DETAILS.json                            the table, in Markdown
 
 Meanwhile somebody uses the console, somebody looks at the page of a third app, and somebody comes in over SSH, each of them
@@ -12,13 +12,17 @@ Then they take so much that hardly anything is left below the limit of all conta
 one of the two has to end.
 
 With MIB, all of it is done once for each: so much is left to the server then, and what is found is said and does not count.
-A number may stand there more than once: one time says little. Without any, the limit is the one that the agent has set.
+A number may stand there more than once: one time says little. Each of them begins on a machine that has just started, so that
+nothing is left of the one before. When nobody at all has had an answer for a minute, that is what was found: the machine is
+reset, and nothing smaller is tried: so the largest comes first. Without any number the limit is the one that the agent has set.
 
 env: as apps.py; SSH_KEY. The watcher (watch_memory.py) runs on the machine already and writes WATCHED there.
 """
 import json
 import os
 import re
+import socket
+import subprocess
 import sys
 import threading
 import time
@@ -28,7 +32,7 @@ sys.path[:0] = [HERE, os.path.join(HERE, "..", "one-server")]
 import apps  # noqa: E402 - the client of the store
 import drive  # noqa: E402 - the gate's own client
 
-LEAVES_MIB, STAYS_S, SLOWEST_S = 24, 40, 1
+LEAVES_MIB, STAYS_S, SLOWEST_S, NOBODY_S = 24, 40, 1, 60
 AT_REST = "nobody takes anything"
 ALL = "/sys/fs/cgroup/oxarium"
 WATCHED = "/root/one-server/memory.jsonl"
@@ -84,7 +88,7 @@ class Visits(threading.Thread):
 
     def __init__(self, who, ask):
         super().__init__(daemon=True)
-        self.who, self.ask, self.seen, self.over = who, ask, [], threading.Event()
+        self.who, self.ask, self.seen, self.over, self.began = who, ask, [], threading.Event(), time.time()
 
     def run(self):
         while not self.over.is_set():
@@ -99,10 +103,12 @@ class Visits(threading.Thread):
 
 class App:
     def __init__(self, me, project):
-        self.url, self.ids = apps.address(me, project), apps.ids_of(me, project)[0]
+        self.url, self.ids, self.over = apps.address(me, project), apps.ids_of(me, project)[0], False
 
     def ask(self, what=""):
         """What it says, or None while it does not answer."""
+        if self.over:
+            raise RuntimeError("the machine has started again since")
         status, said = apps.Page().open(f"{self.url.rstrip('/')}/{what}", timeout=10)
         return json.loads(said) if status == 200 else None
 
@@ -124,17 +130,89 @@ def left_mib():
     return (int(most) - held) // MIB
 
 
-def ended_by_the_kernel():
-    kernel = drive.on_machine("journalctl", "--no-pager", "-k", "-o", "short-unix", timeout=60).splitlines()
+def boot():
+    """Which start of the machine this is, or None while it does not answer."""
+    try:
+        return drive.on_machine("cat", "/proc/sys/kernel/random/boot_id", timeout=15) or None
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def button():
+    """The machine starts again as when somebody holds its button: vm.sh leaves QEMU's socket in WORKDIR."""
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect("qmp.sock")
+        with s.makefile("rw") as f:
+            f.readline()
+            for command in ("qmp_capabilities", "system_reset"):
+                f.write(json.dumps({"execute": command}) + "\n")
+                f.flush()
+                f.readline()
+
+
+def start_again():
+    """The machine starts anew, by its button when it does not answer or hangs on its way down, and somebody watches it."""
+    before = boot()
+
+    def another():
+        now = boot()
+        return now and now != before
+
+    if before:
+        try:
+            drive.on_machine("systemctl", "reboot", timeout=15)
+        except subprocess.TimeoutExpired:
+            pass
+    else:
+        button()
+    try:
+        drive.wait("the machine", another, 180, 2)
+    except Exception:  # noqa: BLE001 - once more, by its button
+        button()
+        drive.wait("the machine", another, 180, 2)
+    subprocess.run([os.path.join(HERE, "..", "one-server", "card.sh"), "."], check=True, stdout=subprocess.DEVNULL)
+    drive.on_machine("systemd-run", "--quiet", "--unit", "one-server-memory", "python3", "-I", "-B",
+                     "/root/one-server/watch_memory.py", WATCHED)
+
+
+def ended_by_the_kernel(start):
+    kernel = drive.on_machine("journalctl", "--no-pager", "-k", "-b", start, "-o", "short-unix", timeout=60).splitlines()
     return [
         (float(line.split()[0]), "{}/{}".format(*re.search(r"task_memcg=([^,]*),task=([^,]*)", line).groups()))
         for line in kernel if "oom-kill:" in line and "task_memcg=" in line
     ]
 
 
-def ended_by_the_agent():
-    said = drive.on_machine("journalctl", "--no-pager", "-u", "oxarium-node", "-o", "short-unix", timeout=60).splitlines()
+def ended_by_the_agent(start):
+    said = drive.on_machine("journalctl", "--no-pager", "-b", start, "-u", "oxarium-node", "-o", "short-unix", timeout=60).splitlines()
     return [(float(line.split()[0]), " ".join(line.split()[3:])[:300]) for line in said if "is out of memory" in line or "stand still" in line]
+
+
+class Work(threading.Thread):
+    """One part of it, for as long as anybody has an answer."""
+
+    def __init__(self, work, visits):
+        super().__init__(daemon=True)
+        self.work, self.visits, self.found = work, visits, {}
+
+    def run(self):
+        try:
+            self.found = self.work()
+        except Exception as error:  # noqa: BLE001 - written down, the next part comes
+            self.found = {"error": " ".join(f"{error}".split())[:1500]}
+
+    def nobody_answers(self):
+        """For how many seconds nobody has had an answer."""
+        last = max((at + took for visit in self.visits for at, took, good in visit.seen[-300:] if good), default=self.visits[0].began)
+        return time.time() - last
+
+    def over(self):
+        self.start()
+        while self.is_alive():
+            self.join(1)
+            if self.nobody_answers() > NOBODY_S:
+                return {"error": f"nobody has had an answer for {self.nobody_answers():.0f} s", "nobody": True}
+        return self.found
 
 
 def measure(state_path, out_path, details_path, *reserves):
@@ -143,6 +221,7 @@ def measure(state_path, out_path, details_path, *reserves):
     for name in ("Hungry one", "Hungry two", "Third"):
         apps.install(me, state["workspace"], {"compose": FILE % json.dumps(APP)}, name, projects)
     one, two, third = (App(me, project) for project in projects)
+    ids = one.ids | two.ids
     total = int(re.search(r"MemTotal: *(\d+)", on_server("cat /proc/meminfo"))[1]) << 10
 
     def at_rest():
@@ -154,7 +233,7 @@ def measure(state_path, out_path, details_path, *reserves):
         for app in (one, two):
             app.ask("hold/1000000")
         began = time.time()
-        drive.wait("the end of both", lambda: all((now := app.ask()) and now["began"] != then for app, then in zip((one, two), was)), 120, 0.5)
+        drive.wait("the end of both", lambda: all((now := app.ask()) and now["began"] != then for app, then in zip((one, two), was)), 180, 0.5)
         return {"both_ended_s": round(time.time() - began, 1)}
 
     def hardly_anything_left():
@@ -172,39 +251,67 @@ def measure(state_path, out_path, details_path, *reserves):
             app.ask("hold/0")
         return {"left_mib": left, "ended": sum(1 for state, then in zip(now, was) if not state or state["began"] != then)}
 
-    visits = [
-        Visits("the console", lambda: me.call("GET", f"/v1/projects/{projects[2]['id']}/app")),
-        Visits("another app", lambda: apps.Page().open(third.url)[0] == 200),
-        Visits("SSH", lambda: drive.on_machine("echo", "here") == "here"),
-    ]
-    parts = []
-    for visit in visits:
-        visit.start()
-    works = (("they take all", take_all), ("hardly anything left", hardly_anything_left))
-    for reserve, name, work in [(None, AT_REST, at_rest), *((reserve, *one) for reserve in reserves or (None,) for one in works)]:
-        if reserve:
-            on_server(f"echo {total - int(reserve) * MIB} > {ALL}/memory.max")
-        time.sleep(5)
-        part = {"name": name, "reserve": reserve and int(reserve), "from": time.time()}
+    def console():
+        return me.call("GET", f"/v1/projects/{projects[2]['id']}/app")
+
+    def there():
         try:
-            part |= {"limit": on_server(f"cat {ALL}/memory.max"), **work()}
-        except Exception as error:  # noqa: BLE001 - written down, the next part comes
-            part["error"] = " ".join(f"{error}".split())[:1500]
-        part["to"] = time.time()
-        parts.append(part)
-        print(f"{name}, {reserve or 'the usual'} MiB for the server: {part['to'] - part['from']:.0f} s {part.get('error', '')}", flush=True)
+            return console()
+        except Exception:  # noqa: BLE001 - whatever it is, it is not there yet
+            return None
+
+    parts, bad, too_little = [], 0, 0
+    for reserve in reserves or (None,):
+        if reserve and int(reserve) < too_little:
+            print(f"{reserve} MiB for the server: not tried, nobody had an answer with {too_little}", flush=True)
+            continue
+        if reserve:
+            start_again()
+            drive.wait("the console", there, 300, 2)
+            one, two, third = (App(me, project) for project in projects)
+            ids |= one.ids | two.ids
+            for app in (one, two, third):
+                app.state(300)
+        visits = [
+            Visits("the console", console), Visits("another app", lambda: apps.Page().open(third.url)[0] == 200),
+            Visits("SSH", lambda: drive.on_machine("echo", "here") == "here"),
+        ]
+        for visit in visits:
+            visit.start()
+        these = []
+        for name, work in ((AT_REST, at_rest), ("they take all", take_all), ("hardly anything left", hardly_anything_left)):
+            if reserve and work is take_all:
+                on_server(f"echo {total - int(reserve) * MIB} > {ALL}/memory.max")
+            time.sleep(5)
+            part = {"name": name, "reserve": reserve and int(reserve), "from": time.time()}
+            part |= Work(work, visits).over()
+            part["to"] = time.time()
+            these.append(part)
+            print(f"{name}, {reserve or 'the usual'} MiB for the server: {part['to'] - part['from']:.0f} s {part.get('error', '')}", flush=True)
+            if part.get("nobody"):
+                # What it was about to ask the apps, it asks no more.
+                one.over = two.over = True
+                too_little = int(reserve or 0)
+                break
+        for visit in visits:
+            visit.over.set()
+        for visit in visits:
+            visit.join(60)
+        # What it wrote down before it was reset is still there.
+        start = "0"
+        if not boot():
+            start_again()
+            start = "-1"
+        # The last line before a reset may be a part of one.
+        lines = drive.on_machine("cat", WATCHED, timeout=120).splitlines()
+        samples = [json.loads(line) for line in lines if line.startswith('{"at"') and line.endswith("}")]
+        for part in these:
+            during = [s for s in samples if part["from"] <= s["at"] <= part["to"]]
+            part["limit"] = during[-1]["all"]["max"] if during else None
+            look(part, during, ended_by_the_kernel(start), ended_by_the_agent(start), visits, ids)
+        parts += these
         with open(details_path, "w") as f:
             json.dump({"total": total, "parts": parts}, f, indent=1)
-    for visit in visits:
-        visit.over.set()
-    for visit in visits:
-        visit.join(60)
-    samples = [json.loads(line) for line in drive.on_machine("cat", WATCHED, timeout=120).splitlines()]
-    kernel, agent, bad = ended_by_the_kernel(), ended_by_the_agent(), 0
-    for part in parts:
-        look(part, samples, kernel, agent, visits, one.ids | two.ids)
-    with open(details_path, "w") as f:
-        json.dump({"total": total, "parts": parts}, f, indent=1)
     with open(out_path, "a") as f:
         for part in parts:
             row = {"test": f"two apps take all memory: {label(part)}", "ok": bool(reserves) or not part["faults"], "seconds": round(part["to"] - part["from"], 1)}
@@ -220,9 +327,9 @@ def label(part):
     return part["name"] + (f", {part['reserve']} MiB for the server" if part["reserve"] else "")
 
 
-def look(part, samples, kernel, agent, visits, hungry):
+def look(part, during, kernel, agent, visits, hungry):
     """What the machine and the visitors say of one part."""
-    during, faults = [s for s in samples if part["from"] <= s["at"] <= part["to"]], []
+    faults = []
     part["visits"], part["took_ms"] = {}, {}
     for visit in visits:
         asked = sorted((took, good) for at, took, good in visit.seen if part["from"] <= at <= part["to"])
@@ -257,18 +364,22 @@ def look(part, samples, kernel, agent, visits, hungry):
 
 def by_reserve(parts, whom):
     """One line for each size of the server's part, over all its times: what decides about that size."""
-    print("| For the server | Times | " + " | ".join(f"{who}: 95 %, slowest" for who in whom) + " | Longer than a second | Without an answer | The watcher waited, at the most | Others that ended |")
-    print("| ---: | ---: | " + "--- | " * len(whom) + "---: | ---: | ---: | --- |")
-    for reserve in dict.fromkeys(p["reserve"] for p in parts):
-        same = [p for p in parts if p["reserve"] == reserve]
+    print("| For the server | Times | " + " | ".join(f"{who}: 95 %, slowest" for who in whom) + " | Longer than a second | Without an answer | The watcher waited, at the most | Others that ended | Nobody had an answer |")
+    print("| ---: | ---: | " + "--- | " * len(whom) + "---: | ---: | ---: | --- | --- |")
+    # At rest it is the same for all of them.
+    for reserve in (AT_REST, *dict.fromkeys(p["reserve"] for p in parts)):
+        same = [p for p in parts if (AT_REST if p["name"] == AT_REST else p["reserve"]) == reserve]
+        if not same:
+            continue
         times = [sorted(took for p in same for took in p["took_ms"][who]) for who in whom]
         asked = [sum(p["visits"][who][n] for p in same for who in whom) for n in ("asked", "no_answer")]
         slow = sum(1 for of in times for took in of if took > SLOWEST_S * 1000)
         cells = [
-            f"{reserve} MiB" if reserve else "nobody takes anything" if same[0]["name"] == AT_REST else "the agent's own",
+            AT_REST if reserve == AT_REST else f"{reserve} MiB" if reserve else "the agent's own",
             f"{sum(1 for p in same if p['name'] == same[0]['name'])}", *(f"{of[len(of) * 95 // 100]}, {of[-1]} ms" if of else "none" for of in times),
             f"{slow} of {asked[0]}", f"{asked[1]} of {asked[0]}", f"{max(p.get('longest_gap_s', 0) for p in same)} s",
             ", ".join(sorted({who for p in same for who in p["others"]})) or "nobody",
+            f"{sum(1 for p in same if p.get('nobody'))} times, for more than {NOBODY_S} s" if any(p.get("nobody") for p in same) else "never",
         ]
         print("| " + " | ".join(cells) + " |")
     print()
