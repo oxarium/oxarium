@@ -407,9 +407,10 @@ def nocobase(me):
 
 
 def prestashop(me):
-    wait("/backoffice/", ok=lambda s: s < 400)
-    check("the shop opens", Visit().ask("GET", "/")[0] == 200)
-    by_page(me, "/backoffice/", "/backoffice/", known=[("demo@prestashop.com", "prestashop_demo")])
+    wait("/admin-dev/", ok=lambda s: s < 400)
+    s, b = Visit().ask("GET", "/", headers={"Accept": "text/html"})  # to anybody who also takes JSON it sends data
+    check("the shop opens", s == 200 and len(b) > 20000, (s, b))
+    by_page(me, "/admin-dev/", "/admin-dev/", known=[("demo@prestashop.com", "prestashop_demo")])
 
 
 def redmine(me):
