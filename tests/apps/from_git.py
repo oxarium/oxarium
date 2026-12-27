@@ -140,8 +140,8 @@ class Project(addons.Shop):
         return json.loads(said)
 
     def keeps(self, title, words, when):
-        if (there := self.says()) != {"title": title, "notes": words}:
-            raise RuntimeError(f"{when} its page says {there}, and not {title!r} with {words}")
+        if (there := self.says()) != (wanted := {"title": title, "notes": words, "address": self.url()}):
+            raise RuntimeError(f"{when} its page says {there}, and not {wanted}")
 
     def write(self, word):
         status, said = apps.Page().open(self.url(), {"text": word})
@@ -296,14 +296,16 @@ def private(state, me, workspace, out_path, projects):
         return {**repaired, "why": ended["status_detail"]}
 
     def unwell():
-        """It is built and does not run: once it ends at its start, once it listens where nobody asks."""
+        """It is built and does not run: once it ends at its start, and twice it listens where nobody asks."""
         project, code, said = them["project"], them["code"], []
         file, last_words = os.path.join(code.folder, "Procfile"), "The shop has no key"
         # So that nobody reads its port before it runs.
-        elsewhere = "import http.server as h; h.HTTPServer(('', 3000), h.SimpleHTTPRequestHandler).serve_forever()"
+        at = "import http.server as h; h.HTTPServer({}, h.SimpleHTTPRequestHandler).serve_forever()"
+        inside = "port 8080 is open only inside the app (127.0.0.1): it has to listen on 0.0.0.0"
         for message, start, why in (
             ("Ends at its start", f"""python -c "raise SystemExit('{last_words}')\"""", "exited with code 1"),
-            ("Has a port of its own", f'python -c "{elsewhere}"', "nothing listens on port 8080, but on 3000"),
+            ("Has a port of its own", f"""python -c "{at.format(('', 3000))}\"""", "nothing listens on port 8080, but on 3000"),
+            ("Listens for itself alone", f"""python -c "{at.format(('127.0.0.1', 8080))}\"""", inside),
         ):
             with open(file, "w") as f:
                 f.write(f"web: {start}\n")

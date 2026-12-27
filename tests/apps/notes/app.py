@@ -1,4 +1,7 @@
-"""A small project of somebody's own (../from_git.py): some words, in a file of SQLite beside the code, as the tutorials have it."""
+"""A small project of somebody's own (../from_git.py): some words, in a file of SQLite beside the code, as the tutorials have it,
+and its own address, which nobody has told it."""
+import os
+
 from flask import Flask, jsonify, request
 from flask_sqlalchemy import SQLAlchemy
 
@@ -23,4 +26,4 @@ def home():
     if request.method == "POST":
         db.session.add(Note(text=request.form["text"]))
         db.session.commit()
-    return jsonify(title=TITLE, notes=[note.text for note in Note.query.order_by(Note.id)])
+    return jsonify(title=TITLE, notes=[note.text for note in Note.query.order_by(Note.id)], address=os.environ.get("APP_URL"))
