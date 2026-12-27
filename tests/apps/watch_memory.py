@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Runs on the machine as root, for backups.py: twice a second what is left of its memory, who has how much, how long
-programs had to wait for some, and whom the kernel has ended for it. One JSON line each.
+"""Runs on the machine as root, for backups.py: four times a second what is left of its memory, who has how much, how long
+programs had to wait for some, and whom the kernel has ended for it; and, since the start, who had the processors for how
+long and what the disk did. One JSON line each.
 
     python3 watch_memory.py OUT.jsonl
 """
@@ -26,10 +27,19 @@ def table(path):
     return {name.rstrip(":"): int(rest.split()[0]) for name, _, rest in (line.partition(" ") for line in read(path).splitlines()) if rest}
 
 
-def stalled():
-    """Microseconds since the start in which some program waited for memory, and in which all did."""
-    lines = (line.rsplit("total=", 1) for line in read("/proc/pressure/memory").splitlines())
+def stalled(what):
+    """Microseconds since the start in which some program waited for that, and in which all did."""
+    lines = (line.rsplit("total=", 1) for line in read(f"/proc/pressure/{what}").splitlines())
     return [int(total) for _, total in lines]
+
+
+def disk():
+    """Reads, bytes read, writes, bytes written, and the milliseconds in which it was busy."""
+    for line in read("/proc/diskstats").splitlines():
+        _, _, name, reads, _, sectors, _, writes, _, written, _, _, busy, *_ = line.split()
+        if name == "vda":
+            return [int(reads), int(sectors) * 512, int(writes), int(written) * 512, int(busy)]
+    return []
 
 
 def sample():
@@ -43,10 +53,14 @@ def sample():
         groups[os.path.basename(folder)] = {
             "now": int(now), "most": int(most or now), "anon": parts.get("anon", 0), "file": parts.get("file", 0),
             "names": parts.get("slab_reclaimable", 0), "ended": table(f"{folder}/memory.events").get("oom_kill", 0),
+            "cpu_us": table(f"{folder}/cpu.stat").get("usage_usec", 0),
         }
     return {
         "at": time.time(), "available": memory["MemAvailable"] << 10, "free": memory["MemFree"] << 10,
-        "ended": table("/proc/vmstat").get("oom_kill", 0), "stalled": stalled(), "groups": groups,
+        "ended": table("/proc/vmstat").get("oom_kill", 0), "stalled": stalled("memory"), "groups": groups,
+        # In hundredths of a second: user, nice, system, idle, waits for the disk, interrupts (two), taken by the host.
+        "cpu": [int(n) for n in read("/proc/stat").partition("\n")[0].split()[1:9]],
+        "stalled_cpu": stalled("cpu"), "stalled_io": stalled("io"), "disk": disk(),
     }
 
 
@@ -54,7 +68,7 @@ def main():
     with open(sys.argv[1], "a", buffering=1) as out:
         while True:
             out.write(json.dumps(sample()) + "\n")
-            time.sleep(0.5)
+            time.sleep(0.25)
 
 
 if __name__ == "__main__":
