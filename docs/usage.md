@@ -36,8 +36,13 @@ oxa vars set KEY                    # the value is read from stdin or a hidden p
 oxa db info                         # status, size, connection details, backup window
 oxa db backups                      # retained backups and the restore window
 oxa db tunnel                       # psql or a migration tool on your machine, through the console
+oxa exec web                        # a terminal in the running service `web`, or one command after --
+oxa apps install uptime-kuma        # an app of the catalogue, or your own compose file with -f
+oxa alerts list                     # what needs you
 oxa mcp                             # MCP server for AI agents
 ```
+
+More about them: [apps](apps.md), [a terminal in a running service](exec.md), [alerts](alerts.md).
 
 Tokens have the scopes you give them. Production changes made with a token can be held for an
 owner's approval.
