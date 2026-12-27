@@ -39,7 +39,7 @@ restart_backend
 APP_GOOD=$(image next-app "$here/app")
 APP_BROKEN=$(image next-broken "$here/app" --build-arg BROKEN=1)
 mkdir -p bare
-echo 'FROM traefik/whoami:v1.11' > bare/Dockerfile   # a program and nothing else, no shell
+printf 'FROM traefik/whoami:v1.11\nCMD ["--port", "8080"]\n' > bare/Dockerfile   # a program and nothing else, no shell
 APP_BARE=$(image next-bare bare)
 export APP_GOOD APP_BROKEN APP_BARE
 run setup state.json "$results"

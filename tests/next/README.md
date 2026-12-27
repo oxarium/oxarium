@@ -11,8 +11,6 @@ may come from (`from`, the first one goes the whole way), and the version that t
     tests/next/start.sh ci/next-gate next         only this one
     PARTS="backend=… from=0.1.0-rc.2 version=… only=upgrade-0.1.0-rc.2" tests/next/start.sh ci/next-gate next
 
-A push to `ci/next-gate` starts `next` with the line as it is there.
-
 ## An upgrade under visitors (`upgrade.sh`, `upgrade.py`, `pages.mjs`)
 
 A published release is installed by the line of its page, with a site that writes into its database. From then on:

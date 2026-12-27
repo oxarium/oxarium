@@ -9,8 +9,6 @@ on:
       parts:
         description: "In place of the line in tests/next/parts"
         required: false
-  push:
-    branches: ["ci/next-gate*"]
 
 permissions:
   contents: read

@@ -42,7 +42,7 @@ from upgrade import Wrong, apps, drive, load, save, speed, told  # noqa: E402
 
 HOME = tempfile.mkdtemp()  # oxa finds no settings of somebody else
 PACE_S = 2.1  # 30 commands and streams a minute are a workspace's limit
-SERVICES = '[services.web]\nkind = "web"\nport = 8080\n\n[services.bare]\nkind = "web"\nport = 80\n'
+SERVICES = '[services.web]\nkind = "web"\nport = 8080\n\n[services.bare]\nkind = "web"\nport = 8080\n'
 last_start = [0.0]
 
 
