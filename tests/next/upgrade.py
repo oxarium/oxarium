@@ -307,8 +307,11 @@ APPS = ["miniflux", "memos"]  # one with its database on the shared Postgres, on
 
 
 def command(me, app, words, **more):
-    """Runs it in the app's container, as its owner."""
-    done = me.call("POST", f"/v1/environments/{app['environment']}/services/{app['service']}/commands", {"command": words, **more})
+    """Runs it in the app's container, as its owner. On a slow machine the first answer comes before the command's end."""
+    at = f"/v1/environments/{app['environment']}/services/{app['service']}/commands"
+    done, until = me.call("POST", at, {"command": words, **more}), time.monotonic() + more.get("timeout_s", 60) + 90
+    while done["state"] in ("waiting", "running") and time.monotonic() < until:
+        done = me.call("GET", f"{at}/{done['id']}?wait_s=20")
     if done["state"] != "ended" or done["exit_code"] != 0:
         raise RuntimeError(f"{words[0]}: {done['state']} {done['exit_code']} {done['problem']} {done['stderr'][:300]}")
     return done["stdout"]
