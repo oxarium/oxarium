@@ -356,6 +356,15 @@ systemctl list-unit-files --no-legend 'oxarium*' | awk '{print "unit " $1 " " $2
 ss -Hltn | awk '$4 !~ /:(8444|7433)$/ {print "listens " $4}' | sort -u
 VIEW
 }
+# As it is after the upgrade, without what is new to a release from before 0.1.1: the units that wait for a click in the
+# console (tests/next/new-version.sh looks at those).
+machine_after() {
+  if grep -q '^unit oxarium-upgrade\.' "$out/machine-before.txt"; then
+    cat "$out/machine-after.txt"
+  else
+    grep -v '^unit oxarium-upgrade\.' "$out/machine-after.txt"
+  fi
+}
 
 # --- the upgrade to this build -----------------------------------------------------------------
 # One run at a time: the second waits for its turn and is no less of a backup.
@@ -439,11 +448,11 @@ upgrade() {
   fi
   if jq -ne --slurpfile a "$out/view-before.json" --slurpfile b "$out/view-after.json" \
     '$a[0].project.id and ($a[0] | del(.addresses)) == ($b[0] | del(.addresses))' >/dev/null &&
-    cmp -s "$out/machine-before.txt" "$out/machine-after.txt"; then
+    cmp -s "$out/machine-before.txt" <(machine_after); then
     result "nothing else changed (the project, the settings, the units, what listens)" true
   else
     diff "$out/view-before.json" "$out/view-after.json" || true
-    diff "$out/machine-before.txt" "$out/machine-after.txt" || true
+    diff "$out/machine-before.txt" <(machine_after) || true
     result "nothing else changed (the project, the settings, the units, what listens)" false
   fi
 }
