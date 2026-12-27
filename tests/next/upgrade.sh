@@ -68,25 +68,8 @@ walk() { # when, and the walk that it is compared with
   py pages "$results" "next/pages-$1.json" "${2:+next/pages-$2.json}"
 }
 
-# --- the published release, by the line of its page ---------------------------------------------
-new_password
-version="" site="" url=""   # set by published and serve_release (common.sh)
-published "$FROM_VERSION"
-vm "curl -fsSL $site/releases/download/v$version/install.sh | sudo env OXARIUM_DOMAIN=$DOMAIN OXARIUM_TLS=self-signed \
-  OXARIUM_ADMIN_EMAIL=$ADMIN_EMAIL OXARIUM_ADMIN_NAME='Site Owner' OXARIUM_WORKSPACE_NAME='Site' \
-  OXARIUM_ADMIN_PASSWORD_FILE=/root/one-server/admin-password \
-  sh -s -- --version $version --yes -- --insecure-registry 10.0.2.2:5000" > next/install.log 2>&1 ||
-  { tail -n 60 next/install.log; result "$FROM_VERSION installs" false; exit 1; }
-vm 'sudo cat /etc/oxarium/tls/ca.pem' > ca.pem
-mail_to_files
-restart_backend
-vm "sudo sed -n 's/^containerd_idle_stop_seconds *= *\([0-9]*\)\$/\1/p' /etc/oxarium-node/config.toml" > idle-stop.txt || true
-[ -s idle-stop.txt ] || echo 0 > idle-stop.txt
-EDGE=$("$gate/card.sh" "$work")
-export EDGE
-"$gate/site.sh" "$work" "$repo"
-vm 'sudo tee /root/one-server/pss.py >/dev/null' < "$gate/pss.py"
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends wrk >/dev/null
+version=""   # set by published and serve_release (common.sh)
+release_with_site
 npm install --prefix browser --no-save --no-audit --no-fund --ignore-scripts --loglevel=error playwright-core@1.66.0 >/dev/null
 run session state.json
 result "$FROM_VERSION is installed, with a site and its database" true
@@ -97,7 +80,6 @@ py data state.json next/data.json
 
 # --- to this build --------------------------------------------------------------------------------
 serve_release "$repo"
-upgrade() { vm "sudo env OXARIUM_RELEASES_URL=$url sh /root/one-server/install.sh upgrade --yes"; }
 while_visited upgrade upgrade
 healthy || { result "the console answers after the upgrade" false; exit 1; }
 py data state.json next/data.json "$results" "after the upgrade"

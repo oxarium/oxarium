@@ -6,10 +6,12 @@
 #   healthy                         until the console answers through the edge (three minutes at the most)
 #   restart_backend                 the control plane reads backend.env again
 #   image NAME DIR [ARG…]           builds an image into the run's registry; prints the reference that the machine pulls
+#   release_with_site               the published release FROM_VERSION, by the line of its page, and the gate's site on it
+#   upgrade                         to the release that serve_release (common.sh) serves
 #   ended                           at the end, also after a mistake: what the services wrote, without a secret in it;
 #                                   it ends well unless `failed` is 1
 #
-# `work` and `repo` are the scripts' own arguments.
+# `work` and `repo` are the scripts' own arguments, `gate` the folder of tests/one-server.
 
 out="$work/next"
 mkdir -p "$out"
@@ -48,6 +50,27 @@ image() { # name dir [docker build's arguments]
   echo "10.0.2.2:5000/${at#*/}@$digest"
 }
 
+release_with_site() {
+  new_password
+  published "$FROM_VERSION"
+  vm "curl -fsSL $site/releases/download/v$version/install.sh | sudo env OXARIUM_DOMAIN=$DOMAIN OXARIUM_TLS=self-signed \
+    OXARIUM_ADMIN_EMAIL=$ADMIN_EMAIL OXARIUM_ADMIN_NAME='Site Owner' OXARIUM_WORKSPACE_NAME='Site' \
+    OXARIUM_ADMIN_PASSWORD_FILE=/root/one-server/admin-password \
+    sh -s -- --version $version --yes -- --insecure-registry 10.0.2.2:5000" > next/install.log 2>&1 ||
+    { tail -n 60 next/install.log; result "$FROM_VERSION installs" false; exit 1; }
+  vm 'sudo cat /etc/oxarium/tls/ca.pem' > ca.pem
+  mail_to_files
+  restart_backend
+  vm "sudo sed -n 's/^containerd_idle_stop_seconds *= *\([0-9]*\)\$/\1/p' /etc/oxarium-node/config.toml" > idle-stop.txt || true
+  [ -s idle-stop.txt ] || echo 0 > idle-stop.txt
+  EDGE=$("$gate/card.sh" "$work")
+  export EDGE
+  "$gate/site.sh" "$work" "$repo"
+  vm 'sudo tee /root/one-server/pss.py >/dev/null' < "$gate/pss.py"
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends wrk >/dev/null
+}
+upgrade() { vm "sudo env OXARIUM_RELEASES_URL=$url sh /root/one-server/install.sh upgrade --yes"; }
+
 ended() {
   local status=$?
   trap - EXIT
@@ -58,6 +81,7 @@ ended() {
   python3 -I -B "$repo/tests/one-server/check.py" secrets "$out/services.log" "$out/results.jsonl" || failed=1
   python3 -I -B "$repo/tests/next/report.py" "$out" > "$out/summary.md" || failed=1
   [ "$status" = 0 ] || echo "The steps stopped early (exit $status)." >> "$out/summary.md"
+  [ ! -s "$out/speed.md" ] || cat "$out/speed.md" >> "$out/summary.md"
   cat "$out/summary.md"
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
   [ "$status" != 0 ] || status=$failed

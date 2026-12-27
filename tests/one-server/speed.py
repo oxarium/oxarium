@@ -15,13 +15,16 @@ COMPARE.json (every key but `variants` has a default):
                 {"name": "CPU shared, not capped", "cpu_caps": false},
                 {"name": "edge not tracked", "track_edge": false},
                 {"name": "a larger table", "sysctl": {"net.netfilter.nf_conntrack_max": 65536}},
-                {"name": "a cache of 2 GiB", "db_memory_mb": 2048}]}
+                {"name": "a cache of 2 GiB", "db_memory_mb": 2048},
+                {"name": "the release before", "release": "0.1.0-rc.4"}]}
 The first variant is the one the others are compared with. `env` goes to the control plane, `postgres`
 to the control plane's own Postgres. `cpu_caps: false` takes the CPU caps off the agent's containers
 (both routers, the databases, the app) and gives the routers more weight. `track_edge: false` keeps
 the connections to ports 80 and 443 out of the firewall's table of connections. `sysctl` sets the
 machine's kernel; another variant gets the machine's own values back. `db_memory_mb` is the memory limit
-of the user databases, their cache of the disk included. A variant may name its own `workloads`.
+of the user databases, their cache of the disk included. `release` is a whole release, all of its parts: the
+machine has two, and the installer's way back goes from either to the other (tests/next/numbers.sh); such a variant
+has no `env` and no `postgres`. A variant may name its own `workloads`.
 `database_scale` (beside `rounds`, default 2) is the size of `database`'s tables, 15 MB each: 45 is a
 database larger than the memory a small one gets.
 
@@ -102,6 +105,8 @@ def comparison(path):
                 raise SystemExit(f"{v['name']}: postgres {name}")
         if not re.fullmatch(r"[a-z0-9-]*", v.get("backend", "")):
             raise SystemExit(f"{v['name']}: backend")
+        if not re.fullmatch(r"[0-9A-Za-z.-]*", v.get("release", "")) or (v.get("release") and {"env", "postgres", "backend"} & set(v)):
+            raise SystemExit(f"{v['name']}: release")
         for name, value in v.get("sysctl", {}).items():
             if not re.fullmatch(r"net(\.[a-z0-9_]+)+", name) or not re.fullmatch(r"[0-9]+", str(value)):
                 raise SystemExit(f"{v['name']}: sysctl {name}")
@@ -193,9 +198,18 @@ def settled(name):
     raise RuntimeError(f"{name}: the agent's containers keep changing")
 
 
-def switch(variant):
-    """The machine runs this variant from here on: its binary, its settings, its Postgres."""
-    table_empties()  # a full table drops the first connection to the new control plane too
+def release(version):
+    """The installed release of that version runs, all of its parts."""
+    machine(f"""set -eu
+runs() {{ [ "$(basename "$(readlink /opt/oxarium/current)")" = '{version}' ]; }}
+runs || oxarium-install rollback </dev/null >&2
+runs
+""")
+    time.sleep(30)  # the agent of that release starts, and asks for its work
+
+
+def control_plane(variant):
+    """The control plane as the variant has it: its binary, its settings, its Postgres."""
     env = "".join(f"{k}={v}\n" for k, v in variant.get("env", {}).items())
     settings = "".join(f"{k} = {v}\n" for k, v in variant.get("postgres", {}).items())
     binary = f"{BACKENDS}/{variant['backend']}/oxarium-backend" if variant.get("backend") else "/opt/oxarium/current/oxarium-backend"
@@ -212,6 +226,15 @@ systemctl stop oxarium-backend
 systemctl restart "postgresql@$(basename "$(dirname "$cluster")")-main" </dev/null
 systemctl start oxarium-backend
 """)
+
+
+def switch(variant):
+    """The machine runs this variant from here on."""
+    table_empties()  # a full table drops the first connection to the new control plane too
+    if variant.get("release"):
+        release(variant["release"])
+    else:
+        control_plane(variant)
     opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=drive.tls()))
 
     def healthy():

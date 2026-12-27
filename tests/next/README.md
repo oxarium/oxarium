@@ -30,6 +30,12 @@ stands in bold; it makes nothing red.
 
 A server of a release before 0.1.0-rc.4 has no database without a bucket. `start.sh` gives those releases to the gate `recover`.
 
+## How fast it answers beside the release before (`numbers.sh`)
+
+On one machine with 1 GB the installer goes from the published release to this build and back, five times. Each time the
+clients of `tests/one-server/speed.py` ask as fast as they get answers, 10, 60 and 600 of them: one row through the Postgres
+router, a call of the API with a token, and who a signed-in person is. The table has both, from the same processor.
+
 ## Commands in containers, and alerts (`commands.sh`, `commands.py`, `hook.py`)
 
 With the released `oxa` against a fresh server: the command's own exit code, `--json`, 100 MB through `oxa exec -- cat` with their

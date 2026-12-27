@@ -15,15 +15,15 @@ VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+(\.[0-9]+)?)?")
 
 def read(line):
     parts = dict(word.split("=", 1) for word in line.split())
-    always, sometimes = {*RUNS, "from", "version"}, {"only", "catalogue", "quiet"}
+    always, sometimes = {*RUNS, "from", "version"}, {"only", "catalogue", "quiet", "rounds"}
     if set(parts) - always - sometimes or not always <= set(parts):
         raise ValueError(f"the line has {', '.join(sorted(always))}, and where they are wanted {', '.join(sorted(sometimes))}")
     wrong = [r for r in RUNS if not re.fullmatch("[0-9]{1,20}", parts[r])]
     wrong += [v for v in [parts["version"], *parts["from"].split(",")] if not VERSION.fullmatch(v)]
-    wrong += [q for q in [parts.get("quiet", "0")] if not re.fullmatch("[0-9]{1,4}", q)]
+    wrong += [n for n in [parts.get("quiet", "0"), parts.get("rounds", "5")] if not re.fullmatch("[0-9]{1,4}", n)]
     wrong += [c for c in [parts.get("catalogue", "main")] if not re.fullmatch("[A-Za-z0-9._/-]+", c)]
     if wrong:
-        raise ValueError(f"no run id, version, branch or number of seconds: {', '.join(wrong)}")
+        raise ValueError(f"no run id, version, branch or number: {', '.join(wrong)}")
     return parts
 
 
@@ -42,6 +42,8 @@ def machines(parts):
         out.append({"name": f"upgrade-{version}", "script": "upgrade", "from": version, "way": "whole" if whole else "up",
                     "memory": "2048", "disk": "20", "quiet": parts.get("quiet", "240") if whole else "0"})
     out.append({"name": "commands", "script": "commands", "from": "", "way": "", "memory": "4096", "disk": "40", "quiet": "0"})
+    out.append({"name": "numbers", "script": "numbers", "from": parts["from"].split(",")[0], "way": "", "memory": "1024", "disk": "20",
+                "quiet": "0"})
     if only := [word for word in parts.get("only", "").split(",") if word]:
         out = [m for m in out if m["script"] in only or m["name"] in only]
     if not out:

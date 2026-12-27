@@ -81,6 +81,12 @@ jobs:
         if: ${{ matrix.machine.script == 'upgrade' }}
         run: tests/next/upgrade.sh "$WORK" "$GITHUB_WORKSPACE"
 
+      - name: How fast this build answers beside that release
+        if: ${{ matrix.machine.script == 'numbers' }}
+        env:
+          ROUNDS: ${{ fromJSON(needs.parts.outputs.ids).rounds }}
+        run: tests/next/numbers.sh "$WORK" "$GITHUB_WORKSPACE"
+
       - name: Install this build
         if: ${{ matrix.machine.script == 'commands' }}
         run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
