@@ -220,7 +220,7 @@ def akaunting(me):
 
 
 def answer(me):
-    wait("/answer/api/v1/siteinfo")
+    wait("/answer/api/v1/siteinfo", ok=lambda s: s == 200)  # its set-up answers for a second after it is done
     way = "/answer/admin/api/siteinfo/general"
     closed(way, "/answer/admin/api/users/page")
     check("wrong password", status("POST", "/answer/api/v1/user/login/email", body={"e_mail": me[0], "pass": "a-wrong-password"}) != 200)

@@ -278,12 +278,19 @@ def authentik(me):
     s, b = p.ask("GET", "/api/v3/core/users/me/")
     check("sign-in", s == 200 and me[0] in b, (s, b))
     check("it is the admin", of(b, "user", "is_superuser"), b)
+    token = {"X-authentik-CSRF": p.cookies.get("authentik_csrf", "")}
     if again:
         s, b = p.ask("GET", "/api/v3/core/groups/?search=Kept")
         check("still there", "Kept group" in b, (s, b))
+        s, b = p.ask("GET", "/api/v3/admin/file/?search=kept")
+        check("the uploaded file is still there", "kept.txt" in b, (s, b))
     else:
-        s, b = p.ask("POST", "/api/v3/core/groups/", headers={"X-authentik-CSRF": p.cookies.get("authentik_csrf", "")}, body={"name": "Kept group"})
+        s, b = p.ask("POST", "/api/v3/core/groups/", headers=token, body={"name": "Kept group"})
         check("test data", s == 201, (s, b))
+        file = ('--kept\r\nContent-Disposition: form-data; name="name"\r\n\r\nkept.txt\r\n'
+                '--kept\r\nContent-Disposition: form-data; name="file"; filename="kept.txt"\r\nContent-Type: text/plain\r\n\r\nkept\r\n--kept--\r\n')
+        s, b = p.ask("POST", "/api/v3/admin/file/", headers=token | {"Content-Type": "multipart/form-data; boundary=kept"}, body=file)
+        check("upload", s == 200, (s, b))
 
 
 def langflow(me):
