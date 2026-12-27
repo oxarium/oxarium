@@ -21,15 +21,26 @@ Postgres is not in the list, because every environment can have [a database of i
 Adding one restarts nothing. Your services get the variables when they start the next time: with the next deployment, or at once with
 **Restart to apply**. Until then they run on as they are.
 
-The variables belong to the add-on. They stand among the project's own as **From add-ons**, and nobody can write them by hand. Does your
-app want other names? Give them while you add it, or later with **Rename**. Laravel, for example, reads `DB_HOST`:
-
-```sh
-oxa addons add mysql --var MYSQL_HOST=DB_HOST --var MYSQL_DATABASE=DB_DATABASE \
-                     --var MYSQL_USER=DB_USERNAME --var MYSQL_PASSWORD=DB_PASSWORD
-```
+The variables belong to the add-on. They stand among the project's own as **From add-ons**, and nobody can write them by hand.
 
 Only the services of the same environment reach it. It has no port on the internet, and no other project finds it.
+
+## The names that your code has for it
+
+Your code reads `CACHE_HOST` and `CACHE_PASSWORD`, or `DB_HOST` like Laravel? The add-on gives those too. When Oxarium builds your code, it looks
+up which names it has for Redis, MySQL and MongoDB. An add-on has them when you add it, and you see them before. When the add-on was there first,
+it gets them from the deployment that brings the code.
+
+Oxarium does not guess. With two of a kind, or when a variable of yours already says where another server is, it leaves the names to you:
+
+```sh
+oxa addons add mysql --part DB_HOST=host --part DB_DATABASE=name --part DB_USERNAME=user --part DB_PASSWORD=password
+```
+
+A part is `host`, `port`, `user`, `password`, `name`, `url`, `direct_url`, or a word such as `type:mysql`, which the variable then says. MySQL can give
+`DATABASE_URL` as well, as long as the environment has no Postgres of Oxarium's.
+
+To rename a variable of the list above, use **Rename**.
 
 ## Your deployments leave it alone
 
@@ -41,7 +52,7 @@ database, so MySQL 8.4 stays 8.4.
 
 ## Previews
 
-Each new preview gets the same add-ons, empty and with passwords of their own. Its first deployment waits until they run, five
+Each new preview gets the same add-ons with the same names, empty and with passwords of their own. Its first deployment waits until they run, five
 minutes at most. They are gone with the preview. A test in a preview can never touch the data of production.
 
 You don't need one in previews? Choose **None** under **Previews**, and set the variable for previews yourself.
@@ -64,6 +75,7 @@ oxa addons add redis --name cache --set MEMORY=1gb
 oxa addons                                    # what this environment has
 oxa addons set cache MEMORY=4gb               # restarts the add-on
 oxa addons rename cache REDIS_URL=CACHE_URL
+oxa addons rename cache --part CACHE_HOST=host
 oxa addons backups cache                      # also: backup, restore, update
 oxa addons remove cache                       # recover brings it back, for a day
 oxa exec cache -- redis-cli info memory       # a command inside it
