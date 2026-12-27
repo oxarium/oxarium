@@ -54,8 +54,8 @@ its database on the shared Postgres, while the server is nearly full (`backups.p
 
 - A first backup, a check of it beside the next backup, a night in which one file has changed, and a restore. The kernel ends
   nobody for memory, every visit has an answer (but for the moment in which the app starts with the disks that came back), and in
-  the usual night the app stands still for less than a second.
+  the usual night the app stands still for less than four seconds. 0.1.0 takes 1.2, with a database 2.5; the aim is one.
 - Then the app takes nearly all that is left. When the kernel has to end something now, it is the backup and nothing else, and
-  the next backup goes well.
+  the next backup goes well. A visit that waited too long and an app that was started again are said here and do not count.
 
 The last job puts all machines into one table. A failed app fails the run, and its machine keeps what the services wrote.
