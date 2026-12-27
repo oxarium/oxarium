@@ -59,7 +59,7 @@
   <tr>
     <td valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/apps-dark.webp"><img src="docs/images/apps-light.webp" alt="The list of apps that install with one click"></picture>
-      <p><b>App store.</b> 129 open-source apps in one click, or your own <code>docker-compose.yml</code>. <a href="docs/apps.md">Apps</a></p>
+      <p><b>App store.</b> 136 open-source apps in one click, or your own <code>docker-compose.yml</code>. <a href="docs/apps.md">Apps</a></p>
     </td>
     <td valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/backups-dark.webp"><img src="docs/images/backups-light.webp" alt="The backups of an app, one for each night, with a button to restore"></picture>
@@ -124,7 +124,7 @@ The CPU time is the whole server's: TLS, routing, database and kernel. [How it w
 | Auth for your users | yes | extra app | extra app | extra app | yes, more methods |
 | Payments | yes | extra app | extra app | extra app | – |
 | Docker Compose | yes, with finished images | yes | yes | a subset | – |
-| One-click apps | [129](https://github.com/oxarium/apps) | 376 | 853 | 371 | – |
+| One-click apps | [136](https://github.com/oxarium/apps) | 376 | 853 | 371 | – |
 | Several servers | no | yes | yes | yes | up to you |
 | File storage, realtime | not yet | extra app | extra app | extra app | yes |
 

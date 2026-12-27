@@ -16,7 +16,7 @@ Something wrong or out of date? Please [open an issue](https://github.com/oxariu
 | --- | --- | --- | --- | --- | --- |
 | Your own apps | [Git](git.md), Dockerfile, images | [Git, Dockerfile, Nixpacks, Compose, images](https://coolify.io/docs/applications/builds/overview) | [Git, Dockerfile, buildpacks, Compose, images](https://docs.dokploy.com/docs/core/features) | [Git](https://caprover.com/docs/deployments/git), [Dockerfile and images](https://caprover.com/docs/reference/captain-definition) | [Edge Functions](https://supabase.com/docs/guides/self-hosting/self-hosted-functions) |
 | Docker Compose | [yes, with finished images](apps.md#your-own-docker-compose) | yes | yes | [a subset, experimental](https://caprover.com/docs/deployments/other/docker-compose) | – |
-| Ready-made apps | [129](https://github.com/oxarium/apps) | [376](https://github.com/coollabsio/coolify/blob/v4.7.13/templates/service-templates.json) | [853](https://templates.dokploy.com/meta.json) | [371](https://oneclickapps.caprover.com/v5/list) | – |
+| Ready-made apps | [136](https://github.com/oxarium/apps) | [376](https://github.com/coollabsio/coolify/blob/v4.7.13/templates/service-templates.json) | [853](https://templates.dokploy.com/meta.json) | [371](https://oneclickapps.caprover.com/v5/list) | – |
 | Preview environments | yes, each with its own database | [yes](https://coolify.io/docs/applications/deployments/preview-deployments) | [with GitHub](https://docs.dokploy.com/docs/core/applications/preview-deployments) | – | [no](https://supabase.com/features/branching) |
 | New version without downtime | takes traffic once its health check answers | [rolling updates, no guarantee](https://coolify.io/docs/applications/deployments/rolling-updates) | [with a health check, to be set up](https://docs.dokploy.com/docs/core/applications/zero-downtime) | [start-first; apps with data stop first](https://caprover.com/docs/scaling) | – |
 | Idle apps sleep and wake on a request | yes | – | – | – | [functions only](https://supabase.com/docs/guides/self-hosting/self-hosted-functions) |
@@ -27,7 +27,7 @@ Something wrong or out of date? Please [open an issue](https://github.com/oxariu
 
 | | Oxarium | Coolify | Dokploy | CapRover | Supabase, self-hosted |
 | --- | --- | --- | --- | --- | --- |
-| Databases | Postgres 18 | [nine kinds](https://coolify.io/docs/databases) | [six kinds](https://docs.dokploy.com/docs/core/databases) | [as ready-made apps](https://caprover.com/docs/data-persistence/deploy-databases) | Postgres 17 |
+| Databases | Postgres 18, and [nine kinds as add-ons](add-ons.md) | [nine kinds](https://coolify.io/docs/databases) | [six kinds](https://docs.dokploy.com/docs/core/databases) | [as ready-made apps](https://caprover.com/docs/data-persistence/deploy-databases) | Postgres 17 |
 | Connection pooler for Postgres | yes | – | – | – | [yes](https://supabase.com/docs/guides/self-hosting/accessing-postgres) |
 | Scheduled backups to S3 | daily, and the WAL every few minutes | [yes](https://coolify.io/docs/databases/backups) | [yes, not for Redis](https://docs.dokploy.com/docs/core/databases/backups) | [settings only](https://caprover.com/docs/data-persistence/backup-data) | [up to you](https://supabase.com/docs/guides/self-hosting) |
 | Restore to a point in time | any moment of the last 7 days, 3 without a bucket | [no](https://coolify.io/docs/databases) | – | – | [with WAL-G, set up by you](https://supabase.com/features/database-backups) |
