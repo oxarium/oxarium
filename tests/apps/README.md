@@ -58,8 +58,9 @@ its database on the shared Postgres, while the server is nearly full (`backups.p
   nobody for memory, every visit has an answer (but for the moment in which the app starts with the disks that came back), and in
   the usual night the app stands still for less than four seconds. 0.1.0 takes 1.2, with a database 2.5; the aim is one.
 - Then the app takes nearly all that is left. When the kernel has to end something now, it is the backup, then the app that has
-  taken it all, and nobody else, and the next backup goes well without a hand. A visit that waited too long, an app that was
-  started again and a console that was busy are said here and do not count.
+  taken it all, and nobody else, and the next backup goes well without a hand. The agent may end that app too, and it is there
+  again within five minutes then. A visit that waited too long, an app that was started again and a console that was busy are
+  said here and do not count.
 - At last a backup is ended in the middle. The next one deletes what nobody needs of it in the server's storage, as it deletes
   the backups that are too old. It is red when a service says in its journal that something old could not be deleted.
 - After that the app takes more and more, three times, until the server cannot start one more program. Either the kernel or the

@@ -36,6 +36,7 @@ STILL_MS = 4000
 # With no memory left at all the server reads its own programs from the disk again and again. A visit may wait too long then,
 # and the app's health check as well, after which the app is started again; and the console may say that it is busy. All of it
 # is said and does not count.
+SHORT = "nearly no memory left"
 STARVED = ("a backup with nearly no memory left", "the backup after that")
 INTERRUPTED = "a backup that is ended in the middle, and the next one"
 # Three times, as the kernel may be quicker than the agent. 0.1.0 and 0.1.1 took up to twenty minutes.
@@ -335,15 +336,15 @@ def measure(state_path, out_path, details_path, *more):
             raise RuntimeError(f"nobody needs what a backup left that was ended, and {deleted} of its {left} objects were deleted")
         return {**made, "left": left, "deleted": deleted}
 
-    beside = []
+    neighbour = []
 
     def all_taken():
         app.holds(holds - 200)
-        if not beside:
+        if not neighbour:
             there = []
             install(me, state["workspace"], FILE % json.dumps(BESIDE), there, "Beside it")
-            beside.append(App(me, there[0], apps.address(me, there[0])))
-        [other] = beside
+            neighbour.append(App(me, there[0], apps.address(me, there[0])))
+        [other] = neighbour
         was, since = other.ask()["began"], time.time()
         with Visitor(other.url) as visits:
             app.take_all(app.ask()["held_mib"] + left_mib() - LEAVES_MIB)
@@ -353,7 +354,7 @@ def measure(state_path, out_path, details_path, *more):
     with Visitor(app.url) as visitor:
         for name, work in (
             ("nothing is done", quiet), ("the first backup", first), ("a check beside a backup", beside), ("a night as any other", app.back_up),
-            ("a restore", restore), ("nearly no memory left", no_memory), ("a backup with nearly no memory left", app.back_up),
+            ("a restore", restore), (SHORT, no_memory), ("a backup with nearly no memory left", app.back_up),
             ("the backup after that", after), (INTERRUPTED, interrupted),
             *((f"{ALL_TAKEN}, {n}", all_taken) for n in range(1, 1 + TIMES) if not more),
         ):
@@ -377,10 +378,10 @@ def measure(state_path, out_path, details_path, *more):
         part["unreached_s"] = visitor.unreached_s(part["from"], part["to"])
         part["agent"] = [{"at": at, **what} for at, what in agent if part["from"] <= at <= part["to"]]
         look(part, samples, ended, visitor.seen, app.busy)
-    # The app begins anew once, with the disks that came back.
+    # The app begins anew once, with the disks that came back, and once more when the agent had to end it.
     began = {name: at for name, at in began.items() if not name.startswith(ALL_TAKEN)}
     calm = {at for name, at in began.items() if name not in (*STARVED, INTERRUPTED)}
-    if len(calm) > 2 or began.get("the first backup") != began.get("a night as any other"):
+    if len(calm) > 2 + any(ended_by_the_agent(part) for part in parts if part["name"] == SHORT) or began.get("the first backup") != began.get("a night as any other"):
         parts[-1].setdefault("faults", []).append("the app has started again in between")
     elif len(set(began.values())) > len(calm):
         parts[-1].setdefault("said", []).append("the app has started again after there was no memory left")
@@ -409,6 +410,10 @@ def took_it_all(at, who, samples):
     return who.split("/")[-2] == max(groups, key=lambda id: groups[id]["now"])
 
 
+def ended_by_the_agent(part):
+    return any(BY_THE_AGENT in one["message"] for one in part["agent"])
+
+
 def look(part, samples, ended, seen, busy):
     """What the machine and the visitor say of one part."""
     name, during = part["name"], [s for s in samples if part["from"] <= s["at"] <= part["to"]]
@@ -433,8 +438,9 @@ def look(part, samples, ended, seen, busy):
         "ended": [who for _, who in whom],
     }
     faults = [part["error"]] if "error" in part else []
-    taken = name.startswith(ALL_TAKEN)
-    short, starved = name.endswith("nearly no memory left"), taken or name in STARVED
+    # An app that has taken the memory is ended, by the agent if the kernel does not, and is back soon after.
+    taken = name.startswith(ALL_TAKEN) or (name == SHORT and ended_by_the_agent(part))
+    short, starved = name.endswith(SHORT), taken or name in STARVED
     # What makes a dump of the app's database belongs to the backup, and the Postgres beside it does not.
     others = [
         who for at, who in whom
@@ -473,7 +479,7 @@ def report(details_path):
             p["name"], f"{p['to'] - p['from']:.0f} s", f"{p['least_available_mib']} MiB", f"{p['helper_most_mib']} MiB" if p["helpers_at_once"] else "",
             f"{p['helper_own_mib']} MiB" if p["helpers_at_once"] else "", f"{some} %, {full} %", f"{p['typical_ms']}, {p['slow_ms']}, {p['slowest_ms']} ms",
             f"{p['no_answer']} of {p['asked']}", f"{p['unreached_s']} s", "" if still is None else f"{still} ms", "" if sent is None else f"{sent / MIB:.1f} MiB",
-            ", ".join([who.split("/", 2)[-1] for who in p["ended"]] + ["by the agent"] * any(BY_THE_AGENT in one["message"] for one in p["agent"])) or "nobody",
+            ", ".join([who.split("/", 2)[-1] for who in p["ended"]] + ["by the agent"] * ended_by_the_agent(p)) or "nobody",
         ]
         print("| " + " | ".join(cells) + " |")
     for p in said["parts"]:
