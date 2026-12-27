@@ -19,11 +19,11 @@ those that take more than 2.4 GB):
 2. The click. The seconds count until the app's page answers through the server's HTTPS edge, the images loaded from
    their registries included. A page that asks for a password is a page that answers.
 3. The app is installed over itself: new containers on the same disks and the same database. Its page answers again.
-4. For 20 seconds nothing of it stops or starts again and again, and the kernel has ended nothing because there was no
-   memory. Then the memory of its containers is counted as Docker counts it.
-5. The project is deleted. Its containers go, and once the day is over in which it could be taken back, its disks and its
-   database: nothing on the machine has one of their ids in its name, and its address answers nobody.
-6. The next app waits until the memory is there.
+4. Within a minute there are 20 seconds in which nothing of it stops or starts again, and the kernel has ended nothing
+   because there was no memory. Then the memory of its containers is counted as Docker counts it.
+5. The project is deleted, and the next app waits until the memory is there.
+6. After the last one the containers of all of them are gone, and once the day is over in which they could be taken back, their
+   disks and databases: nothing on the machine has one of their ids in its name, and their addresses answer nobody.
 
 The summary has one line for each app, those that failed first, with what the page calls itself. An app of the branch that the
 rules refuse, or whose image is not there, has its line too, and the last lines of a failed app's services are below the table.
@@ -44,8 +44,8 @@ Then, all at the same time (`together`):
 - The `docker-compose.yml` of WordPress's page on Docker Hub runs as it is pasted.
 - After a restart of the machine all of them are back, with their content.
 
-On another one with 2 GB, when it is asked for (`backups`), backups of an app's disks while the server is nearly full
-(`backups.py`). The app holds 1.2 GiB of memory and has 200,000 files, and somebody looks at its page ten times a second:
+On another one with 2 GB, when it is asked for (`backups`), backups of an app's disks, or with `database` of its disks and
+its database on the shared Postgres, while the server is nearly full (`backups.py`). The app holds 1.2 GiB of memory and has 200,000 files, and somebody looks at its page ten times a second:
 
 - A first backup, a check of it beside the next backup, a night in which one file has changed, and a restore. The kernel ends
   nobody for memory, every visit has an answer (but for the moment in which the app starts with the disks that came back), and in

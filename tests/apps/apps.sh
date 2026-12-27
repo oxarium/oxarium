@@ -4,7 +4,9 @@
 #   tests/apps/apps.sh WORKDIR REPO_ROOT APP…       each of them alone, one after the other
 #   tests/apps/apps.sh WORKDIR REPO_ROOT store      the store in Chrome: one click, and a file that is pasted (store.mjs)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT together   what stays on one server at the same time, over a restart of it
-#   tests/apps/apps.sh WORKDIR REPO_ROOT backups    backups of an app's disks while the server is nearly full (backups.py)
+#   tests/apps/apps.sh WORKDIR REPO_ROOT backups [database]
+#                                                   backups of an app's disks, and of its database, while the server is nearly
+#                                                   full (backups.py)
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR
 #
 # The machine loads the images from the registries that the compose files name, as any server does. With a
@@ -65,13 +67,13 @@ elif [ "$*" = together ]; then
   done
   "$gate/card.sh" "$work" >/dev/null
   python3 -I -B "$here/apps.py" after state.json apps/results.jsonl || status=1
-elif [ "$*" = backups ]; then
+elif [ "$1" = backups ]; then
   vm 'sudo tee /root/one-server/watch_memory.py >/dev/null' < "$here/watch_memory.py"
   vm 'sudo systemd-run --quiet --unit one-server-memory python3 -I -B /root/one-server/watch_memory.py /root/one-server/memory.jsonl'
   # Who has what before anything is installed.
   vm 'sudo tee /root/one-server/pss.py >/dev/null' < "$gate/pss.py"
   vm 'sudo python3 -I -B /root/one-server/pss.py --once' > apps/before.json || true
-  python3 -I -B "$here/backups.py" state.json apps/results.jsonl apps/backups.json || status=1
+  python3 -I -B "$here/backups.py" state.json apps/results.jsonl apps/backups.json "${@:2}" || status=1
   vm 'sudo cat /root/one-server/memory.jsonl' | gzip > apps/memory.jsonl.gz || true
   [ ! -s apps/backups.json ] || python3 -I -B "$here/backups.py" report apps/backups.json | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 else
