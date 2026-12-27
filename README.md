@@ -29,7 +29,7 @@
   <tr>
     <td width="50%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/today-dark.webp"><img src="docs/images/today-light.webp" alt="An AI agent's change waits for a person's approval"></picture>
-      <p><b>AI agents.</b> 50 MCP tools. What an agent ships to production waits for your yes.</p>
+      <p><b>AI agents.</b> 62 MCP tools. What an agent ships to production waits for your yes.</p>
     </td>
     <td width="50%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/compute-dark.webp"><img src="docs/images/compute-light.webp" alt="The services of a project: state, memory, last deployment"></picture>
@@ -43,7 +43,7 @@
     </td>
     <td valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/auth-dark.webp"><img src="docs/images/auth-light.webp" alt="The users of an app and how they sign in"></picture>
-      <p><b>Auth.</b> Passwords, mailed codes, Google and seven more providers. The sign-in calls of <code>supabase-js</code> work: change the URL and the key.</p>
+      <p><b>Auth.</b> Passwords, passkeys, mailed codes, Google and seven more providers. The sign-in calls of <code>supabase-js</code> work: change the URL and the key.</p>
     </td>
   </tr>
   <tr>
@@ -56,9 +56,19 @@
       <p><b>Analytics.</b> Visitors, sources and revenue, without cookies or a third party.</p>
     </td>
   </tr>
+  <tr>
+    <td valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/apps-dark.webp"><img src="docs/images/apps-light.webp" alt="The list of apps that install with one click"></picture>
+      <p><b>App store.</b> 129 open-source apps in one click, or your own <code>docker-compose.yml</code>. <a href="docs/apps.md">Apps</a></p>
+    </td>
+    <td valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/backups-dark.webp"><img src="docs/images/backups-light.webp" alt="The backups of an app, one for each night, with a button to restore"></picture>
+      <p><b>Backups.</b> Each night and before each update, an app's disks and its database together. One click restores them, another takes that back.</p>
+    </td>
+  </tr>
 </table>
 
-Already on Supabase or Vercel? `oxa import` copies the project into a preview, and you approve the switch.
+Already on Supabase or Vercel? [`oxa import`](docs/import.md) copies the project into a preview, and you approve the switch.
 
 ## Quick start
 
@@ -111,8 +121,8 @@ The CPU time is the whole server's: TLS, routing, database and kernel. [How it w
 | Restore to a point in time | last 7 days, 3 without a bucket | no | – | – | set up by you |
 | Auth for your users | yes | extra app | extra app | extra app | yes, more methods |
 | Payments | yes | extra app | extra app | extra app | – |
-| Docker Compose | no | yes | yes | a subset | – |
-| One-click apps | no | 376 | 853 | 371 | – |
+| Docker Compose | yes, with finished images | yes | yes | a subset | – |
+| One-click apps | [129](https://github.com/oxarium/apps) | 376 | 853 | 371 | – |
 | Several servers | no | yes | yes | yes | up to you |
 | File storage, realtime | not yet | extra app | extra app | extra app | yes |
 
@@ -122,7 +132,7 @@ Memory and CPU are [measured](docs/benchmarks.md#next-to-other-platforms), three
 
 ## Battle-tested
 
-- **27 attacks** on the two routers in every build, while a normal client must still get every answer ([HTTP](https://github.com/oxarium/http-router/actions/workflows/ci.yml), [Postgres](https://github.com/oxarium/router/actions/workflows/ci.yml))
+- **34 attacks** on the two routers in every build, while a normal client must still get every answer ([HTTP](https://github.com/oxarium/http-router/actions/workflows/ci.yml), [Postgres](https://github.com/oxarium/router/actions/workflows/ci.yml))
 - **119,195 requests** in three minutes on a 1 GB server, none failed ([runs](https://github.com/oxarium/oxarium/actions/workflows/one-server.yml))
 - **No downtime** during an upgrade or a rollback ([measured](docs/benchmarks.md#changes-without-interruption))
 - **3 seconds** to bring a small database back to a chosen moment
