@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A server with a published release becomes this build by its command. From then on its operator upgrades it in the
-# console: to a release that works, and to one that never answers. Somebody visits its pages all the time (README.md says
-# what is looked at).
+# console: to a release that works, and to one that never answers. Somebody visits its pages all the time. In between, the
+# button "That was not me" of the mails to an app's users (not_me.py). README.md says what is looked at.
 #
 #   tests/next/new-version.sh WORKDIR REPO_ROOT
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR, FROM_VERSION (the published release)
@@ -63,11 +63,15 @@ seen() { # what, version
   result "$1" "$(jq 'has("wrong") | not' <<<"$facts")" "$facts"
 }
 
+# shellcheck disable=SC2034  # lib.sh reads `failed` at the end
+not_me() { python3 -I -B "$here/not_me.py" "$1" state.json "$results" || failed=1; }
+
 version=""   # set by published and serve_release (common.sh)
 release_with_site
 npm install --prefix browser --no-save --no-audit --no-fund --ignore-scripts --loglevel=error playwright-core@1.66.0 >/dev/null
 run session state.json
 result "$FROM_VERSION is installed, with a site and its database" true
+not_me before
 
 # --- this build, by its command -------------------------------------------------------------------
 serve_release "$repo"
@@ -82,6 +86,10 @@ while_visited upgrade upgrade
 healthy || { result "the console answers after the upgrade" false; exit 1; }
 check "the upgrade has brought the unit that waits for an operator" \
   vm 'systemctl is-enabled -q oxarium-upgrade.path && systemctl is-active -q oxarium-upgrade.path && [ ! -e /run/oxarium-upgrade/state ]'
+
+# --- "That was not me" in the mails about changes ---------------------------------------------------
+not_me after
+not_me restored
 
 # --- one click --------------------------------------------------------------------------------------
 py apps state.json "$results"   # from now on the visitor asks for their pages too

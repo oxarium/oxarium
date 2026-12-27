@@ -44,6 +44,22 @@ under the next number, and one whose console never answers. For both the visitor
 
 At the end `uninstall` takes the platform away, and what waits for the click with it.
 
+## "That was not me" (`not_me.py`)
+
+On the same server, between the upgrade and the first click. Three people sign in to two apps of one workspace before the upgrade
+and are still there after it. One of them gets a new password from somebody else, and an authenticator app; the button in the
+first of the two mails is tried as the world tries it:
+
+- the link is the same in both parts of the mail. Fifty `GET` and ten `HEAD` from another address, a form from another site, an
+  altered link and one brought to another app change nothing;
+- one press ends the passwords and sessions at both apps. The Data API gives nothing for the token of before within ten seconds,
+  though it has not expired; a mailed code leads back, and the authenticator app has stayed;
+- another visitor of both apps notices nothing; the console and the audit log say what happened, and no link stands in a journal;
+- made-up links make the address wait that they come from, and no other;
+- the workspace's database goes back to a moment before the upgrade, and the button works there too.
+
+The backend's own tests know the rules (`tests/not_me.rs`), and Chrome looks at the page in `tests/one-server/hosted.mjs`.
+
 ## How fast it answers beside the release before (`numbers.sh`)
 
 On a machine with 1 GB and on one with 2 GB the installer goes from the published release to this build and back, five times. Each
