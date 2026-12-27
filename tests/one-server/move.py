@@ -340,7 +340,7 @@ def at_the_new_names(check, state, before, now, session, salt):
     status, _, said = ask(now.app + "/named")
     given = json.loads(said) if status == 200 else {}
     check.note("the app has its new addresses", given.get("OXARIUM_URL") == now.app and
-               (given.get("OXARIUM_AUTH_ISSUER") or "").startswith(now.signin), f"{status} {said[:300]}")
+               given.get("OXARIUM_AUTH_ISSUER") == now.api + "/auth/v1", f"{status} {said[:300]}")
     check.note("an app from the server's own registry runs under its new name", says(now.pushed, salt),
                ask(now.pushed + "/"))
     listed = drive.on_machine("oxarium-install", "status")

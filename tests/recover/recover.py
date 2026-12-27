@@ -147,7 +147,7 @@ def site(path):
             owner.call("GET", f"/v1/environments/{env['id']}/database")
         ),
     )
-    # Before the deployment: the app gets the address of the sign-in pages among its variables.
+    # Before the deployment: the app gets its project's issuer among its variables.
     owner.call(
         "PUT",
         f"/v1/workspaces/{workspace}/auth",
@@ -504,11 +504,11 @@ def restored(path, out):
         sid = console_session(state)
         check("the console admin signs in", me(sid) == 200)
         state["console_cookie"] = sid
-        s, auth = request(f"{CONSOLE}/v1/workspaces/{state['workspace']}/auth", headers={"Cookie": f"__Host-sid={sid}"})
-        issuer = auth.get("issuer", "") if s == 200 and isinstance(auth, dict) else ""
-        given = body.get("sign_in") if good else None
-        check("the app has the address of the sign-in pages under the server's names",
-              issuer.endswith(f".auth.{drive.DOMAIN}") and given == issuer, f"{given}, the console says {issuer}")
+        s, auth = request(f"{CONSOLE}/v1/projects/{state['project']}/auth", headers={"Cookie": f"__Host-sid={sid}"})
+        issuer = auth["oidc"]["issuer"] if s == 200 else ""
+        given = body.get("issuer") if good else None
+        check("the app has its project's issuer under the server's names",
+              given == issuer == f"{api(state)}/auth/v1", f"{given}, the console says {issuer}")
     except RuntimeError as error:
         check("the console admin signs in", False, str(error)[:200])
 

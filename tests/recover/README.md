@@ -21,8 +21,8 @@ the bucket. Once the machine has this build, the Data API is switched on, a tabl
 written and read over it with the project's public key. Every restore is timed from its start until the app has
 answered, has answered with all its rows and its secret, and the end user has signed in. Checked after it: rows (count
 and checksum), the secret, the end user signs in and the old refresh token refreshes, the admin signs in, the old
-console session is refused, the app has the address of the sign-in pages under the names that the server has now, and
-the Data API answers with its row, without being switched on again.
+console session is refused, the app has its project's issuer under the names that the server has now, and the Data API
+answers with its row, without being switched on again.
 
 **A server at a domain**
 
