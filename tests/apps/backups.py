@@ -61,6 +61,8 @@ done
 STAYED = "could not be deleted|were not deleted|next time again"
 # The agent has ended an app by itself, as containerd could not start.
 BY_THE_AGENT = "had taken the server's memory"
+# Or since the app itself was at its limit, or above it.
+AT_ITS_LIMIT = "app instance is out of memory"
 # What it says, beside its warnings, on the way from an app that does not answer to one that does.
 STEPS = ("health check failed", "containerd started", "app instance ready")
 WATCHED = "/root/one-server/memory.jsonl"
@@ -129,16 +131,16 @@ def platform(sql):
 class Visitor:
     """Notes of each answer when it was asked for, how long it took, and its status."""
 
-    def __init__(self, url):
-        self.url, self.seen, self.over = url, [], threading.Event()
+    def __init__(self, url, every=0.1, wanted=""):
+        self.url, self.every, self.wanted, self.seen, self.over = url, every, wanted, [], threading.Event()
         self.thread = threading.Thread(target=self.look)
 
     def look(self):
         while not self.over.is_set():
             began = time.time()
-            status, _ = apps.Page().open(self.url, timeout=30)
-            self.seen.append((began, time.time() - began, status))
-            self.over.wait(0.1)
+            status, said = apps.Page().open(self.url, timeout=30)
+            self.seen.append((began, time.time() - began, status if self.wanted in said else 0))
+            self.over.wait(self.every)
 
     def __enter__(self):
         self.thread.start()
@@ -147,6 +149,10 @@ class Visitor:
     def __exit__(self, *_):
         self.over.set()
         self.thread.join()
+
+    def answered(self):
+        """Whether the last visit was."""
+        return bool(self.seen) and self.seen[-1][2] == 200
 
     def unreached_s(self, since, to):
         """The longest time without an answer."""
@@ -368,11 +374,16 @@ def measure(state_path, out_path, details_path, *more):
         [other] = neighbour
         was, ran, since = other.ask()["began"], running(), time.time()
         hungry = max(ran, key=lambda name: ran[name][1])
-        with Visitor(other.url) as visits:
+        # The console says so when its database answers too.
+        with Visitor(other.url) as visits, Visitor(f"{drive.CONSOLE}/readyz", 1, "ok") as console:
             app.take_all(app.ask()["held_mib"] + left_mib() - LEAVES_MIB)
-        unreached, runs = visits.unreached_s(since, time.time()), running()
+            drive.wait("the app beside it and the console", lambda: visits.answered() and console.answered(), 1800, 1)
+        to, runs = time.time(), running()
         others = sorted(name for name, (pid, _) in ran.items() if name != hungry and runs.get(name, (None,))[0] != pid)
-        return {"beside": {"unreached_s": unreached, "same": other.ask()["began"] == was}, "others": others}
+        return {
+            "beside": {"unreached_s": visits.unreached_s(since, to), "same": other.ask()["began"] == was},
+            "console": {"unreached_s": console.unreached_s(since, to)}, "others": others,
+        }
 
     only_that = more == ("memory",)
     steps = [("nothing is done", quiet)]
@@ -513,9 +524,12 @@ def report(details_path):
             p["name"], f"{p['to'] - p['from']:.0f} s", f"{p['least_available_mib']} MiB", f"{p['helper_most_mib']} MiB" if p["helpers_at_once"] else "",
             f"{p['helper_own_mib']} MiB" if p["helpers_at_once"] else "", f"{some} %, {full} %", f"{p['typical_ms']}, {p['slow_ms']}, {p['slowest_ms']} ms",
             f"{p['no_answer']} of {p['asked']}", f"{p['unreached_s']} s", "" if still is None else f"{still} ms", "" if sent is None else f"{sent / MIB:.1f} MiB",
-            ", ".join([who.split("/", 2)[-1] for who in p["ended"]] + ["by the agent"] * ended_by_the_agent(p)) or "nobody",
+            ", ".join([who.split("/", 2)[-1] for who in p["ended"]] + ["by the agent"] * ended_by_the_agent(p)
+                      + ["by the agent, at its limit"] * any(AT_ITS_LIMIT in one["message"] for one in p["agent"])) or "nobody",
         ]
         print("| " + " | ".join(cells) + " |")
+    for p in (p for p in said["parts"] if "console" in p):
+        print(f"\n{p['name']}: the app beside it gave no answer for at most {p['beside']['unreached_s']} s, the console for {p['console']['unreached_s']} s")
     for p in said["parts"]:
         for fault in p["faults"]:
             print(f"\n**{p['name']}:** {fault}")

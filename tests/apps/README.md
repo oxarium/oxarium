@@ -67,6 +67,7 @@ its database on the shared Postgres, while the server is nearly full (`backups.p
   agent has to end it: it is there again within five minutes (up to twenty in 0.1.0 and 0.1.1), and a second app beside it is
   still the same process. So is everything else that runs there. The table says for how long nobody reached the first one.
   With `memory` the server does only this, six times, up to the first time that something is wrong.
+  The console is asked once a second meanwhile (`/readyz`, which needs its database): the report has the longest time without an answer.
 
 On another one with 2 GB, when it is asked for (`git`), projects come from their Git repositories (`from_git.py`). At first the
 server's names are in no DNS, and its certificate is one that nobody else knows, as on many a server at home:
