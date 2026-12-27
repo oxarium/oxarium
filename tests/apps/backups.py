@@ -124,8 +124,18 @@ class App:
         return drive.wait(what, lambda: (lambda state: over(state) and state)(self.ask()), seconds, 1)
 
     def holds(self, mib):
-        self.ask(f"hold/{mib}")
-        self.until(f"{mib} MiB", lambda state: state["held_mib"] == mib)
+        """Told once more if the app was ended in between: a new process knows nothing of it."""
+        told = None
+
+        def over():
+            nonlocal told
+            state = self.ask()
+            if state["began"] != told:
+                told = self.ask(f"hold/{mib}")["began"]
+                return False
+            return state["held_mib"] == mib
+
+        drive.wait(f"{mib} MiB", over, 600, 1)
 
     def write_some(self):
         """Always the same files."""
@@ -142,9 +152,10 @@ class App:
             try:
                 return self.me.call(method, f"{self.path}/backups")
             except drive.Refused as refused:
-                if refused.status != 503 or refused.again is None:
+                # Without a time it has given up in the middle: only a question may be asked again then.
+                if refused.status != 503 or (refused.again is None and method != "GET"):
                     raise
-                wait = refused.again
+                wait = refused.again or 1
             except (TimeoutError, urllib.error.URLError):
                 # What it was told to do it may have begun: nobody says that twice.
                 if method != "GET":
