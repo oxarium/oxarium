@@ -64,6 +64,9 @@ if [ "${WAY:-whole}" = whole ] && has_store "$FROM_VERSION"; then
 fi
 measured "$FROM_VERSION$with"
 walk before
+# Since 0.2.0 the settings of a project ask for its repository, and these projects have none.
+new="404 /v1/projects/:id/repository"
+export NO_STORE=false KNOWN="$new"
 py data state.json next/data.json
 
 # --- to this build --------------------------------------------------------------------------------
@@ -88,9 +91,7 @@ if [ -z "$with" ]; then
 fi
 # A release from before the app store starts none of the store's containers and gives them no visitors, and its list of
 # all databases is an error. The installer says the first before it goes there; both are over with the way forward.
-NO_STORE=false KNOWN=""
-has_store "$FROM_VERSION" || NO_STORE=true KNOWN="500 /v1/admin/databases"
-export NO_STORE KNOWN
+has_store "$FROM_VERSION" || NO_STORE=true KNOWN="$new,500 /v1/admin/databases"
 while_visited rollback vm 'sudo oxarium-install rollback'
 check "the console answers after the way back" healthy
 if $NO_STORE && vm "sudo grep -qs 'has no app store' /opt/oxarium/releases/$version/selfhost/oxarium-install"; then
@@ -103,7 +104,7 @@ measured "$FROM_VERSION, with the apps${with:+, again}"
 
 # --- forward again ------------------------------------------------------------------------------------
 while_visited forward vm 'sudo oxarium-install rollback'
-NO_STORE=false KNOWN=""
+NO_STORE=false KNOWN="$new"
 check "the console answers after the way forward" healthy
 py data state.json next/data.json "$results" "after the way forward"
 py open state.json "$results" "after the way forward"

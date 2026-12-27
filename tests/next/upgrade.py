@@ -18,8 +18,9 @@
     upgrade.py measure STATE.json ROUNDS.jsonl WHAT SECONDS   memory at rest, then the speed of a page
 
 env: as tests/one-server/drive.py, and EDGE. NO_STORE=true: the release that runs is from before the app store, and gives
-the store's apps no visitors: their pages have to say so, and the visitor looks at the site alone. KNOWN: what such a
-release answers wrongly and nobody can change any more ("500 /v1/admin/databases"), by commas.
+the store's apps no visitors: their pages have to say so, and the visitor looks at the site alone. KNOWN: the answers of
+400 and more that are no fault, by commas: a question of the new release for something that these projects lack ("404
+/v1/projects/:id/repository"), and what an old one answers wrongly and nobody can change any more ("500 /v1/admin/databases").
 STATE.json holds the run's secrets and stays on the runner.
 """
 import base64
