@@ -7,6 +7,9 @@
 #   tests/apps/apps.sh WORKDIR REPO_ROOT backups [database]
 #                                                   backups of an app's disks, and of its database, while the server is nearly
 #                                                   full (backups.py)
+#   tests/apps/apps.sh WORKDIR REPO_ROOT hungry [MIB …]
+#                                                   two apps take all the memory they can get, once for each MIB that is
+#                                                   left to the server, or with the agent's own limit (hungry.py)
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR
 #
 # The machine loads the images from the registries that the compose files name, as any server does. With a
@@ -67,15 +70,15 @@ elif [ "$*" = together ]; then
   done
   "$gate/card.sh" "$work" >/dev/null
   python3 -I -B "$here/apps.py" after state.json apps/results.jsonl || status=1
-elif [ "$1" = backups ]; then
+elif [ "$1" = backups ] || [ "$1" = hungry ]; then
   vm 'sudo tee /root/one-server/watch_memory.py >/dev/null' < "$here/watch_memory.py"
   vm 'sudo systemd-run --quiet --unit one-server-memory python3 -I -B /root/one-server/watch_memory.py /root/one-server/memory.jsonl'
   # Who has what before anything is installed.
   vm 'sudo tee /root/one-server/pss.py >/dev/null' < "$gate/pss.py"
   vm 'sudo python3 -I -B /root/one-server/pss.py --once' > apps/before.json || true
-  python3 -I -B "$here/backups.py" state.json apps/results.jsonl apps/backups.json "${@:2}" || status=1
+  python3 -I -B "$here/$1.py" state.json apps/results.jsonl "apps/$1.json" "${@:2}" || status=1
   vm 'sudo cat /root/one-server/memory.jsonl' | gzip > apps/memory.jsonl.gz || true
-  [ ! -s apps/backups.json ] || python3 -I -B "$here/backups.py" report apps/backups.json | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  [ ! -s "apps/$1.json" ] || python3 -I -B "$here/$1.py" report "apps/$1.json" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 else
   python3 -I -B "$here/apps.py" run state.json apps/results.jsonl "$@" || status=1
 fi

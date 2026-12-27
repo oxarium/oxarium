@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Runs on the machine as root, for backups.py: four times a second what is left of its memory, who has how much, how long
-programs had to wait for some, and whom the kernel has ended for it; and, since the start, who had the processors for how
+"""Runs on the machine as root, for backups.py and hungry.py: four times a second what is left of its memory, who has how much,
+how long programs had to wait for some, and whom the kernel has ended for it; and, since the start, who had the processors for how
 long and what the disk did. One JSON line each.
 
     python3 watch_memory.py OUT.jsonl
@@ -11,7 +11,8 @@ import os
 import sys
 import time
 
-GROUPS = ("/sys/fs/cgroup/oxarium/*", "/sys/fs/cgroup/system.slice/oxarium-*.service", "/sys/fs/cgroup/system.slice/containerd.service",
+ALL = "/sys/fs/cgroup/oxarium"
+GROUPS = (f"{ALL}/*", "/sys/fs/cgroup/system.slice/oxarium-*.service", "/sys/fs/cgroup/system.slice/containerd.service",
           "/sys/fs/cgroup/system.slice/system-postgresql.slice")
 
 
@@ -27,9 +28,9 @@ def table(path):
     return {name.rstrip(":"): int(rest.split()[0]) for name, _, rest in (line.partition(" ") for line in read(path).splitlines()) if rest}
 
 
-def stalled(what):
+def stalled(path):
     """Microseconds since the start in which some program waited for that, and in which all did."""
-    lines = (line.rsplit("total=", 1) for line in read(f"/proc/pressure/{what}").splitlines())
+    lines = (line.rsplit("total=", 1) for line in read(path).splitlines())
     return [int(total) for _, total in lines]
 
 
@@ -53,14 +54,21 @@ def sample():
         groups[os.path.basename(folder)] = {
             "now": int(now), "most": int(most or now), "anon": parts.get("anon", 0), "file": parts.get("file", 0),
             "names": parts.get("slab_reclaimable", 0), "ended": table(f"{folder}/memory.events").get("oom_kill", 0),
-            "cpu_us": table(f"{folder}/cpu.stat").get("usage_usec", 0),
+            "cpu_us": table(f"{folder}/cpu.stat").get("usage_usec", 0), "stalled": stalled(f"{folder}/memory.pressure"),
         }
+    parts = table(f"{ALL}/memory.stat")
+    together = {
+        "now": int(read(f"{ALL}/memory.current") or 0), "max": read(f"{ALL}/memory.max").strip(),
+        # What the kernel can take back: files that were read, and their names.
+        "cache": parts.get("file", 0) - parts.get("shmem", 0), "names": parts.get("slab_reclaimable", 0),
+        "stalled": stalled(f"{ALL}/memory.pressure") or [0, 0],
+    }
     return {
         "at": time.time(), "available": memory["MemAvailable"] << 10, "free": memory["MemFree"] << 10,
-        "ended": table("/proc/vmstat").get("oom_kill", 0), "stalled": stalled("memory"), "groups": groups,
+        "ended": table("/proc/vmstat").get("oom_kill", 0), "stalled": stalled("/proc/pressure/memory"), "all": together, "groups": groups,
         # In hundredths of a second: user, nice, system, idle, waits for the disk, interrupts (two), taken by the host.
         "cpu": [int(n) for n in read("/proc/stat").partition("\n")[0].split()[1:9]],
-        "stalled_cpu": stalled("cpu"), "stalled_io": stalled("io"), "disk": disk(),
+        "stalled_cpu": stalled("/proc/pressure/cpu"), "stalled_io": stalled("/proc/pressure/io"), "disk": disk(),
     }
 
 

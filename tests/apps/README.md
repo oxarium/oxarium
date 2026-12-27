@@ -60,4 +60,12 @@ its database on the shared Postgres, while the server is nearly full (`backups.p
 - Then the app takes nearly all that is left. When the kernel has to end something now, it is the backup and nothing else, and
   the next backup goes well. A visit that waited too long and an app that was started again are said here and do not count.
 
+On servers of the sizes that are asked for (`hungry`), two apps take all the memory that they can get (`hungry.py`), while somebody
+uses the console, somebody looks at a third app's page and somebody comes in over SSH, twice a second each:
+
+- First both take it at the same time, then they leave hardly anything and stay there. Every visit has its answer within a
+  second, and nobody ends for it but the two.
+- With numbers behind the size (`2048:256:384:256:384`) it is done once for each, with so many MiB for the server itself. That is
+  how the size of that part was found, and it is said and does not count.
+
 The last job puts all machines into one table. A failed app fails the run, and its machine keeps what the services wrote.
