@@ -3,7 +3,8 @@
 #
 #   tests/apps/apps.sh WORKDIR REPO_ROOT APP…       each of them alone, one after the other
 #   tests/apps/apps.sh WORKDIR REPO_ROOT store      the store in Chrome: one click, and a file that is pasted (store.mjs)
-#   tests/apps/apps.sh WORKDIR REPO_ROOT together   what stays on one server at the same time, over a restart of it
+#   tests/apps/apps.sh WORKDIR REPO_ROOT together   what stays on one server at the same time, over a restart of it, and
+#                                                   containerd that rests beside all of it (rests.py)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT addons     what can be added to a project, used by a project's own code, over a restart
 #                                                   of the server too (addons.py)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT backups [database|memory]
@@ -93,6 +94,7 @@ elif [ "$*" = together ]; then
   python3 -I -B "$here/apps.py" together state.json apps/results.jsonl || status=1
   restart_machine
   python3 -I -B "$here/apps.py" after state.json apps/results.jsonl || status=1
+  python3 -I -B "$here/rests.py" state.json apps/results.jsonl || status=1
 elif [ "$*" = addons ]; then
   # The project's own code, built here and loaded by the machine from this run's registry by its digest (as in site.sh).
   docker build -q -t 127.0.0.1:5000/one-server/client:run "$here/client" >/dev/null

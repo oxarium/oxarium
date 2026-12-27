@@ -50,6 +50,8 @@ Then, all at the same time (`together`):
 - Five apps share one Postgres.
 - The `docker-compose.yml` of WordPress's page on Docker Hub runs as it is pasted.
 - After a restart of the machine all of them are back, with their content.
+- containerd rests beside all of them, and it stays down for two minutes while the health of one more app is looked at every
+  30 seconds (`rests.py`).
 
 On another one with 2 GB, when it is asked for (`backups`), backups of an app's disks, or with `database` of its disks and
 its database on the shared Postgres, while the server is nearly full (`backups.py`). The app holds 1.2 GiB of memory and has 200,000 files, and somebody looks at its page ten times a second:
