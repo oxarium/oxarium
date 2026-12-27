@@ -6,7 +6,8 @@ Each deployment starts your code in a new container, and the files that it wrote
 ## SQLite works by itself
 
 When Oxarium builds your code, it looks whether the code keeps its data in a file. If it does, the first deployment of the service makes a disk for it
-and sets the variables that say where the file lies. The deployment lists both under **Set up**.
+and sets the variables that say where the file lies. The deployment lists both under **Set up**. Where the code names the file itself, such as
+`app.db` beside it, the build leaves a link to the disk there.
 
 A service that has run before gets none by itself. Its data lies in the container that runs now, and a new disk would begin without it. The deployment
 then says so and offers **Keep on a disk**. What the service has saved since its last deployment does not come along, so save first what you need.
