@@ -57,7 +57,8 @@ At the end `uninstall` takes the platform away, and what waits for the click wit
 
 On the same server, between the upgrade and the first click. Three people sign in to two apps of one workspace before the upgrade
 and are still there after it. One of them gets a new password from somebody else, and an authenticator app; the button in the
-first of the two mails is tried as the world tries it:
+first of the two mails is tried as the world tries it. Where the release from before has the button too, its mail is pressed as
+well, on this build:
 
 - the link is the same in both parts of the mail. Fifty `GET` and ten `HEAD` from another address, a form from another site, an
   altered link and one brought to another app change nothing;
