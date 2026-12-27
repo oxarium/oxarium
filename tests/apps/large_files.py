@@ -341,4 +341,5 @@ def main():
         out.say(what="restarts when the agent changed", said={app.slug: app.restarts() - before[app.slug] for app in there})
 
 
-main()
+if __name__ == "__main__":
+    main()

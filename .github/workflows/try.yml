@@ -1,4 +1,4 @@
-# Large files on a real server with 2 GB, as somebody has it with 0.1.1, and then with the next agent.
+# What an app does at its memory limit while it is sent a large file, on a real server with 2 GB.
 name: try
 
 on:
