@@ -1,7 +1,7 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.webp">
-    <img src="docs/images/hero-light.webp" width="100%" alt="Oxarium. Infrastructure that works at agent speed. Deploy, manage, and scale without the overhead.">
+    <img src="docs/images/hero-light.webp" width="100%" alt="Oxarium. Your entire infrastructure, under 100 MB. A highly optimized, lightweight infrastructure platform built for performance. Deploy, manage, and scale your entire stack through AI agents.">
   </picture>
 </h1>
 
