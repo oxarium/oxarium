@@ -441,6 +441,8 @@ def pages_met(out, walk_path, before_path=None):
             if answers or errors or page["empty"]:
                 wrong.append({"page": page["path"], "answers": answers, "errors": errors, "empty": page["empty"], "says": page["says"]})
         facts = {"pages": len(walk["pages"]), "of_it_with_a_fault": len(wrong), **({"known_answers": known} if KNOWN else {})}
+        for more in ("left", "images_not_looked_up"):
+            facts |= {more: walk[more]} if walk.get(more) else {}
         if wrong:
             facts["wrong"] = wrong[:20]
             raise Wrong(facts)

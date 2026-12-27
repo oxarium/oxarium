@@ -21,7 +21,8 @@ A published release is installed by the line of its page, with a site that write
 - containerd is started once at the most, and the site and its database are the same processes as before;
 - the owner stays signed in, and what is in the database is the same;
 - a walk through the console in Chrome, by its links. An answer of 500 is always wrong, a refused call or a mistake of the page
-  when the walk before did not have it.
+  when the walk before did not have it. Of the store's apps each walk opens every fourth, and the next walk others: a page has the
+  app's images looked up, and nobody may have all of them looked up in two minutes.
 
 Then two apps from the store, one on the shared Postgres and one with a disk, and a restart. The first release goes further:
 `oxarium-install rollback` with these apps on the server and the same questions, and the same command once more to come forward,
