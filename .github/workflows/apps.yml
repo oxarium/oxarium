@@ -51,7 +51,7 @@ env:
 jobs:
   plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 20
     outputs:
       machines: ${{ steps.plan.outputs.machines }}
     steps:
@@ -76,11 +76,31 @@ jobs:
           path: branch
           fetch-depth: 0
           persist-credentials: false
-      - name: Its catalogue, as its own workflow makes it
+      - name: The apps that are asked for
+        id: asked
+        env:
+          CATALOGUE: ${{ inputs.catalogue }}
+          APPS: ${{ inputs.apps }}
+        run: |
+          mkdir published
+          gh release download -R oxarium/apps -D published -p catalog.tar.gz -p SHA256SUMS
+          (cd published && sha256sum -c --strict --ignore-missing SHA256SUMS)
+          tar -xzf published/catalog.tar.gz -C published --no-same-owner --no-same-permissions
+          if [ "$APPS" = new ]; then
+            [ -n "$CATALOGUE" ] || { echo "::error::new apps are those of a branch"; exit 1; }
+            APPS=$(comm -23 <(cd branch/apps && printf '%s\n' */ | tr -d / | sort) <(jq -r '.apps[].slug' published/catalog.json | sort) | paste -sd' ')
+            APPS=${APPS:--}
+          fi
+          echo "apps=$APPS" | tee -a "$GITHUB_OUTPUT"
+      - name: Their catalogue, as its own workflow makes it
         if: inputs.catalogue != ''
+        env:
+          # The other machines need the usual ones too.
+          APPS: ${{ inputs.together && '-' || steps.asked.outputs.apps }}
         run: |
           python3 -m pip install --quiet --break-system-packages -r branch/requirements.txt
-          python3 -I -B tests/apps/apps.py catalogue branch catalogue
+          read -ra wanted <<<"${APPS#-}"
+          python3 -I -B tests/apps/apps.py catalogue branch catalogue "${wanted[@]}"
       - name: Keep it for the machines
         if: inputs.catalogue != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -92,20 +112,15 @@ jobs:
         id: plan
         env:
           CATALOGUE: ${{ inputs.catalogue }}
-          APPS: ${{ inputs.apps }}
+          APPS: ${{ steps.asked.outputs.apps }}
           MACHINES: ${{ inputs.machines }}
           TOGETHER: ${{ inputs.together }}
           BACKUPS: ${{ inputs.backups }}
         run: |
-          mkdir published
-          gh release download -R oxarium/apps -D published -p catalog.tar.gz -p SHA256SUMS
-          (cd published && sha256sum -c --strict --ignore-missing SHA256SUMS)
           from=published
-          [ -z "$CATALOGUE" ] || from=catalogue
-          for each in published "$from"; do tar -xzf "$each/catalog.tar.gz" -C "$each" --no-same-owner --no-same-permissions; done
-          if [ "$APPS" = new ]; then
-            APPS=$(jq -rn --slurpfile all "$from/catalog.json" --slurpfile old published/catalog.json \
-              '[$all[0].apps[].slug] - [$old[0].apps[].slug] | if . == [] then "-" else join(" ") end')
+          if [ -n "$CATALOGUE" ]; then
+            from=catalogue
+            tar -xzf catalogue/catalog.tar.gz -C catalogue --no-same-owner --no-same-permissions
           fi
           read -ra wanted <<<"$APPS"
           groups=$(python3 -I -B tests/apps/apps.py shards "$from/catalog.json" "$MACHINES" "${wanted[@]}")

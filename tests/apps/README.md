@@ -19,6 +19,8 @@ those that take more than 2.4 GB):
 2. The click. The seconds count until the app's page answers through the server's HTTPS edge, the images loaded from
    their registries included. A page that asks for a password is a page that answers.
 3. The app is installed over itself: new containers on the same disks and the same database. Its page answers again.
+   Audiobookshelf gets a file of 300 MB before that, sent as its first visitor sends one: it has to lie on the disk as it
+   was sent, and no program on the way may keep it in its memory.
 4. Within a minute there are 20 seconds in which nothing of it stops or starts again, and the kernel has ended nothing
    because there was no memory. Then the memory of its containers is counted as Docker counts it.
 5. The project is deleted, and the next app waits until the memory is there.
