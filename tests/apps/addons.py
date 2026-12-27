@@ -30,6 +30,10 @@ DOTS = "••••••••"  # what stands for a password
 # True in a container of the project's code when its own names for Redis and MySQL lead to them.
 LEAD_THERE = '[ "$CACHE_URL" = "redis://default:$CACHE_PASSWORD@$CACHE_HOST:6379" ] && [ "$DATABASE_URL" = "$MYSQL_URL" ]'
 CHANGED = "after its settings were changed"
+PASSWORDS = set()  # of all that was added, as `passwords` has seen them
+# What the server's own services have logged, and all that the control plane keeps.
+LOGGED = "journalctl --no-pager -o cat -u 'oxarium-*' -u 'postgresql@*' -u containerd; cat /var/log/oxarium-node/*.log 2>/dev/null || true"
+KEPT = "cd / && sudo -u postgres pg_dump --data-only oxarium"
 # What its own program says in its container once the first other answer of a list is its answer.
 SAYS = {
     "redis": ("redis-cli config get maxmemory", 64 << 20),
@@ -154,8 +158,9 @@ class Added:
         """Those in what it gives."""
         hidden = {v["name"] for v in self.now()["variables"] if v["text"] == DOTS}
         given = apps.confirmed(self.me, lambda: self.me.call("POST", f"{self.path}/variables/reveal"))["data"]
-        found = [v["value"] if v["name"] in hidden else urllib.parse.urlsplit(v["value"]).password for v in given]
-        return {one for one in found if one}
+        found = {v["value"] if v["name"] in hidden else urllib.parse.urlsplit(v["value"]).password for v in given} - {None, ""}
+        PASSWORDS.update(found)
+        return found
 
     def says_no_password(self):
         passwords = self.passwords()
@@ -229,6 +234,24 @@ def alone(shop, slug, left):
     return seen
 
 
+def none_is_kept_open():
+    """No password of what was added stands in the server's logs, and in its database only sealed."""
+    if not PASSWORDS:
+        raise RuntimeError("there is no password to look for")
+    open_ones, seen = PASSWORDS | {one.encode().hex() for one in PASSWORDS}, {}
+    for where, line in {"logs": LOGGED, "database": KEPT}.items():
+        lines = drive.on_machine("sh", "-c", line, timeout=180).splitlines()
+        if wrong := [one for one in lines if any(password in one for password in open_ones)]:
+            said = wrong[0]
+            for password in open_ones:
+                said = said.replace(password, "<password>")
+            raise RuntimeError(f"{len(wrong)} lines of the server's {where} have one of their passwords: {said[:300]}")
+        if not lines:
+            raise RuntimeError(f"nothing was read of the server's {where}")
+        seen[where] = len(lines)
+    return {"passwords": len(PASSWORDS), "lines": seen}
+
+
 def run(state_path, out_path):
     state = json.load(open(state_path))
     me, workspace, ok, left = apps.owner(state), state["workspace"], True, {}
@@ -269,6 +292,7 @@ def run(state_path, out_path):
                 make_room()
     if {"redis", "mysql"} <= set(slugs):
         life(shop, step, state, "mariadb" in slugs)
+    step("none of their passwords is in the server's logs, or open in its database", none_is_kept_open)
     state["addons"] = {"project": shop.project, "left": left, **state.get("addons", {})}
     with open(state_path, "w") as f:
         json.dump(state, f)
@@ -290,6 +314,7 @@ def life(shop, step, state, mariadb):
         shop.names_lead_there("after a restart")
         for addon in added.values():
             addon.write(words[0])
+            addon.says_no_password()
         if mariadb:  # it gives what MySQL gives, and those names are taken
             check = me.call("POST", f"/v1/environments/{shop.environment}/addons/check", {"slug": "mariadb"})
             if wrong := {key for key in calls_them(check["gives"]).values() if not key.startswith("MARIADB_")}:
