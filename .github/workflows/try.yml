@@ -1,5 +1,5 @@
-# Nextcloud with a limit of 256 MiB and nobody who sends it large files: whether it ends for its own memory, with the agent
-# of v0.1.1 and with the one that is tried.
+# Nextcloud with a limit of 256 MiB and nobody who sends it large files: with how many people at the same time it ends for its
+# own memory, with the agent of v0.1.1 and with the one that is tried.
 name: try
 
 on:
@@ -22,8 +22,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu2404, kernel: " with its newer kernel", agent: "v0.1.1" }
-          - { os: ubuntu2404, kernel: " with its newer kernel", agent: "tried" }
           - { os: debian13, kernel: "", agent: "v0.1.1" }
           - { os: debian13, kernel: "", agent: "tried" }
     env:
@@ -37,8 +35,7 @@ jobs:
       DISK_CACHE: none
       SCAN_NET: "1"
       OS: ${{ matrix.os }}
-      ROUNDS: "1"
-      MINUTES: "16"
+      ROUNDS: "3"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

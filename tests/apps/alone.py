@@ -5,12 +5,13 @@
 
 COMPOSE_DIR: a checkout of oxarium/apps. AGENT: another oxarium-node, which takes the place of the installed one first.
 
-As in proof.py after its last restart: the container has started again, eight people send it a form at the same time, and then
-somebody asks for its status twice a second. ROUNDS times, each until it has ended or MINUTES are over. Every five seconds
-what the container keeps itself, how many processes it has and what is left to it; and when it ends, who has ended it: the
-kernel (memory.events) or the agent (its log).
+ROUNDS times: the container starts again, and two people put a file of 1 MiB into it at the same time, then four, then six,
+until it ends. Twice a second what the container keeps itself, how many processes it has and what is left to it; and when it
+ends, who has ended it: the kernel (memory.events) or the agent (its log).
 """
+import collections
 import http.client
+import itertools
 import json
 import os
 import subprocess
@@ -25,8 +26,8 @@ import large_files  # noqa: E402
 import proof  # noqa: E402
 from large_files import on_server  # noqa: E402
 
-ROUNDS, MINUTES = int(os.environ.get("ROUNDS") or 1), int(os.environ.get("MINUTES") or 16)
-FORM = {"Content-Type": "application/x-www-form-urlencoded"}
+ROUNDS = int(os.environ.get("ROUNDS") or 3)
+PEOPLE = (2, 4, 6, 8, 10, 12, 16, 20, 24)
 
 # One line for each look: seconds, MiB that it keeps itself, MiB of files, memory.high and memory.max in MiB, processes, and
 # how often the kernel has ended something of it.
@@ -87,32 +88,32 @@ def one(out, app, agent, n):
     # Else communicate would close it once more, and fail.
     looks.stdin = None
     time.sleep(3)
-    forms = [status for status, *_ in proof.at_once(8, lambda: proof.ask(app.host, "POST", "/status.php", "a=1", FORM))]
-    sent = round(time.time() - began_again, 1)
-    asked, unanswered, slowest, ended = 0, [], 0.0, None
-    while time.time() < began_again + MINUTES * 60:
-        at = time.monotonic()
+    who, body, number, steps = large_files.basic(app.user, app.password), os.urandom(1 << 20), itertools.count(), []
+
+    def put():
+        path = f"/remote.php/dav/files/{app.user}/small-{n}-{next(number)}-{int(began)}.bin"
         try:
-            status = app.ask("GET", "/status.php", timeout=10)[0]
+            status, _, headers = app.ask("PUT", path, body, {**who, "Content-Length": str(len(body))}, timeout=60)
         except (OSError, http.client.HTTPException) as error:
-            status = type(error).__name__
-        took = time.monotonic() - at
-        asked, slowest = asked + 1, max(slowest, took)
-        if status != 200:
-            unanswered.append([round(time.time() - began_again, 1), status, round(took, 1)])
-        if asked % 10 == 0 and app.main()["restarts"] > before:
-            ended = round(time.time() - began_again, 1)
+            return type(error).__name__
+        return headers.get("x-oxarium-error") or status
+
+    for many in PEOPLE:
+        at = time.time() - began_again
+        said = proof.at_once(many, put)
+        time.sleep(8)
+        steps.append([many, at, time.time() - began_again, collections.Counter(str(one) for one in said)])
+        if app.main()["restarts"] > before or large_files.killed(began_again):
             break
-        time.sleep(max(0.0, 0.5 - took))
-    time.sleep(5)
+    time.sleep(3)
     on_server("touch /run/alone-over")
     seen = [line.split(None, 7) for line in looks.communicate(timeout=60)[0].splitlines()]
-    most = max(range(len(seen)), key=lambda i: int(seen[i][1])) if seen else 0
-    out.say(what="nextcloud alone", agent=agent, n=n, forms=forms, forms_sent_at=sent, ended_after_s=ended, asked=asked, unanswered=unanswered[:8],
-            slowest_s=round(slowest, 2), last_exit=[(i["restarts"], i["last_exit"]) for i in app.services()[app.slug]["instances"]],
-            killed_by_the_kernel=large_files.killed(began_again), agent_said=agent_said(was["id"], began),
-            # Seconds, own, files, high, max, processes, ended by the kernel, and what the own memory is.
-            each_half_minute=[s for i, s in enumerate(seen) if i % 60 == 0], toward_its_most=seen[max(0, most - 12):most + 8])
+    most = lambda a, b: max((int(s[1]) for s in seen if a <= float(s[0]) <= b), default=None)  # noqa: E731
+    out.say(what="nextcloud alone", agent=agent, n=n, ended=app.main()["restarts"] > before,
+            # How many people, the most that it kept itself in MiB, and what they got.
+            people=[[many, most(a, b), said] for many, a, b, said in steps],
+            last_exit=[(i["restarts"], i["last_exit"]) for i in app.services()[app.slug]["instances"]],
+            killed_by_the_kernel=large_files.killed(began_again), agent_said=agent_said(was["id"], began_again), at_the_end=seen[-24:])
 
 
 def main():
