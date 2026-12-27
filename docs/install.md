@@ -158,6 +158,10 @@ downloading one.
 
 ## Upgrade, status, uninstall
 
+From 0.1.1 on the console says when a newer release is out, under **Installation**, and one click installs it. The line below does the
+same. Your server asks GitHub once a day and tells nothing about itself. `RELEASES_URL=off` in `/etc/oxarium/backend.env`, and then
+`systemctl restart oxarium-backend`, turns that off.
+
 To the newest release, with your apps staying up:
 
 ```sh
