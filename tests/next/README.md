@@ -40,6 +40,7 @@ under the next number, and one whose console never answers. For both the visitor
 - the owner reads of it in a project, follows the line to the installation's page, and presses the button once in Chrome;
 - the page says all the time that the upgrade runs. The first time it loads itself again and shows the new release. The second time
   the server goes back by itself, and the page says that it did not work, and why;
+- the page calls no good backup a failed one, though the one before each upgrade is a file on the server and in no bucket;
 - the program that runs is the right release's, the unit's journal has the installer's words, and the audit log who asked;
 - the console asked once, and its question holds neither the version nor a name of the server.
 
@@ -57,7 +58,8 @@ first of the two mails is tried as the world tries it:
   though it has not expired; a mailed code leads back, and the authenticator app has stayed;
 - another visitor of both apps notices nothing; the console and the audit log say what happened, and no link stands in a journal;
 - made-up links make the address wait that they come from, and no other;
-- the workspace's database goes back to a moment before the upgrade, and the button works there too.
+- the workspace's database goes back to a moment before the upgrade: the password that the press had ended signs in again, and the
+  button works there too.
 
 The backend's own tests know the rules (`tests/not_me.rs`), and Chrome looks at the page in `tests/one-server/hosted.mjs`.
 

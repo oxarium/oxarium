@@ -395,7 +395,7 @@ def after(state_path, out):
 
 def restored(state_path, out):
     state = upgrade.load(state_path)
-    owner, site, citra = drive.owner_of(state), App(state["ref"]), state["citra"]
+    owner, site, ana, citra = drive.owner_of(state), App(state["ref"]), state["ana"], state["citra"]
 
     def brought_back():
         database, ref = workspace_database(state)
@@ -409,7 +409,15 @@ def restored(state_path, out):
         owner.call("POST", f"{path}/restore/in-place", {"target": {"time": state["before_the_upgrade"]}, "confirm_name": ref})
         time.sleep(5)
         drive.wait("the database after its restore", lambda: owner.call("GET", path)["status"] in ("ready", "sleeping"), seconds=600, every=2)
-        drive.wait("a sign-in after it", lambda: site.typed(citra["email"], citra["site"]["password"])[0] == 200, seconds=180, every=5)
+
+        def of_then():
+            """A press has ended this password since: it signs in only where the database is the one of that moment."""
+            try:
+                return site.typed(ana["email"], ana["before"])[0] == 200
+            except OSError:  # nobody answers yet
+                return False
+
+        drive.wait("a sign-in with the password of then", of_then, seconds=180, every=5)
 
     def works_again():
         password, since = new_password(site, site.signs_in(citra["email"], citra["site"]["password"]))
