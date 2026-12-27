@@ -8,7 +8,7 @@
    with its own variables, services and database.
 3. Add a database: a Postgres of its own for the environment. Apps reach it through the variables
    Oxarium injects (`DATABASE_URL`). It has no port on the internet; from your own machine you
-   reach it with `oxa db tunnel`.
+   reach it with `oxa db tunnel`. Redis, MySQL, MongoDB and others come as [add-ons](add-ons.md).
 4. Deploy your app with `oxa deploy` (below). Each service gets
    `https://<service>-<project>.apps.<domain>`, or your own domain with a Let's Encrypt certificate.
    On a server without a domain, `<domain>` is a name made of its address: `203-0-113-5.nip.io`.
@@ -37,11 +37,12 @@ oxa db backups                      # retained backups and the restore window
 oxa db tunnel                       # psql or a migration tool on your machine, through the console
 oxa exec web                        # a terminal in the running service `web`, or one command after --
 oxa apps install uptime-kuma        # an app of the catalogue, or your own compose file with -f
+oxa addons add redis                # Redis beside your own services, which get REDIS_URL
 oxa alerts list                     # what needs you
 oxa mcp                             # MCP server for AI agents
 ```
 
-More about them: [apps](apps.md), [a terminal in a running service](exec.md), [alerts](alerts.md).
+More about them: [apps](apps.md), [add-ons](add-ons.md), [a terminal in a running service](exec.md), [alerts](alerts.md).
 
 Tokens have the scopes you give them. Production changes made with a token can be held for an
 owner's approval.

@@ -15,7 +15,7 @@ apart from the databases of your own projects. A few apps bring their own Postgr
 database themselves.
 
 **More settings** has the choice **Its own Postgres**, which starts the one from the app's file instead. Redis, MySQL and
-everything else always belongs to its app alone.
+everything else always belongs to its app alone. Your own project needs one of them? Give it [an add-on](add-ons.md).
 
 ## Your own docker-compose
 
