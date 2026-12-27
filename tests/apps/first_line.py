@@ -28,7 +28,7 @@ WEB = '[services.web]\nkind = "web"\nport = 8080\nstart = "exec python3 -m http.
 JOB = '\n[services.j%d]\nkind = "cron"\nschedule = "0 0 1 1 *"\ntimeout_s = 60\nstart = "exec python3 -c \'' + SAYS + "'\"\n"
 
 THERE = r'''
-import datetime, glob, http.client, json, os, re, shlex, shutil, socket, ssl, subprocess, sys, threading, time
+import datetime, glob, http.client, json, os, re, shlex, shutil, socket, ssl, subprocess, sys, threading, time, traceback
 
 asked = json.load(sys.stdin)
 TLS = ssl._create_unverified_context()
@@ -63,15 +63,16 @@ def awake():
 
 
 def printed(instance, since):
-    """What the program has said, and when it could be read here."""
-    while time.time() < since + 60:
+    """What the program has said, and when it could be read here. Once a second the agent makes a hole where it has read a file: a line
+    that nobody has seen by then is missed."""
+    while time.time() < since + 20:
         for path in glob.glob(f"/var/log/oxarium-node/i-{instance}-g*.stdout.log"):
-            with open(path) as f:
-                later = [float(w) for w in f.read().split() if float(w) > since]
+            with open(path, "rb") as f:
+                later = [float(w) for w in f.read().replace(b"\0", b" ").split() if float(w) > since]
             if later:
                 return later[-1], time.time()
         time.sleep(0.004)
-    raise SystemExit(f"{instance} has said nothing within a minute")
+    return None, None
 
 
 def over(place, service, since):
@@ -91,7 +92,7 @@ def job(place, service, instance, kind):
     was = awake()
     sent, answered, _ = call(f"{place}/services/{service}/runs")
     said, read = printed(instance, sent)
-    known = over(place, service, sent)
+    known = over(place, service, sent) if said else None
     runs.append({"kind": kind, "instance": instance, "awake": was, "sent": sent, "answered": answered, "said": said, "read": read, "over": known})
     time.sleep(2)
 
@@ -148,14 +149,13 @@ def timed(*line):
     return {"whole": time.time() - began, "line": float(words[0]) - began if words else None}
 
 
-def without_us(rounds):
+def without_us(rounds, out):
     """The runtimes alone, with the image's own files and nothing prepared."""
     subprocess.run(["systemctl", "start", "containerd"], check=True)
     os.makedirs(f"{LAB}/rootfs", exist_ok=True)
     image = next(i for i in output_of("ctr", "-n", namespace, "images", "ls", "-q").split() if "library/python" in i)
     subprocess.run(["ctr", "-n", namespace, "images", "mount", "--rw", image, f"{LAB}/rootfs"], check=True, capture_output=True)
     programs = {"true": ["/usr/bin/true"], "python": ["/usr/local/bin/python3", "-c", SAYS]}
-    out = []
     for name, runtime in (("gvisor", shutil.which("runsc")), ("runc", shutil.which("runc"))):
         root = ["--root", f"/run/first-line-{name}"]
         for n in range(rounds):
@@ -170,7 +170,6 @@ def without_us(rounds):
                 out.append({"runtime": name, "what": f"{what}, in one that runs", **timed(runtime, *root, "exec", stays, *args)})
         subprocess.run([runtime, *root, "delete", "--force", stays], capture_output=True)
         out += by_the_first_process(name, runtime, root, programs, rounds)
-    return out
 
 
 def by_the_first_process(name, runtime, root, programs, rounds):
@@ -234,26 +233,51 @@ def after_a_pause(instance, rounds):
     return out
 
 
-runs, events, commands, began = [], [], [], time.time()
+runs, events, commands, alone, problems, began = [], [], [], [], [], time.time()
+half = len(asked["jobs"]) // 2
+
+
+def runs_awake():
+    listener = listen()
+    time.sleep(1)
+    for n in range(half + asked["rounds"]):
+        job(*asked["jobs"][n % half], "its first run" if n < half else "a later run")
+    listener.kill()
+
+
+def commands_awake():
+    for _ in range(asked["rounds"]):
+        command("containerd is awake")
+        time.sleep(2.2)
+
+
+def runs_asleep():
+    for n in range(2 * half):
+        until_asleep()
+        job(*asked["jobs"][half + n % half], "its first run, containerd asleep" if n < half else "a later run, containerd asleep")
+
+
+def commands_asleep():
+    for _ in range(3):
+        until_asleep()
+        command("containerd was asleep")
+
+
+def part(what, *given):
+    """One that fails takes nothing away from the others."""
+    try:
+        return what(*given)
+    except (Exception, SystemExit) as e:
+        problems.append(f"{what.__name__}: {traceback.format_exc()[-1200:]}")
+        return []
+
+
 subprocess.run(["systemctl", "start", "containerd"], check=True)
 namespace = next(n for n in output_of("ctr", "namespaces", "ls", "-q").split() if "oxarium" in n)
-listener = listen()
-time.sleep(1)
-half = len(asked["jobs"]) // 2
-for n in range(half + asked["rounds"]):
-    job(*asked["jobs"][n % half], "its first run" if n < half else "a later run")
-listener.kill()
-for _ in range(asked["rounds"]):
-    command("containerd is awake")
-    time.sleep(2.2)
-for n in range(2 * half):
-    until_asleep()
-    job(*asked["jobs"][half + n % half], "its first run, containerd asleep" if n < half else "a later run, containerd asleep")
-for _ in range(3):
-    until_asleep()
-    command("containerd was asleep")
-connections = after_a_pause(asked["web"][2], 4 * asked["rounds"])
-alone = without_us(asked["rounds"])
+for what in (runs_awake, commands_awake, runs_asleep, commands_asleep):
+    part(what)
+connections = part(after_a_pause, asked["web"][2], 4 * asked["rounds"])
+part(without_us, asked["rounds"], alone)
 journal = []
 for text in output_of("journalctl", "-u", "oxarium-node", "-u", "containerd", "-o", "json", f"--since=@{began:.0f}", "--no-pager").splitlines():
     entry = json.loads(text)
@@ -262,7 +286,7 @@ for text in output_of("journalctl", "-u", "oxarium-node", "-u", "containerd", "-
 machine = {"kernel": output_of("uname", "-r"), "processor": re.search(r"model name\s*: (.*)", open("/proc/cpuinfo").read())[1],
            "processors": os.cpu_count(), "memory_mib": int(re.search(r"MemTotal:\s*(\d+)", open("/proc/meminfo").read())[1]) >> 10,
            "runsc": output_of("runsc", "--version").splitlines()[0]}
-print(json.dumps({"machine": machine, "runs": runs, "events": events, "commands": commands, "connections": connections, "alone": alone, "journal": journal}))
+print(json.dumps({"machine": machine, "runs": runs, "events": events, "commands": commands, "connections": connections, "alone": alone, "journal": journal, "problems": problems}))
 '''
 
 
@@ -329,7 +353,7 @@ def moment(text):
 
 def marks(run, d):
     """When each step was over, in milliseconds after the call; None where nothing says it."""
-    from_to, out = (run["sent"], run["over"] + 0.1), []
+    from_to, out = (run["sent"], (run["over"] or run["sent"] + 20) + 0.1), []
     for _, where, words in STEPS:
         if where == "run":
             at = run[words]
@@ -367,9 +391,10 @@ def report(path):
         said, answered = ([(c[w] - c["sent"]) * 1000 for c in those] for w in ("said", "answered"))
         print(f"| {k} ({len(those)}) | {middle(said)}; {max(said):.0f} | {middle(answered)}; {max(answered):.0f} |")
     those = {name: [c[name] * 1000 for c in d["connections"]] for name in ("kept", "connect", "new")}
-    print(f"\nAn answer of an app after a pause of 1.5 s, ms (median; slowest of {len(d['connections'])}): "
-          + ", ".join(f"{words} {statistics.median(those[name]):.2f}; {max(those[name]):.2f}" for name, words in (
-              ("kept", "over the connection that was kept"), ("new", "over a new one"), ("connect", "of it until it was open"))))
+    if d["connections"]:
+        print(f"\nAn answer of an app after a pause of 1.5 s, ms (median; slowest of {len(d['connections'])}): "
+              + ", ".join(f"{words} {statistics.median(those[name]):.2f}; {max(those[name]):.2f}" for name, words in (
+                  ("kept", "over the connection that was kept"), ("new", "over a new one"), ("connect", "of it until it was open"))))
     print("\n| The runtime alone, ms (median; slowest) | gVisor: line | gVisor: over | runc: line | runc: over |\n| --- | --- | --- | --- | --- |")
     for what in dict.fromkeys(a["what"] for a in d["alone"]):
         cells = []
@@ -378,6 +403,10 @@ def report(path):
                 n = [a[w] * 1000 for a in d["alone"] if a["what"] == what and a["runtime"] == runtime and a[w] is not None]
                 cells.append(f"{middle(n)}; {max(n):.0f}" if n else "–")
         print(f"| {what} | " + " | ".join(cells) + " |")
+    print(f"\nLines that were missed: {sum(r['said'] is None for r in d['runs'])} of {len(d['runs'])}.")
+    if d["problems"]:
+        print("\nNot measured:\n\n```\n" + "\n".join(d["problems"]) + "\n```")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
