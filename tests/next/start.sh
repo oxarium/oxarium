@@ -1,19 +1,31 @@
 #!/usr/bin/env bash
-# Starts every gate for the parts that the line of `parts` names, on a branch that has this file: the machines of
-# `next`, fresh servers with 1 and 2 GB, the install as a person does it, the loss of a server, the store.
+# Starts every gate for the parts that the line of `parts` names, on a branch that has this file. What matters most comes
+# first, because GitHub gives the machines in the order in which they were asked for.
 #
-#   tests/next/start.sh BRANCH [GATE…]    GATE: next one-server real recover apps (all of them unless named)
+#   tests/next/start.sh BRANCH [GATE…]    all of them unless named, in this order:
+#     fresh-1gb   a fresh server with 1 GB: memory, waking up, a deploy, open ports (one-server)
+#     upgrade     from the newest release in `from`, back with apps on the server, and forward again (next)
+#     recover     a server from that release is lost and comes back, five times (recover)
+#     store       the store, its apps and their backups (apps)
+#     fresh-2gb   as fresh-1gb
+#     older       from the other releases in `from` (next, and recover for those before 0.1.0-rc.4)
+#     person      the install as a person does it, the sign-in pages and the console in Chrome (one-server)
+#     commands    commands in containers, and alerts (next)
+#     numbers     how fast it answers beside the newest release in `from` (next)
+#     rest        memory and CPU of a server that nobody uses, on three machines (compare)
 #   env: PARTS (a line in place of the one in the file), GH_TOKEN or a signed-in gh
 set -euo pipefail
 branch=${1:?usage: start.sh BRANCH [GATE…]}
 shift
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=oxarium/oxarium
-[ $# -gt 0 ] || set -- next one-server real recover apps
+[ $# -gt 0 ] || set -- fresh-1gb upgrade recover store fresh-2gb older person commands numbers rest
 line=${PARTS:-$(grep -v -e '^#' -e '^$' "$here/parts")}
 read_line=$(python3 -I -B "$here/parts.py" "$line")
 ids=$(sed -n 's/^ids=//p' <<<"$read_line")
 of() { jq -r --arg k "$1" '.[$k] // ""' <<<"$ids"; }
+read -r newest older <<<"$(sed -n 's/^recover=//p' <<<"$read_line")"
+going_up=$(sed -n 's/^machines=//p' <<<"$read_line" | jq -r '[.[] | select(.way == "up") | .name] | join(",")')
 runs=(-f "backend_run=$(of backend)" -f "node_run=$(of node)" -f "router_run=$(of router)" -f "http_router_run=$(of http_router)"
   -f "dashboard_run=$(of dashboard)")
 version=(-f "release_version=$(of version)")
@@ -22,16 +34,23 @@ one_server=(one-server.yml "${runs[@]}" -f "cli_run=$(of cli)" -f "published=$(o
 go() { # workflow, inputs…
   local workflow=$1
   shift
-  echo "$workflow $(gh workflow run "$workflow" -R "$repo" --ref "$branch" "$@") ${*: -2}"
+  echo "$gate $(gh workflow run "$workflow" -R "$repo" --ref "$branch" "$@")"
 }
+next() { go next.yml -f "parts=$line only=$1"; }
 for gate in "$@"; do
   case "$gate" in
-    next) go next.yml -f "parts=$line" ;;
-    one-server) for mb in 1024 2048; do go "${one_server[@]}" -f "memory_mb=$mb"; done ;;
-    real) go "${one_server[@]}" -f real=true ;;
-    # The newest of the releases that a server may come from, and those that `next` does not take.
-    recover) for from in $(sed -n 's/^recover=//p' <<<"$read_line"); do go recover.yml "${runs[@]}" "${version[@]}" -f "from_version=$from"; done ;;
-    apps) go apps.yml "${runs[@]}" "${version[@]}" -f "catalogue=$(of catalogue)" -f apps=- -f together=true -f backups=both ;;
+    fresh-1gb) go "${one_server[@]}" -f memory_mb=1024 ;;
+    fresh-2gb) go "${one_server[@]}" -f memory_mb=2048 ;;
+    upgrade) next "upgrade-$newest" ;;
+    older)
+      [ -z "$going_up" ] || next "$going_up"
+      for from in $older; do go recover.yml "${runs[@]}" "${version[@]}" -f "from_version=$from"; done
+      ;;
+    recover) go recover.yml "${runs[@]}" "${version[@]}" -f "from_version=$newest" ;;
+    store) go apps.yml "${runs[@]}" "${version[@]}" -f "catalogue=$(of catalogue)" -f apps=- -f together=true -f backups=both ;;
+    person) go "${one_server[@]}" -f real=true ;;
+    commands | numbers) next "$gate" ;;
+    rest) go compare.yml "${runs[@]}" -f 'platforms=["oxarium"]' -f 'rounds=[1,2,3]' ;;
     *) echo "no gate is called $gate" >&2; exit 1 ;;
   esac
 done

@@ -7,9 +7,9 @@ bring them to a server that somebody uses, and looks at what changes for the peo
 **Which parts** is the one line in [`parts`](parts): the run ids of the release dry runs, the published releases that a server
 may come from (`from`, the first one goes the whole way), and the version that the build calls itself. Another set is another line:
 
-    tests/next/start.sh ci/next-gate              every gate for these parts
-    tests/next/start.sh ci/next-gate next         only this one
-    PARTS="backend=… from=0.1.0-rc.2 version=… only=upgrade-0.1.0-rc.2" tests/next/start.sh ci/next-gate next
+    tests/next/start.sh ci/next-gate                          every gate for these parts, what matters most first
+    tests/next/start.sh ci/next-gate upgrade recover          only these
+    PARTS="backend=… from=0.1.0-rc.4.1 version=…" tests/next/start.sh ci/next-gate upgrade
 
 ## An upgrade under visitors (`upgrade.sh`, `upgrade.py`, `pages.mjs`)
 
