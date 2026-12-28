@@ -30,7 +30,7 @@ few='{"database": [10, 60]}' workloads='["database", "api", "user", "page"]'
 if [ "${MEMORY_MB:-1024}" -ge 2048 ]; then few='{}' workloads='["database", "api", "user", "page", "connect", "refresh"]'; fi
 jq -nc --arg from "$FROM_VERSION" --arg to "$version" --argjson rounds "${ROUNDS:-5}" --argjson few "$few" --argjson workloads "$workloads" \
   '{rounds: $rounds, seconds: 12, clients: [10, 60, 600], clients_of: $few, workloads: $workloads,
-    variants: [$from, $to | {name: ., release: .}]}' > next/compare.json
+    variants: [$to, $from | {name: ., release: .}]}' > next/compare.json
 check "both releases are measured in turns" python3 -I -B "$gate/speed.py" run state.json next/compare.json next/speed.jsonl
 python3 -I -B "$gate/speed.py" report next/compare.json next/speed.jsonl > next/speed.md
 check "no request is refused, and none is without its answer" \
