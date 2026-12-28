@@ -14,8 +14,9 @@
 // DIR gets result.json and a picture of each step or page (of a page also a dark one, in dark/).
 // Wrong is: a step that does not work, an uncaught error, an error in the browser's console, an answer
 // of 500 or more, a page without its heading or with an error in its place, one that this server does
-// not have although a link leads to it, or one that is still loading after 15 seconds. What stands on
-// the page's paper instead of a card, or against a card's edge, is listed as `layout`.
+// not have although a link leads to it, or one that is still loading after 15 seconds (an app's page in
+// the store: 35). What stands on the page's paper instead of a card, or against a card's edge, is
+// listed as `layout`.
 import { createHmac } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -93,6 +94,12 @@ async function signIn(code) {
 	await heading().waitFor({ timeout: 60_000 });
 }
 
+/**
+ * How many seconds a page may load. That of an app in the store waits for the registries of its images, which are other
+ * people's servers: the console gives each one 25.
+ */
+const patience = () => (/\/apps\/[^/]+$/.test(new URL(page.url()).pathname) ? 35 : 15);
+
 /** The page is there and has what it asked for; otherwise why not. */
 async function settled() {
 	const problems = [];
@@ -102,10 +109,11 @@ async function settled() {
 		page
 			.locator('main [aria-busy="true"], main [data-slot="skeleton"]')
 			.evaluateAll((all) => all.filter((one) => !one.closest('[hidden]')).length);
-	const end = Date.now() + 15_000;
+	const most = patience();
+	const end = Date.now() + most * 1000;
 	do await page.waitForTimeout(400);
 	while ((await loading()) > 0 && Date.now() < end);
-	if ((await loading()) > 0) problems.push('still loading after 15 s');
+	if ((await loading()) > 0) problems.push(`still loading after ${most} s`);
 	for (const text of ['Something went wrong', "Couldn't load", 'Page not found', "isn't on this server yet"])
 		if ((await page.getByText(text).count()) > 0) problems.push(`says "${text}"`);
 	// The print at the page's end shows once the page has settled.
