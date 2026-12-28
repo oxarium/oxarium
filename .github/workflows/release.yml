@@ -134,9 +134,10 @@ jobs:
           }
           # The Data API's service, from the control plane's own repository.
           pin backend/oxa-data "$(head -1 parts/backend/IMAGE-oxa-data)"
-          # Up to 0.1 the installer knows nothing of the two for builds.
+          # Up to 0.1 the installer knows nothing of the two for builds, and up to 0.2 nothing of the one for sandboxes.
           node=(postgres)
           if grep -q -e '--builder-image)' node/dist/selfhost/make-release.sh; then node+=(builder static); fi
+          if grep -q -e '--sandbox-image)' node/dist/selfhost/make-release.sh; then node+=(sandbox); fi
           for r in "${node[@]}"; do
             pin "$r" "$(grep -m1 "^ghcr.io/oxarium/$r@" parts/node/IMAGES || true)"
           done
@@ -165,6 +166,7 @@ jobs:
           DATA_IMAGE: ${{ steps.images.outputs.oxa-data }}
           BUILDER_IMAGE: ${{ steps.images.outputs.builder }}
           STATIC_IMAGE: ${{ steps.images.outputs.static }}
+          SANDBOX_IMAGE: ${{ steps.images.outputs.sandbox }}
         run: |
           set -euo pipefail
           name="oxarium-$V-linux-amd64"
@@ -176,6 +178,7 @@ jobs:
           fi
           builds=()
           if [ -n "$BUILDER_IMAGE" ]; then builds=(--builder-image "$BUILDER_IMAGE" --static-image "$STATIC_IMAGE"); fi
+          if [ -n "$SANDBOX_IMAGE" ]; then builds+=(--sandbox-image "$SANDBOX_IMAGE"); fi
           # The same script makes the package that the one-server gate installs.
           front/release/package.sh --version "$V" --out out --make-release node/dist/selfhost/make-release.sh \
             --license parts/backend/LICENSE "${notices[@]}" -- \
