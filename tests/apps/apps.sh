@@ -17,6 +17,9 @@
 #   tests/apps/apps.sh WORKDIR REPO_ROOT building [MILLIS …]
 #                                                   two apps and the console while a project is built from Git, once for each
 #                                                   MILLIS that the build may use of the processors (building.py)
+#   tests/apps/apps.sh WORKDIR REPO_ROOT hungry [MIB|own …]
+#                                                   two apps take all the memory that they can get, once for each MIB that is left
+#                                                   to the server, or with the agent's own limit (hungry.py)
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR; for `size` also what vm.sh was started with
 #
 # The machine loads the images from the registries that the compose files name, as any server does. With a
@@ -121,7 +124,7 @@ elif [ "$*" = size ]; then
   if other_hardware "${MEMORY_MB:-1024}" "${CPUS:-2}"; then
     python3 -I -B "$here/server_size.py" again state.json apps/results.jsonl || status=1
   else status=1; fi
-elif [ "$1" = backups ] || [ "$1" = building ]; then
+elif [ "$1" = backups ] || [ "$1" = building ] || [ "$1" = hungry ]; then
   vm 'sudo tee /root/one-server/watch_memory.py >/dev/null' < "$here/watch_memory.py"
   vm 'sudo systemd-run --quiet --unit one-server-memory python3 -I -B /root/one-server/watch_memory.py /root/one-server/memory.jsonl'
   # Who has what before anything is installed.
@@ -134,8 +137,8 @@ else
   python3 -I -B "$here/apps.py" run state.json apps/results.jsonl "$@" || status=1
 fi
 vm 'grep -m1 "model name" /proc/cpuinfo; free -m; df -h /; sudo systemctl --no-pager --failed; sudo journalctl --no-pager -k | grep -iE "out of memory|oom" || true' > apps/machine.txt 2>&1 || true
-if [ "$status" -ne 0 ]; then
-  # What the services said, for whoever reads a red run.
+if [ "$status" -ne 0 ] || [ "$1" = hungry ]; then
+  # What the services said, for whoever reads a red run, or whom the agent has chosen and when.
   # shellcheck source=../one-server/common.sh
   . "$gate/common.sh"
   server_log apps/services.log

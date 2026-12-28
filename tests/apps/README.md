@@ -139,4 +139,18 @@ gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f catalogue=<branch 
   -f addons=true -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
 ```
 
+On others, when it is asked for (`hungry`, with the memory of each), two apps take all the memory that they can get (`hungry.py`), while
+somebody uses the console, somebody looks at a third app's page and somebody comes in over SSH, twice a second each:
+
+- First both take it at the same time, then they leave hardly anything and stay there. Every visit has its answer within a
+  second, and nobody ends for it but the two.
+- With numbers behind the size (`2048:384:320:own:own`) it is done once for each, with so many MiB for the server itself, or with
+  what the agent keeps for it (`own`), each on a machine that has just started. When nobody at all has an answer for a minute, that is
+  said, the machine is reset, and no smaller number is tried. That is how the size of that part was found: it is said and does not count.
+
+```sh
+gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f apps=- -f together=false -f hungry="1024:own:own 2048:own:own" \
+  -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
+```
+
 The last job puts all machines into one table. A failed app fails the run, and its machine keeps what the services wrote.

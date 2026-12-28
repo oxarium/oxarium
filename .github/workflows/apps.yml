@@ -58,6 +58,9 @@ on:
       building:
         description: "Also servers with this much memory in MiB, with spaces between them, that build a project from Git beside two apps with visitors. 2048:0:1000 does it once for each: as much of the processors as the console gives a build, and 1000 thousandths of one (empty = none)"
         required: false
+      hungry:
+        description: "Also servers with this much memory in MiB, with spaces between them, on which two apps take all that they can get. 2048:384:own does it once for each: with 384 MiB for the server itself, and with what the agent keeps for it. Each may stand there more than once (empty = none)"
+        required: false
 
 permissions:
   contents: read
@@ -81,10 +84,12 @@ jobs:
           CATALOGUE: ${{ inputs.catalogue }}
           APPS: ${{ inputs.apps }}
           MACHINES: ${{ inputs.machines }}
+          HUNGRY: ${{ inputs.hungry }}
         run: |
           [[ "$CATALOGUE" =~ ^[A-Za-z0-9._/-]*$ ]] || { echo "::error::catalogue is a branch, a tag or a commit"; exit 1; }
           [[ "$APPS" =~ ^(-|[a-z0-9\ -]*)$ ]] || { echo "::error::apps are names of the catalogue"; exit 1; }
           [[ "$MACHINES" =~ ^([1-9]|1[0-6])$ ]] || { echo "::error::machines is a number from 1 to 16"; exit 1; }
+          [[ "$HUNGRY" =~ ^([0-9]+(:([0-9]+|own))*\ *)*$ ]] || { echo "::error::hungry is like 1024 2048:384:own"; exit 1; }
       - name: The apps of that branch
         if: inputs.catalogue != ''
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -143,6 +148,7 @@ jobs:
           GIT: ${{ inputs.git }}
           SIZE: ${{ inputs.size }}
           BUILDING: ${{ inputs.building }}
+          HUNGRY: ${{ inputs.hungry }}
         run: |
           from=published
           if [ -n "$CATALOGUE" ]; then
@@ -152,7 +158,7 @@ jobs:
           read -ra wanted <<<"$APPS"
           groups=$(python3 -I -B tests/apps/apps.py shards "$from/catalog.json" "$MACHINES" "${wanted[@]}")
           # What people rent for WordPress has 2 GB.
-          jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" --argjson addons "$ADDONS" --argjson git "$GIT" --argjson size "$SIZE" --arg building "$BUILDING" '.
+          jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" --argjson addons "$ADDONS" --argjson git "$GIT" --argjson size "$SIZE" --arg building "$BUILDING" --arg hungry "$HUNGRY" '.
             + (if $together then [{name: "together", apps: "together", memory: "2048"}] else [] end)
             + (if $backups == "true" or $backups == "both" then [{name: "backups", apps: "backups", memory: "2048"}] else [] end)
             + (if $backups == "database" or $backups == "both" then [{name: "backups-database", apps: "backups database", memory: "2048"}] else [] end)
@@ -160,7 +166,8 @@ jobs:
             + (if $addons then [{name: "addons", apps: "addons", memory: "4096"}] else [] end)
             + (if $git then [{name: "git", apps: "git", memory: "2048"}, {name: "git-small", apps: "git", memory: "1024"}] else [] end)
             + (if $size then [{name: "size", apps: "size", memory: "1024"}] else [] end)
-            + [$building | splits(" +") | select(. != "") / ":" | {name: "building-\(.[0])", apps: (["building"] + .[1:] | join(" ")), memory: .[0]}]' <<<"$groups" |
+            + [$building | splits(" +") | select(. != "") / ":" | {name: "building-\(.[0])", apps: (["building"] + .[1:] | join(" ")), memory: .[0]}]
+            + [$hungry | splits(" +") | select(. != "") / ":" | {name: "hungry-\(.[0])", apps: (["hungry"] + .[1:] | join(" ")), memory: .[0]}]' <<<"$groups" |
             sed 's/^/machines=/' | tee -a "$GITHUB_OUTPUT"
 
   install:

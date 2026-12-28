@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs on the machine as root, for backups.py and building.py: four times a second what is left of its memory, who has how much,
+"""Runs on the machine as root, for backups.py, building.py and hungry.py: four times a second what is left of its memory, who has how much,
 how long programs had to wait for some, and whom the kernel has ended for it; and, since the start, who had the processors for how
 long and what the disk did. One JSON line each.
 
@@ -57,10 +57,12 @@ def sample():
             "own": int(now) - parts.get("file", 0) + parts.get("shmem", 0) - parts.get("slab_reclaimable", 0),
             "names": parts.get("slab_reclaimable", 0), "ended": table(f"{folder}/memory.events").get("oom_kill", 0),
             "cpu_us": table(f"{folder}/cpu.stat").get("usage_usec", 0), "stalled": stalled(f"{folder}/memory.pressure"),
+            # What the kernel may not take from it, and pages that it has read again.
+            "kept": read(f"{folder}/memory.min").strip(), "again": parts.get("workingset_refault_file", 0),
         }
     parts = table(f"{ALL}/memory.stat")
     together = {
-        "now": int(read(f"{ALL}/memory.current") or 0), "max": read(f"{ALL}/memory.max").strip(),
+        "now": int(read(f"{ALL}/memory.current") or 0), "max": read(f"{ALL}/memory.max").strip(), "high": read(f"{ALL}/memory.high").strip(),
         # What the kernel can take back: files that were read, and their names.
         "cache": parts.get("file", 0) - parts.get("shmem", 0), "names": parts.get("slab_reclaimable", 0),
         "stalled": stalled(f"{ALL}/memory.pressure") or [0, 0],
