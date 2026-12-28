@@ -6,10 +6,10 @@
 
 One app holds 1.2 GiB of memory and has 200,000 files (nearly_full.py). Somebody looks at its page ten times a second while
 its disk is backed up, checked beside another backup, and brought back. Nobody may be ended for memory by that. Then the
-app takes nearly all that is left for apps, first without a backup and then with one: now the kernel may have to end
-something. That is the backup, then the app that has taken it all, and nobody else; and both work again without a hand. At
-last a backup is ended in the middle: the next one deletes what nobody needs of it, as it deletes the backups that are too
-old.
+app takes nearly all that is left for apps, first without a backup and then with one: now the kernel may end the backup, and
+the agent the app that has taken it all, and nobody else; and both work again without a hand. At last a backup is ended in the
+middle: the next one deletes what nobody needs of it, as it deletes the backups that are too old. And whatever is done, the
+server never stands still for longer than the agent needs to see it and to end that.
 
 With `database` the app has one too, on the Postgres that the server provides for its apps: a million rows, and one more each
 second. Its dump and what brings it back run beside that Postgres, which nobody may end.
@@ -40,11 +40,13 @@ LEAVES_APPS_MIB = 48
 QUIET_S = 60
 # Measured in 0.1.0 with 200,000 files: the app stands still for 1.2 s, with a database for 2.5 s. The aim stays one second for both.
 STILL_MS = 4000
-# With no memory left at all the server reads its own programs from the disk again and again. A visit may wait too long then,
-# and the app's health check as well, after which the app is started again; and the console may say that it is busy. All of it
-# is said and does not count.
+# With no memory left at all the server reads its own programs from the disk again and again and does nothing else. The agent has
+# to see that and to end somebody, or give back what nobody needs: within so many seconds.
+STANDS_S = 20
+# In these it may end the app, which holds more than was counted for it. Then its visits have no answer for a moment, which is
+# said and does not count.
 SHORT = "nearly no memory left"
-STARVED = ("a backup with nearly no memory left", "the backup after that")
+MAY_END = (SHORT, f"a backup with {SHORT}", "the backup after that")
 INTERRUPTED = "a backup that is ended in the middle, and the next one"
 # Three times, as the kernel may be quicker than the agent. 0.1.0 and 0.1.1 took up to twenty minutes.
 ALL_TAKEN, TIMES, ONLY_THAT, BACK_S = "an app takes all the memory", 3, 6, 300
@@ -73,8 +75,8 @@ done
 '''
 # What is too old and could not be deleted is tried again the next night. The services say it in their journal, and nobody else does.
 STAYED = "could not be deleted|were not deleted|next time again"
-# The agent has ended an app by itself, as containerd could not start.
-BY_THE_AGENT = "had taken the server's memory"
+# The agent has ended an app for the others: as containerd could not start, or as nothing was left for anybody.
+BY_THE_AGENT = ("had taken the server's memory", "this one is to end")
 # Or since the app itself was at its limit, or above it.
 AT_ITS_LIMIT = "app instance is out of memory"
 # What it says, beside its warnings, on the way from an app that does not answer to one that does.
@@ -363,10 +365,21 @@ def measure(state_path, out_path, details_path, *more):
             raise RuntimeError("the files that came back are not those that were there")
         return {"state": "done", "restored_s": seconds}
 
-    def no_memory():
+    def hold_nearly_all():
         app.holds(holds)
-        app.holds(holds + max(0, left_for_apps_mib() - LEAVES_APPS_MIB))
+        most = holds + max(0, left_for_apps_mib() - LEAVES_APPS_MIB)
+        # One that the agent ends for it is not told again: it would end again, and the fifth time it has to wait for minutes.
+        told = app.ask(f"hold/{most}")["began"]
+        app.until("all that it was told to hold", lambda state: state["held_mib"] == most or state["began"] != told)
+
+    def no_memory():
+        hold_nearly_all()
         quiet()
+
+    def beside_no_memory():
+        if app.ask()["held_mib"] < holds:
+            hold_nearly_all()
+        return app.back_up()
 
     def after():
         app.holds(holds)
@@ -424,8 +437,7 @@ def measure(state_path, out_path, details_path, *more):
     if not only_that:
         steps += [
             ("the first backup", first), ("a check beside a backup", beside), ("a night as any other", app.back_up),
-            ("a restore", restore), (SHORT, no_memory), ("a backup with nearly no memory left", app.back_up),
-            ("the backup after that", after), (INTERRUPTED, interrupted),
+            ("a restore", restore), *zip(MAY_END, (no_memory, beside_no_memory, after)), (INTERRUPTED, interrupted),
         ]
     if not more or only_that:
         steps += [(f"{ALL_TAKEN}, {n}", all_taken) for n in range(1, 1 + (ONLY_THAT if only_that else TIMES))]
@@ -456,19 +468,19 @@ def measure(state_path, out_path, details_path, *more):
         part["unreached_s"] = visitor.unreached_s(part["from"], part["to"])
         part["agent"] = [{"at": at, **what} for at, what in agent if part["from"] <= at <= part["to"]]
         look(part, samples, ended, visitor.seen, app.busy)
-    # The app begins anew once, with the disks that came back, and once more when the agent had to end it.
+    # The app begins anew once, with the disks that came back, and whenever the agent had to end it.
     began = {name: at for name, at in began.items() if not name.startswith(ALL_TAKEN)}
-    calm = {at for name, at in began.items() if name not in (*STARVED, INTERRUPTED)}
-    if len(calm) > 2 + any(ended_by_the_agent(part) for part in parts if part["name"] == SHORT) or began.get("the first backup") != began.get("a night as any other"):
+    ends = sum(bool(ended_by_the_agent(part)) for part in parts if part["name"] in MAY_END)
+    if len(set(began.values())) > 2 + ends or began.get("the first backup") != began.get("a night as any other"):
         parts[-1].setdefault("faults", []).append("the app has started again in between")
-    elif len(set(began.values())) > len(calm):
-        parts[-1].setdefault("said", []).append("the app has started again after there was no memory left")
     journal = 'journalctl --no-pager -o cat -u "oxarium-*" | grep -cE "$1" || true'
     stayed = drive.on_machine("sh", "-c", journal, "sh", STAYED, timeout=60)
     if stayed != "0":
         parts[-1].setdefault("faults", []).append(f"the services say {stayed or '(no answer)'} times that something old could not be deleted")
+    own = [s["groups"]["oxarium-node.service"] for s in samples if "oxarium-node.service" in s["groups"]]
+    most = {f"agent_{of}_mib": round(max(one[name] for one in own) / MIB, 1) for of, name in (("most", "now"), ("names", "names"), ("locked", "locked"))}
     with open(details_path, "w") as f:
-        json.dump({"parts": parts, "before": samples[0]}, f, indent=1)
+        json.dump({"parts": parts, "before": samples[0], **most}, f, indent=1)
     with open(out_path, "a") as f:
         for part in parts:
             told = ("least_available_mib", "slowest_ms", "unreached_s", "left", "deleted", "said")
@@ -482,14 +494,34 @@ def measure(state_path, out_path, details_path, *more):
     return bad
 
 
-def took_it_all(at, who, samples):
-    """Whether nobody held more memory when the kernel ended this one."""
+def took_it_all(at, samples):
+    """Who held the most memory then."""
     groups = [s for s in samples if s["at"] <= at][-1]["groups"]
-    return who.split("/")[-2] == max(groups, key=lambda id: groups[id]["now"])
+    return max(groups, key=lambda id: groups[id]["now"])
 
 
 def ended_by_the_agent(part):
-    return any(BY_THE_AGENT in one["message"] for one in part["agent"])
+    """When, and whom."""
+    ends = (one for one in part["agent"] if any(words in one["message"] for words in BY_THE_AGENT))
+    return [(one["at"], one.get("instance") or one["container"]) for one in ends]
+
+
+def stood_still_s(samples):
+    """For how long at most the server stood still: some program waited for memory more than half of the time, five seconds
+    at a time. A server that works waits for a fifth of it at the most."""
+    longest, since, until, first = 0.0, 0.0, 0.0, 0
+    for n, now in enumerate(samples):
+        while first + 1 < n and now["at"] - samples[first + 1]["at"] >= 5:
+            first += 1
+        then = samples[first]
+        seconds = now["at"] - then["at"]
+        if seconds < 5 or now["stalled"][0] - then["stalled"][0] <= seconds / 2 * 1e6:
+            continue
+        if then["at"] > until:
+            since = then["at"]
+        until = now["at"]
+        longest = max(longest, until - since)
+    return round(longest, 1)
 
 
 def look(part, samples, ended, seen, busy):
@@ -510,30 +542,36 @@ def look(part, samples, ended, seen, busy):
         "helpers_at_once": max(map(len, helpers)),
         "helper_most_mib": round(max((sum(h["now"] for h in at) for at in helpers), default=0) / MIB),
         "helper_own_mib": round(max((sum(h["anon"] for h in at) for at in helpers), default=0) / MIB, 1),
-        "waited_for_memory": [round(share * 100, 1) for share in waited],
+        "waited_for_memory": [round(share * 100, 1) for share in waited], "stood_still_s": stood_still_s(during),
         "asked": len(asked), "no_answer": len(asked) - len(good),
         "typical_ms": round(good[len(good) // 2]), "slow_ms": round(good[len(good) * 95 // 100]), "slowest_ms": round(good[-1]),
         "ended": [who for _, who in whom],
     }
     faults = [part["error"]] if "error" in part else []
+    if part["stood_still_s"] > STANDS_S:
+        faults.append(f"the server stood still for {part['stood_still_s']} s")
     # An app that has taken the memory is ended, by the agent if the kernel does not, and is back soon after.
-    taken = name.startswith(ALL_TAKEN) or (name == SHORT and ended_by_the_agent(part))
-    short, starved = name.endswith(SHORT), taken or name in STARVED
+    taken = name.startswith(ALL_TAKEN) or (name in MAY_END and ended_by_the_agent(part))
+    short = name.endswith(SHORT)
     # What makes a dump of the app's database belongs to the backup, and the Postgres beside it does not.
     others = [
         who for at, who in whom
-        if "disks-" not in who and who.rsplit("/", 1)[-1] not in ("pg_dump", "pg_restore") and not took_it_all(at, who, samples)
+        if "disks-" not in who and who.rsplit("/", 1)[-1] not in ("pg_dump", "pg_restore") and who.split("/")[-2] != took_it_all(at, samples)
     ]
+    wrong = [who for at, who in ended_by_the_agent(part) if who not in took_it_all(at, samples)]
+    if wrong:
+        faults.append(f"the agent has ended {', '.join(wrong)}, and another one had taken it all")
     if whom:
-        (part["said"] if starved and not others else faults).append(f"the kernel has ended {names}")
+        only_the_backup = short and all("disks-" in who for _, who in whom)
+        (part["said"] if only_the_backup or (taken and not others) else faults).append(f"the kernel has ended {names}")
     often = sum(part["from"] <= at <= part["to"] for at in busy)
     if often:
-        (part["said"] if starved else faults).append(f"the console was busy {often} times")
+        (part["said"] if taken else faults).append(f"the console was busy {often} times")
     if part.get("state", "done") != "done":
         # The kernel ends a backup before it ends an app.
         (part["said"] if short or taken else faults).append(f"the backup {part['state']}: {part['problem']} {part['problem_detail'] or ''}".strip())
     if part["no_answer"] and name != "a restore":
-        (part["said"] if starved else faults).append(f"{part['no_answer']} of {len(asked)} visits had no answer")
+        (part["said"] if taken else faults).append(f"{part['no_answer']} of {len(asked)} visits had no answer")
     if taken:
         if part["unreached_s"] > BACK_S:
             faults.append(f"nobody reached the app for {part['unreached_s']} s")
@@ -551,19 +589,22 @@ def look(part, samples, ended, seen, busy):
 def report(details_path):
     said = json.load(open(details_path))
     print("### Backups on a nearly full server with 2 GB\n")
-    print("| | Time | Memory left, at the least | The backup's containers, at the most | of that their own | Programs waited for memory: some, all | The page: typical, 95 %, slowest | Without an answer | for at most | The app stood still | Sent | Ended |")
+    print("| | Time | Memory left, at the least | The backup's containers, at the most | of that their own | Programs waited for memory: some, all, and most of the time for at most | The page: typical, 95 %, slowest | Without an answer | for at most | The app stood still | Sent | Ended |")
     print("| --- | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | --- |")
     for p in (p for p in said["parts"] if "waited_for_memory" in p):
         some, full = p["waited_for_memory"]
         still, sent = p.get("stood_still_ms"), p.get("new_bytes")
         cells = [
             p["name"], f"{p['to'] - p['from']:.0f} s", f"{p['least_available_mib']} MiB", f"{p['helper_most_mib']} MiB" if p["helpers_at_once"] else "",
-            f"{p['helper_own_mib']} MiB" if p["helpers_at_once"] else "", f"{some} %, {full} %", f"{p['typical_ms']}, {p['slow_ms']}, {p['slowest_ms']} ms",
+            f"{p['helper_own_mib']} MiB" if p["helpers_at_once"] else "", f"{some} %, {full} %, {p['stood_still_s']} s", f"{p['typical_ms']}, {p['slow_ms']}, {p['slowest_ms']} ms",
             f"{p['no_answer']} of {p['asked']}", f"{p['unreached_s']} s", "" if still is None else f"{still} ms", "" if sent is None else f"{sent / MIB:.1f} MiB",
-            ", ".join([who.removeprefix("/oxarium/").removeprefix("/oxarium-") for who in p["ended"]] + ["by the agent"] * ended_by_the_agent(p)
+            ", ".join([who.removeprefix("/oxarium/").removeprefix("/oxarium-") for who in p["ended"]] + ["by the agent"] * bool(ended_by_the_agent(p))
                       + ["by the agent, at its limit"] * any(AT_ITS_LIMIT in one["message"] for one in p["agent"])) or "nobody",
         ]
         print("| " + " | ".join(cells) + " |")
+    if "agent_most_mib" in said:
+        print("\nThe agent itself had at most {agent_most_mib} MiB, with at most {agent_names_mib} MiB of names of files, and keeps "
+              "{agent_locked_mib} MiB of its program in memory.".format(**said))
     for p in (p for p in said["parts"] if "console" in p):
         print(f"\n{p['name']}: the app beside it gave no answer for at most {p['beside']['unreached_s']} s, the console for {p['console']['unreached_s']} s")
     for p in said["parts"]:
