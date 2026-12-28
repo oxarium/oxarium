@@ -64,11 +64,12 @@ def look():
     return about["MemAvailable"], about["MemAvailable"] - about["SReclaimable"], waited, time.time()
 
 held, before = [], look()
-first, last = before[0], before[3] + int(sys.argv[1])
+least, last = before[0], before[3] + int(sys.argv[1])
 while before[3] < last:
     time.sleep(0.05 if before[1] > 32 else 0.25)
     now = available, left, waited, at = look()
-    if available > first + 500:
+    least = min(least, available)
+    if available > least + 500:
         break
     if left > 32:
         held.append(b"x" * (8 << 20))
