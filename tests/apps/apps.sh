@@ -176,7 +176,7 @@ else
   python3 -I -B "$here/apps.py" run state.json apps/results.jsonl "$@" || status=1
 fi
 vm 'grep -m1 "model name" /proc/cpuinfo; free -m; df -h /; sudo systemctl --no-pager --failed; sudo journalctl --no-pager -k | grep -iE "out of memory|oom" || true' > apps/machine.txt 2>&1 || true
-if [ "$status" -ne 0 ] || [ "$1" = hungry ]; then
+if [ "$status" -ne 0 ] || [ "$1" = hungry ] || grep -q '"ok": false' apps/results.jsonl; then
   # What the services said, for whoever reads a red run, or whom the agent has chosen and when.
   # shellcheck source=../one-server/common.sh
   . "$gate/common.sh"

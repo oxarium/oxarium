@@ -268,9 +268,9 @@ class Tools:
     def call(self, tool, **arguments):
         """What it answers, and the pictures beside it."""
         said = self.ask("tools/call", {"name": tool, "arguments": arguments})
+        if said.get("isError"):  # a sentence, and no JSON
+            raise RuntimeError(f"{tool}: {json.dumps(said['content'])[:400]}")
         value = said.get("structuredContent") or json.loads(said["content"][0]["text"])
-        if said.get("isError"):
-            raise RuntimeError(f"{tool}: {json.dumps(value)[:400]}")
         return value, [one for one in said["content"] if one["type"] == "image"]
 
     def close(self):
@@ -467,6 +467,8 @@ def run(state_path, out_path):
         if len(there) < 4:
             raise RuntimeError(f"only {there} answer on the server itself")
         names = [f"{state['project']['ref']}.apps.{drive.DOMAIN}:443", "web.internal:8080", "db.oxarium.internal:5432"]
+        # Only the DNS server that sandboxes ask is open to them, and nothing else of it.
+        there = [place for place in there if place != f"{from_git.FORGES_NAME_SERVER}:53"]
         others = [*there, "10.0.2.2:5000", "169.254.169.254:80", *names, "pypi.org:443"]
         looks = lambda internet: json.loads(shop.runs_for(  # noqa: E731
             me, command=["python", "-c", REACHES], stdin=json.dumps(others), internet=internet, timeout_s=120)["stdout"])
@@ -635,8 +637,9 @@ def run(state_path, out_path):
         at_once = max(1, (state.get("ceiling_mb", 256) - SMALL_MB) // SMALL_MB)  # the one that stays has its part
         units = ("oxarium-backend", "oxarium-node")
         before = [round(of(unit), 1) for unit in units]
-        one = shop.asks("rows", count=20, atOnce=1, memoryMb=SMALL_MB)
         shop.waited = 0
+        one = shop.asks("rows", count=20, atOnce=1, memoryMb=SMALL_MB)
+        is_so("how often one after the other found no room", shop.waited, 0)
         beside = shop.asks("rows", count=30, atOnce=min(at_once + 2, 8), memoryMb=SMALL_MB)
         waits, after = shop.waited, [round(of(unit), 1) for unit in units]
         return {
