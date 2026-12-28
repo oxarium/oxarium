@@ -432,18 +432,22 @@ def run(state_path, out_path):
         """Somebody has the page of a development server open, from the outside, while the agent goes on with it."""
         its = shop.asks("address", installs=INSTALLS, internet=True, **serves)
         try:
-            from_git.names_lead_here(urllib.parse.urlsplit(its["url"]).hostname)
+            host = urllib.parse.urlsplit(its["url"]).hostname
+            from_git.names_lead_here(host)
+            # The name server reads that list every two seconds at most. Until then this is a name that nobody has.
+            knows = lambda: subprocess.run(["resolvectl", "query", "--cache=no", host], capture_output=True).returncode == 0  # noqa: E731
+            known_s = timed(lambda: drive.wait(f"the runner's name server knows {host}", knows, 20, 0.2))[1]
             said = shop.asks("watched", **{"with": what}, id=its["id"], server=its["server"], url=its["url"], **visit)
         finally:
             shop.asks("ends", id=its["id"])
-        return said | {"installs_s": its["installs_s"]}
+        return said | {"installs_s": its["installs_s"], "known_s": known_s}
 
     def vite():
         change = {"file": "main.js", "words": VITE["main.js"].replace("first", "second")}
         serves = {"files": VITE, "command": ["npx", "vite", "--host", "0.0.0.0"], "port": 5173, "memoryMb": min(state["ceiling_mb"], 512)}
         said = developed("vite", change, **serves)
         is_so("the script before and after", ["'first'" in said["before"], "'second'" in said["after"]], [True, True])
-        return {name: said[name] for name in ("installs_s", "listens_s", "told_s")}
+        return {name: said[name] for name in ("installs_s", "known_s", "listens_s", "told_s")}
 
     def next_js():
         change = {"file": "app/page.js", "words": NEXT_PAGE.replace("first", "second"), "field": "word", "value": "said by a visitor"}
@@ -452,7 +456,7 @@ def run(state_path, out_path):
         is_so("the page before", ["first" in said["before"], "nothing" in said["before"]], [True, True])
         is_so("what its form has sent", [said["sent"], "said by a visitor" in said["then"]], [200, True])
         is_so("whether its script hears something", said["heard"] > 0, True)
-        return {name: said[name] for name in ("installs_s", "listens_s", "changes_s")}
+        return {name: said[name] for name in ("installs_s", "known_s", "listens_s", "changes_s")}
 
     if state.get("ceiling_mb"):
         step("a page on Vite's development server changes while somebody looks at it", vite)
