@@ -170,6 +170,9 @@ project whose own code has the SDK (`sandbox-app/`), for somebody with `oxa`, an
 - The examples of the SDK's guide: files go in and out, a picture is one, something is installed first, a page is written, served and
   changed over several requests, and a visitor who goes away ends the command. A file of 100 MB goes there and back, and the console
   takes no more memory for it. A command that says nothing for 75 seconds has its answer.
+- A port of one gets an address. Whoever has its link sees the page there, and whoever has its name only reads what is read at a name
+  that nobody has. A page on Vite's development server changes while somebody looks at it. With 4 GB so does one on Next.js's, which
+  answers for `localhost` only, and its form is taken.
 - The words for how a command ends are those of the guide: too slow, too much memory, a full disk, no such program.
 - With the internet a sandbox reaches the internet, and nothing of the server, its networks, the project or another sandbox. The list of
   what it is asked for comes from the server itself: every port that somebody listens on, at every address.

@@ -55,6 +55,38 @@ print(f"{total} cups in {len(rows)} days")
 print("nothing is missing", file=sys.stderr)
 """
 ANSWER = "42 cups in 2 days\n"
+# Two development servers as an agent starts them, in the versions that this has been tried with.
+INSTALLS = ["npm", "install", "--no-audit", "--no-fund"]
+VITE = {
+    "package.json": json.dumps({"private": True, "type": "module", "devDependencies": {"vite": "8.4.6"}}),
+    "index.html": '<!doctype html>\n<title>Shop</title>\n<body><script type="module" src="/main.js"></script></body>\n',
+    "main.js": "document.body.append('first');\n",
+}
+NEXT_PAGE = """
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+
+async function say(form) {
+  'use server';
+  writeFileSync('said.txt', form.get('word'));
+}
+
+export default function Page() {
+  return (
+    <form action={say}>
+      <h1>first</h1>
+      <p>{existsSync('said.txt') ? readFileSync('said.txt', 'utf8') : 'nothing'}</p>
+      <input name="word" />
+      <button>Say</button>
+    </form>
+  );
+}
+"""
+NEXT = {
+    "package.json": json.dumps({"private": True, "dependencies": {"next": "16.5.3", "react": "19.3.1", "react-dom": "19.3.1"}}),
+    "app/layout.js": "export default function Layout({ children }) {\n  return <html><body>{children}</body></html>;\n}\n",
+    "app/page.js": NEXT_PAGE,
+}
+NEXT_MB = 800  # what its development server needs, with what it installs
 # Which of these addresses takes a connection, asked from inside. Many at a time, and fewer than a sandbox may open at once.
 REACHES = """
 import concurrent.futures, json, socket, sys, time
@@ -349,6 +381,30 @@ def run(state_path, out_path):
 
     step("a page that an agent has built, over several requests", page)
 
+    def address():
+        """A link to it, for whoever gets that and for nobody else."""
+        words = f"<h1>{secrets.token_hex(4)}</h1>"
+        its = shop.asks("address", files={"index.html": words}, command=["python", "-m", "http.server", "5173"], port=5173)
+        at, WORDS["key"] = its["url"].split("/?key=")
+        person, stranger = apps.Page(), lambda url, **headers: apps.Page().open(url, **headers)
+        nobody = stranger(f"https://sbx-{'0' * 16}.apps.{drive.DOMAIN}/")
+        try:
+            is_so("a name that nobody has", nobody[0], 404)
+            drive.wait("the page behind its link", lambda: person.open(its["url"]) == (200, words), 20, 0.2)
+            is_so("the next page, without the key", person.open(f"{at}/index.html"), (200, words))
+            is_so("a program that says the key", stranger(f"{at}/", x_oxarium_sandbox_key=WORDS["key"]), (200, words))
+            is_so("whoever has its name only", stranger(f"{at}/"), nobody)
+            is_so("whoever has another key", stranger(f"{at}/?key={secrets.token_urlsafe(32)}"), nobody)
+            opens = lambda port: me.call("POST", f"/v1/sandboxes/{its['id']}/ports", {"port": port})["url"]  # noqa: E731
+            is_so("the same port again", opens(5173), its["url"])
+            status, said = person.open(opens(5174))
+            is_so("a port where nothing listens", [status, "listen on 0.0.0.0" in said], [502, True])
+        finally:
+            shop.asks("ends", id=its["id"])
+        return {"gone_s": timed(lambda: drive.wait("nobody is led there any more", lambda: stranger(its["url"]) == nobody, 30, 0.1))[1]}
+
+    step("an address for a port: whoever has the link sees the page, and nobody else that there is one", address)
+
     def words_for_all():
         """How a command can end, in the words of the SDK."""
         given = {"env": {"WORD": WORDS["env"]}, "stdin": WORDS["stdin"], "files": {"note": WORDS["file"]}, "folder": "/tmp/elsewhere"}
@@ -371,6 +427,37 @@ def run(state_path, out_path):
         return {"all_may_have_mb": state["ceiling_mb"]}
 
     step("the project's code is told how a command has ended, and what was wrong", words_for_all)
+
+    def developed(what, visit, **serves):
+        """Somebody has the page of a development server open, from the outside, while the agent goes on with it."""
+        its = shop.asks("address", installs=INSTALLS, internet=True, **serves)
+        try:
+            from_git.names_lead_here(urllib.parse.urlsplit(its["url"]).hostname)
+            said = shop.asks("watched", **{"with": what}, id=its["id"], server=its["server"], url=its["url"], **visit)
+        finally:
+            shop.asks("ends", id=its["id"])
+        return said | {"installs_s": its["installs_s"]}
+
+    def vite():
+        change = {"file": "main.js", "words": VITE["main.js"].replace("first", "second")}
+        serves = {"files": VITE, "command": ["npx", "vite", "--host", "0.0.0.0"], "port": 5173, "memoryMb": min(state["ceiling_mb"], 512)}
+        said = developed("vite", change, **serves)
+        is_so("the script before and after", ["'first'" in said["before"], "'second'" in said["after"]], [True, True])
+        return {name: said[name] for name in ("installs_s", "listens_s", "told_s")}
+
+    def next_js():
+        change = {"file": "app/page.js", "words": NEXT_PAGE.replace("first", "second"), "field": "word", "value": "said by a visitor"}
+        serves = {"files": NEXT, "command": ["npx", "next", "dev", "--port", "3000"], "port": 3000, "asLocalhost": True, "memoryMb": NEXT_MB}
+        said = developed("next", change, **serves)
+        is_so("the page before", ["first" in said["before"], "nothing" in said["before"]], [True, True])
+        is_so("what its form has sent", [said["sent"], "said by a visitor" in said["then"]], [200, True])
+        is_so("whether its script hears something", said["heard"] > 0, True)
+        return {name: said[name] for name in ("installs_s", "listens_s", "changes_s")}
+
+    if state.get("ceiling_mb"):
+        step("a page on Vite's development server changes while somebody looks at it", vite)
+    if state.get("ceiling_mb", 0) >= NEXT_MB:
+        step("a page on Next.js's development server, which knows no other name than localhost", next_js)
 
     def closed():
         """What stays closed, also with the internet: the project, its server and its networks."""
@@ -487,6 +574,10 @@ def run(state_path, out_path):
         oxa(state, "sandbox", "end", id)
         listed = {one["id"]: one["state"] for one in json.loads(oxa(state, "--json", "sandbox", "ls"))["data"]}
         is_so("its end", listed.get(id), "ended")
+        served = json.loads(oxa(state, "--json", *source, "--port", "8000", "--", "python", "-m", "http.server", "8000"))
+        data = lambda: apps.Page().open(f"{served['address']}/data.csv", x_oxarium_sandbox_key=served["key"])  # noqa: E731
+        drive.wait("the address that it prints", lambda: data() == (200, CSV), 20, 0.2)
+        oxa(state, "sandbox", "end", served["sandbox_id"])
 
     step("`oxa sandbox run`: a directory goes in, files come back, the exit code is the command's", by_oxa)
 
@@ -505,6 +596,10 @@ def run(state_path, out_path):
             tools.call("sandbox_file", path="note", content="two\n", **of_it)
             is_so("a changed file", tools.call("sandbox_run", command=["cat", "note"], **of_it, **where)[0]["stdout"], "two\n")
             is_so("its end", tools.call("sandbox_end", **of_it)[0]["status"], "ended")
+            serves = {"command": ["python", "-m", "http.server", "8000"], "files": {"index.html": "shown\n"}, "port": 8000}
+            shown, _ = tools.call("sandbox_run", **serves, **where)
+            drive.wait("the page that it shows somebody", lambda: apps.Page().open(shown["url"]) == (200, "shown\n"), 20, 0.2)
+            tools.call("sandbox_end", sandbox_id=shown["sandbox_id"])
         finally:
             tools.close()
 
