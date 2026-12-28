@@ -99,8 +99,8 @@ On two others the repositories have a compose file that builds its services:
 
 - With 2 GB (`git compose`) Docker's voting app in Chrome (`compose.mjs`), as it lies on GitHub: its address is typed in, everything in
   its file runs after one press, and a vote on one of its pages comes to the other, through programs in Python, .NET and Node.js, its
-  Redis and its database. Then FastAPI's template from its public address: a build has 784 MiB there, its page alone needs more, so the
-  build begins once more by itself with all that is free, and somebody signs in.
+  Redis and its database. A build has 784 MiB there at first: one that needs 900 (`large-build`) begins once more by itself with all
+  that is free, and is live. Then somebody signs in to FastAPI's template, which comes from its public address.
 - With 4 GB (`git template`) FastAPI's full-stack template in the server's own Forgejo (`from_compose.py`), as it was in December 2026: its
   compose file is one of the answers, the passwords that stand in the repository open nothing, its first account signs in, and a push
   is live, with its data. A push that no server allows says all of its reasons within ten seconds, and one with a new name waits for

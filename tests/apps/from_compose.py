@@ -6,10 +6,10 @@
                                                   somebody signs in, a push is live, and one that cannot run says why
     from_compose.py after STATE.json OUT.jsonl    after a restart of the machine: it is there with its data, and a push is live.
                                                   Then it is deleted, and nothing of it is left
-    from_compose.py small STATE.json OUT.jsonl    the same template from its public address, on a server with 2 GB: its page alone needs
-                                                  more memory than a build gets there at first
+    from_compose.py small STATE.json OUT.jsonl    on a server with 2 GB: a build that needs more memory than one gets there at first, and
+                                                  the same template from its public address
 
-env: as apps.py. The passwords are made here and never printed.
+env: as apps.py; GITHUB_REF_NAME, the branch of this repository that has large-build. The passwords are made here and never printed.
 """
 import json
 import os
@@ -36,6 +36,8 @@ FIRST = "someone@example.com"
 # Its own guide has people run this by hand, before the first start and after a change of the tables.
 TABLES = [{"service": "backend", "command": "bash scripts/prestart.sh"}]
 SAYS_NO_S = 10  # until everything is said that stands in the way
+# One step of this build holds 900 MiB: more than the 784 of a build at first, less than what is free without another project.
+OURS, LARGE, LARGE_SAYS = "https://github.com/oxarium/oxarium", "tests/apps/large-build", "Built with 900 MiB"
 
 # What somebody finds in guides for Docker on a computer at home, and a service whose folder nobody has pushed.
 NOT_HERE = """
@@ -298,6 +300,21 @@ def small(state_path, out_path):
                 return had
             more = f"&cursor={urllib.parse.quote(page['next_cursor'], safe='')}"
 
+    def again():
+        project = from_git.new_project(me, state["workspace"], "Large", projects)
+        project.link(url=OURS, production_branch=os.environ["GITHUB_REF_NAME"])
+        me.call("POST", f"/v1/projects/{project.project['id']}/services", {"name": "web", "kind": "web", "root": LARGE})
+        pressed = time.monotonic()
+        ready = project.deploy()
+        page = apps.answers(project.url())
+        live = round(time.monotonic() - pressed, 1)
+        # The last lines come a moment later than its end.
+        had = drive.wait("a second build in its log", lambda: len(had := builds_had(ready["id"])) > 1 and had, 240, 5)
+        if len(had) != 2 or had[1] <= had[0] or LARGE_SAYS not in page:
+            raise RuntimeError(f"its builds had {had} MiB of memory, and its page is {page}")
+        apps.remove(me, projects.pop())
+        return {"live_s": live, "page": page, "builds_had_mib": had}
+
     def installed():
         project = Template(me, from_git.new_project(me, state["workspace"], "Small", projects).project, secrets.token_urlsafe(18))
         addons.PASSWORDS.add(project.password)
@@ -310,13 +327,12 @@ def small(state_path, out_path):
         page = apps.answers(project.url())
         live = round(time.monotonic() - pressed, 1)
         project.sign_in()
-        # The last lines come a moment later than its end.
-        had = drive.wait("a second build in its log", lambda: len(had := builds_had(ready["id"])) > 1 and had, 240, 5)
-        if len(had) != 2 or had[1] <= had[0]:
-            raise RuntimeError(f"its builds had {had} MiB of memory")
+        # Its page needs about as much as a build gets at first: sometimes there is one build, sometimes two.
+        had = drive.wait("its build in its log", lambda: builds_had(ready["id"]), 240, 5)
         return {"live_s": live, "page": page, "builds_had_mib": had, "mib": apps.watched(me, project.project)}
 
-    ok = apps.step(out_path, "FastAPI's template on 2 GB: its build runs out of memory, begins once more with all that is free, and is live", installed)
+    ok = apps.step(out_path, "a build runs out of memory, begins once more with all that is free, and is live", again)
+    ok &= apps.step(out_path, "FastAPI's template on 2 GB is live, and somebody signs in", installed)
     for project in projects:
         apps.remove(me, project)
     return not ok
