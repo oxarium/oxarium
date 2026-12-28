@@ -36,6 +36,35 @@ function patient(waits) {
 	return { ...sandboxes, run: again(sandboxes.run), create: again(sandboxes.create) };
 }
 
+/** Somebody's browser at a port's address: it brings the key once, and says it with a cookie from then on. */
+async function visitor(url) {
+	const first = await fetch(url, { redirect: 'manual' });
+	const cookie = first.headers.getSetCookie()[0]?.split(';')[0];
+	if (first.status !== 303 || !cookie) throw new Error(`the first visit: ${first.status} ${await first.text()}`);
+	const { origin } = new URL(url);
+	const from = { cookie, origin, 'sec-fetch-site': 'same-origin' };
+	return {
+		async gets(path) {
+			const answer = await fetch(origin + path, { headers: { cookie } });
+			return { status: answer.status, text: await answer.text() };
+		},
+		async posts(path, body) {
+			return (await fetch(origin + path, { method: 'POST', headers: from, body })).status;
+		},
+		/** What the page's own script hears over its WebSocket, until it is closed. */
+		async hears(path, protocols = []) {
+			const socket = new WebSocket(origin.replace(/^http/, 'ws') + path, { protocols, headers: from });
+			const heard = [];
+			socket.onmessage = ({ data }) => heard.push(typeof data === 'string' ? data : 'bytes');
+			await new Promise((opens, fails) => {
+				socket.onopen = opens;
+				socket.onerror = ({ message }) => fails(new Error(`${path}: ${message || 'the WebSocket does not open'}`));
+			});
+			return { heard, close: () => socket.close() };
+		}
+	};
+}
+
 const does = {
 	/** One call: files in, a command, files out. */
 	async run(sandboxes, options) {
@@ -93,16 +122,71 @@ const does = {
 		return said;
 	},
 
-	/** An address for a port, as somebody's browser has it. */
-	async address(sandboxes, { port, words }) {
-		const box = await sandboxes.create({ timeoutS: 900 });
+	/** Something that an agent has built, for whoever has its link. It lives on until somebody ends it. */
+	async address(sandboxes, { files, installs, command, port, asLocalhost, ...more }) {
+		const box = await sandboxes.create({ timeoutS: 1200, ...more });
 		try {
-			await box.write('index.html', words);
-			await box.start(['python', '-m', 'http.server', String(port)]);
-			return { url: await box.url(port) };
-		} finally {
+			for (const [path, content] of Object.entries(files)) await box.write(path, content);
+			const began = performance.now();
+			if (installs) {
+				const { exitCode, problem, stderr } = await box.run(installs, { timeoutS: 300 });
+				if (exitCode !== 0) throw new Error(`${installs.join(' ')}: ${problem ?? exitCode} ${stderr.slice(-300)}`);
+			}
+			const installs_s = since(began);
+			const server = await box.start(command);
+			return { id: box.id, server: server.id, url: await box.url(port, { asLocalhost }), installs_s };
+		} catch (error) {
 			await box.end();
+			throw error;
 		}
+	},
+
+	/** What has gone wrong there, with the last words of the program that the page comes from. */
+	async watched(sandboxes, { with: what, id, server, ...more }) {
+		try {
+			return await does[what](sandboxes, { id, ...more });
+		} catch (error) {
+			const { state, stdout, stderr } = await sandboxes.get(id).command(server);
+			throw new Error(`${error.message}; its server (${state}): ${(stdout + stderr).slice(-600)}`);
+		}
+	},
+
+	/** Somebody has a page open on Vite's development server while the agent goes on with it: their browser hears of it. */
+	async vite(sandboxes, { id, url, file, words }) {
+		const page = await visitor(url);
+		const said = { listens_s: await until('the page', 60, async () => (await page.gets('/')).status === 200) };
+		const [, token] = /wsToken = "([^"]+)"/.exec((await page.gets('/@vite/client')).text);
+		said.before = (await page.gets(`/${file}`)).text;
+		const { heard, close } = await page.hears(`/?token=${token}`, ['vite-hmr']);
+		const told = (...what) => () => heard.some((message) => what.includes(JSON.parse(message).type));
+		await until('the browser is connected', 20, told('connected'));
+		await sandboxes.get(id).write(file, words);
+		said.told_s = await until('the browser is told of the change', 20, told('update', 'full-reload'));
+		said.after = (await page.gets(`/${file}?t=1`)).text;
+		close();
+		return said;
+	},
+
+	/** The same with Next.js, which answers for `localhost` only: a form that its own server takes, and a page that changes. */
+	async next(sandboxes, { id, url, field, value, file, words }) {
+		const page = await visitor(url);
+		const said = { listens_s: await until('the page', 120, async () => (await page.gets('/')).status === 200) };
+		said.before = (await page.gets('/')).text;
+		const { heard, close } = await page.hears('/_next/hmr?id=gate');
+		// As a browser without JavaScript sends it: the action is a hidden field of the form.
+		const form = new FormData();
+		for (const [, name] of said.before.matchAll(/<input type="hidden" name="([^"]+)"/g)) form.set(name, '');
+		form.set(field, value);
+		said.sent = await page.posts('/', form);
+		said.then = (await page.gets('/')).text;
+		await sandboxes.get(id).write(file, words);
+		said.changes_s = await until('the page is another one', 60, async () => {
+			said.after = (await page.gets('/')).text;
+			return said.after.includes('second');
+		});
+		said.heard = heard.length;
+		close();
+		return said;
 	},
 
 	/** Makes one and lets it live: a program in it writes a line a second. */
