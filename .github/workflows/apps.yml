@@ -125,7 +125,7 @@ jobs:
           python3 -m pip install --quiet --break-system-packages -r branch/requirements.txt
           read -ra wanted <<<"${APPS#-}"
           # Of a few apps, those that can be added to a project are not among the ones left out.
-          if [ "$ALONE" = true ] && [ -n "$APPS" ]; then
+          if [ "$ALONE" = true ] && [ -n "${APPS#-}" ]; then
             mapfile -t wanted < <({ printf '%s\n' "${wanted[@]}"; grep -l '"gives"' branch/apps/*/oxarium.json | cut -d/ -f3; } | sed '/^$/d' | sort -u)
           fi
           python3 -I -B tests/apps/apps.py catalogue branch catalogue "${wanted[@]}"
