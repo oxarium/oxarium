@@ -6,14 +6,16 @@
 
 One app holds 1.2 GiB of memory and has 200,000 files (nearly_full.py). Somebody looks at its page ten times a second while
 its disk is backed up, checked beside another backup, and brought back. Nobody may be ended for memory by that. Then the
-app takes nearly all that is left, first without a backup and then with one: now the kernel may have to end something. That
-is the backup, then the app that has taken it all, and nobody else; and both work again without a hand. At last a backup is
-ended in the middle: the next one deletes what nobody needs of it, as it deletes the backups that are too old.
+app takes nearly all that is left for apps, first without a backup and then with one: now the kernel may have to end
+something. That is the backup, then the app that has taken it all, and nobody else; and both work again without a hand. At
+last a backup is ended in the middle: the next one deletes what nobody needs of it, as it deletes the backups that are too
+old.
 
 With `database` the app has one too, on the Postgres that the server provides for its apps: a million rows, and one more each
 second. Its dump and what brings it back run beside that Postgres, which nobody may end.
 
-With `memory` there is no backup: the app takes all the memory six times, up to the first time that something is wrong.
+With `memory` the app only takes all the memory: six times, and once more beside a backup, up to the first time that
+something is wrong.
 
 env: as apps.py; SSH_KEY. The watcher (watch_memory.py) runs on the machine already and writes WATCHED there.
 """
@@ -32,6 +34,9 @@ import apps  # noqa: E402 - the client of the store
 import drive  # noqa: E402 - the gate's own client
 
 HOLDS_MIB, LEFT_MIB, LEAVES_MIB = 1229, 270, 128
+# And of what an app can still get, which is less since 0.2.0: hardly anything for anybody, but not so little that it has to
+# end for it.
+LEAVES_APPS_MIB = 48
 QUIET_S = 60
 # Measured in 0.1.0 with 200,000 files: the app stands still for 1.2 s, with a database for 2.5 s. The aim stays one second for both.
 STILL_MS = 4000
@@ -43,8 +48,8 @@ STARVED = ("a backup with nearly no memory left", "the backup after that")
 INTERRUPTED = "a backup that is ended in the middle, and the next one"
 # Three times, as the kernel may be quicker than the agent. 0.1.0 and 0.1.1 took up to twenty minutes.
 ALL_TAKEN, TIMES, ONLY_THAT, BACK_S = "an app takes all the memory", 3, 6, 300
-# The first process of every container and service that goes on running, and what a container holds. A backup's come and go,
-# and the storage ends by itself while nobody needs it.
+# The first process of every container and service that goes on running, and what a container holds. A backup's come and go
+# (before 0.2.0 they were among the others), and the storage ends by itself while nobody needs it.
 RUNNING = '''
 for group in /sys/fs/cgroup/oxarium/*/; do
   name=$(basename "$group")
@@ -55,6 +60,15 @@ done
 systemctl list-units --plain --no-legend --type=service --state=running "oxarium-*" "postgresql@*" | while read -r unit _; do
   [ "$unit" != oxarium-storage.service ] || continue
   [ "$(systemctl show -p Type --value "$unit")" = oneshot ] || echo "$unit $(systemctl show -p MainPID --value "$unit") 0"
+done
+'''
+# What all containers together may hold ("max" before 0.2.0), what they hold, and of what: the kernel can take back what
+# they have read from files, and the names of those.
+TOGETHER = "cd /sys/fs/cgroup/oxarium && cat memory.high memory.current memory.stat"
+# The programs of all backups that run, wherever the agent has put them.
+END_BACKUPS = '''
+for end in /sys/fs/cgroup/oxarium/disks-*/cgroup.kill /sys/fs/cgroup/oxarium-disks-*/cgroup.kill; do
+  [ ! -e "$end" ] || echo 1 > "$end"
 done
 '''
 # What is too old and could not be deleted is tried again the next night. The services say it in their journal, and nobody else does.
@@ -284,7 +298,18 @@ def running():
 
 
 def left_mib():
+    """What the server has left."""
     return int(re.search(r"MemAvailable: *(\d+)", drive.on_machine("cat", "/proc/meminfo"))[1]) >> 10
+
+
+def left_for_apps_mib():
+    """What an app can still get: the server has it, and all containers together may have it."""
+    high, now, *parts = drive.on_machine("sh", "-c", TOGETHER).splitlines()
+    if high == "max":
+        return left_mib()
+    of = {name: int(value) for name, value in map(str.split, parts)}
+    own = int(now) - of["file"] + of["shmem"] - of["slab_reclaimable"]
+    return min(left_mib(), (int(high) - own) // MIB)
 
 
 def measure(state_path, out_path, details_path, *more):
@@ -340,7 +365,7 @@ def measure(state_path, out_path, details_path, *more):
 
     def no_memory():
         app.holds(holds)
-        app.holds(holds + max(0, left_mib() - LEAVES_MIB))
+        app.holds(holds + max(0, left_for_apps_mib() - LEAVES_APPS_MIB))
         quiet()
 
     def after():
@@ -352,7 +377,7 @@ def measure(state_path, out_path, details_path, *more):
         begun = app.begin()
         # Of nearly seventy. The one large file comes first and fills eight; what follows is of the files written anew below.
         drive.wait("some of it in the storage", lambda: stored(begun) > 16, 300, 1)
-        drive.on_machine("sh", "-c", "for group in /sys/fs/cgroup/oxarium/disks-*; do echo 1 > $group/cgroup.kill; done")
+        drive.on_machine("sh", "-c", END_BACKUPS)
         ended, left = app.backup(begun)["state"], stored(begun)
         if ended != "failed":
             raise RuntimeError(f"the backup was to be ended in the middle: {ended}, with {left} objects in the storage")
@@ -366,15 +391,18 @@ def measure(state_path, out_path, details_path, *more):
 
     neighbour = []
 
-    def all_taken():
+    def all_taken(beside_a_backup=False):
         app.holds(holds - 200)
         if not neighbour:
             there = []
             install(me, state["workspace"], FILE % json.dumps(BESIDE), there, "Beside it")
             neighbour.append(App(me, there[0], apps.address(me, there[0])))
         [other] = neighbour
+        if beside_a_backup:
+            app.write_some()
         was, ran, since = other.ask()["began"], running(), time.time()
         hungry = max(ran, key=lambda name: ran[name][1])
+        begun = app.begin() if beside_a_backup else None
         # What the app was working on when it was ended has no answer for as long as the router waits for one. Whoever sits
         # there loads the page again.
         visitor.patience = 5
@@ -386,6 +414,7 @@ def measure(state_path, out_path, details_path, *more):
         to, runs = time.time(), running()
         others = sorted(name for name, (pid, _) in ran.items() if name != hungry and runs.get(name, (None,))[0] != pid)
         return {
+            **(app.backup(begun) if begun else {}),
             "beside": {"unreached_s": visits.unreached_s(since, to), "same": other.ask()["began"] == was},
             "console": {"unreached_s": console.unreached_s(since, to)}, "others": others,
         }
@@ -400,6 +429,7 @@ def measure(state_path, out_path, details_path, *more):
         ]
     if not more or only_that:
         steps += [(f"{ALL_TAKEN}, {n}", all_taken) for n in range(1, 1 + (ONLY_THAT if only_that else TIMES))]
+        steps += [(f"{ALL_TAKEN} beside a backup", lambda: all_taken(beside_a_backup=True))]
     began, bad = {}, 0
     with Visitor(app.url) as visitor:
         for name, work in steps:
@@ -492,15 +522,16 @@ def look(part, samples, ended, seen, busy):
     # What makes a dump of the app's database belongs to the backup, and the Postgres beside it does not.
     others = [
         who for at, who in whom
-        if "/disks-" not in who and who.rsplit("/", 1)[-1] not in ("pg_dump", "pg_restore") and not took_it_all(at, who, samples)
+        if "disks-" not in who and who.rsplit("/", 1)[-1] not in ("pg_dump", "pg_restore") and not took_it_all(at, who, samples)
     ]
     if whom:
         (part["said"] if starved and not others else faults).append(f"the kernel has ended {names}")
     often = sum(part["from"] <= at <= part["to"] for at in busy)
     if often:
         (part["said"] if starved else faults).append(f"the console was busy {often} times")
-    if part.get("state", "done") != "done" and not short:
-        faults.append(f"{part['state']}: {part['problem']} {part['problem_detail'] or ''}".strip())
+    if part.get("state", "done") != "done":
+        # The kernel ends a backup before it ends an app.
+        (part["said"] if short or taken else faults).append(f"the backup {part['state']}: {part['problem']} {part['problem_detail'] or ''}".strip())
     if part["no_answer"] and name != "a restore":
         (part["said"] if starved else faults).append(f"{part['no_answer']} of {len(asked)} visits had no answer")
     if taken:
@@ -529,7 +560,7 @@ def report(details_path):
             p["name"], f"{p['to'] - p['from']:.0f} s", f"{p['least_available_mib']} MiB", f"{p['helper_most_mib']} MiB" if p["helpers_at_once"] else "",
             f"{p['helper_own_mib']} MiB" if p["helpers_at_once"] else "", f"{some} %, {full} %", f"{p['typical_ms']}, {p['slow_ms']}, {p['slowest_ms']} ms",
             f"{p['no_answer']} of {p['asked']}", f"{p['unreached_s']} s", "" if still is None else f"{still} ms", "" if sent is None else f"{sent / MIB:.1f} MiB",
-            ", ".join([who.split("/", 2)[-1] for who in p["ended"]] + ["by the agent"] * ended_by_the_agent(p)
+            ", ".join([who.removeprefix("/oxarium/").removeprefix("/oxarium-") for who in p["ended"]] + ["by the agent"] * ended_by_the_agent(p)
                       + ["by the agent, at its limit"] * any(AT_ITS_LIMIT in one["message"] for one in p["agent"])) or "nobody",
         ]
         print("| " + " | ".join(cells) + " |")

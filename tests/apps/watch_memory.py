@@ -12,7 +12,9 @@ import sys
 import time
 
 ALL = "/sys/fs/cgroup/oxarium"
-GROUPS = (f"{ALL}/*", "/sys/fs/cgroup/system.slice/oxarium-*.service", "/sys/fs/cgroup/system.slice/containerd.service",
+# A backup's lie beside all the others since 0.2.0, and among them before. Here they have the same names.
+HELPERS = f"{ALL}-disks-"
+GROUPS = (f"{ALL}/*", f"{HELPERS}*", "/sys/fs/cgroup/system.slice/oxarium-*.service", "/sys/fs/cgroup/system.slice/containerd.service",
           "/sys/fs/cgroup/system.slice/system-postgresql.slice")
 
 
@@ -51,7 +53,7 @@ def sample():
         if not now:
             continue
         parts = table(f"{folder}/memory.stat")
-        groups[os.path.basename(folder)] = {
+        groups[os.path.basename(folder.replace(HELPERS, f"{ALL}/disks-"))] = {
             "now": int(now), "most": int(most or now), "anon": parts.get("anon", 0), "file": parts.get("file", 0),
             # What it keeps itself: the kernel can take back the files that were read, and their names.
             "own": int(now) - parts.get("file", 0) + parts.get("shmem", 0) - parts.get("slab_reclaimable", 0),
