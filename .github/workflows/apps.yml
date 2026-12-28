@@ -48,7 +48,7 @@ on:
         type: boolean
         default: false
       git:
-        description: "Also one server with 2 GB that builds projects from their Git repositories, a private one in its own Forgejo too, and one with 1 GB that is too small for it"
+        description: "Also one server with 2 GB that builds projects from their Git repositories, a private one in its own Forgejo too, two that build what their compose files list, and one with 1 GB that is too small for it"
         type: boolean
         default: false
       size:
@@ -164,7 +164,7 @@ jobs:
             + (if $backups == "database" or $backups == "both" then [{name: "backups-database", apps: "backups database", memory: "2048"}] else [] end)
             + (if $backups == "memory" then [{name: "backups-memory", apps: "backups memory", memory: "2048"}] else [] end)
             + (if $addons then [{name: "addons", apps: "addons", memory: "4096"}] else [] end)
-            + (if $git then [{name: "git", apps: "git", memory: "2048"}, {name: "git-small", apps: "git", memory: "1024"}] else [] end)
+            + (if $git then [{name: "git", apps: "git", memory: "2048"}, {name: "git-compose", apps: "git compose", memory: "2048"}, {name: "git-template", apps: "git template", memory: "4096"}, {name: "git-small", apps: "git", memory: "1024"}] else [] end)
             + (if $size then [{name: "size", apps: "size", memory: "1024"}] else [] end)
             + [$building | splits(" +") | select(. != "") / ":" | {name: "building-\(.[0])", apps: (["building"] + .[1:] | join(" ")), memory: .[0]}]
             + [$hungry | splits(" +") | select(. != "") / ":" | {name: "hungry-\(.[0])", apps: (["hungry"] + .[1:] | join(" ")), memory: .[0]}]' <<<"$groups" |

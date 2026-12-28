@@ -83,15 +83,31 @@ server's names are in no DNS, and its certificate is one that nobody else knows,
 - A public repository with a Next.js app: from its address to its page within five minutes, with nothing else to fill in.
 - A private one in the server's own Forgejo, which comes from the store. Its owner gives the address and a token that may only read,
   and the page is there within five minutes. The data of its code (`notes/`) lies in a file of SQLite, so the server has made a disk
-  for it. Then Forgejo gets one address to call, and a push is live, with the data.
+  for it. Nobody is asked about the compose file beside it, which is for developing. Then Forgejo gets one address to call, and a push
+  is live, with the data.
 - A push that cannot be built says why, and what is live stays. One that is built and does not start says how it ended, or on which
   port nothing listens, and what was live comes back. A push to another branch starts nothing, and neither does somebody without the
   secret. Neither the token nor the secret stands in a log, or open in the console's database.
 - The `oxarium.toml` of a branch counts for the preview of that branch, and production is built and started as before.
+- A repository with three apps (`several/`) and no word about them: the deployment says what there is. Two are chosen and answer, the
+  third follows, a program without visitors, and a push that changes what all of them share builds them all. One is deleted while it runs:
+  its address leads nowhere, nothing of it is left on the machine, and the next push builds the other two.
 - The project goes back to a backup of its disk. After a restart of the machine it is there with its data, and the next push is live.
   Nothing is left of it once it is deleted.
 
-A second machine with 1 GB says that it is too small to build, before anybody has prepared a repository for it.
+On two others the repositories have a compose file that builds its services:
+
+- With 2 GB (`git compose`) Docker's voting app in Chrome (`compose.mjs`), as it lies on GitHub: its address is typed in, everything in
+  its file runs after one press, and a vote on one of its pages comes to the other, through programs in Python, .NET and Node.js, its
+  Redis and its database. Then FastAPI's template from its public address: a build has 784 MiB there, its page alone needs more, so the
+  build begins once more by itself with all that is free, and somebody signs in.
+- With 4 GB (`git template`) FastAPI's full-stack template in the server's own Forgejo (`from_compose.py`), as it was in December 2026: its
+  compose file is one of the answers, the passwords that stand in the repository open nothing, its first account signs in, and a push
+  is live, with its data. A push that no server allows says all of its reasons within ten seconds, and one with a new name waits for
+  the value; what is live stays meanwhile. The version before comes back without a build. After a restart of the machine it is there,
+  and nothing is left of it once it is deleted.
+
+A machine with 1 GB says that it is too small to build, before anybody has prepared a repository for it.
 
 ```sh
 gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f apps=- -f together=false -f git=true \

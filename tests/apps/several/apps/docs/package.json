@@ -1,0 +1,7 @@
+{
+  "name": "docs",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "@several/words": "1.0.0" }
+}
