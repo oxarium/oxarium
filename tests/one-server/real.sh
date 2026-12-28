@@ -8,8 +8,8 @@
 #        for vm.sh), ADMIN_EMAIL, MAIL_DIR, NET_MTU (the machine's packet size, empty = 1500),
 #        TROUBLE (words. dns-late: the names lead nowhere until the install is over; private-net: the
 #        provider's private network is where the platform's own networks would be; iptables or
-#        nftables: the server's firewall is that instead of ufw; move: at the end the installed server
-#        gets a domain, and goes back to its names),
+#        nftables: the server's firewall is that instead of ufw; sandboxes: ports of sandboxes get their
+#        names; move: at the end the installed server gets a domain, and goes back to its names),
 #        PUBLISHED (a version: that release from GitHub, by the line of its page, its images from GHCR
 #        without a login; empty: the parts of dry runs, served by the runner)
 #
@@ -37,6 +37,7 @@
 #   database is UTF8 with C.UTF-8; all of it again after a restart of the machine. With nftables also after
 #   a reload of its rules, which deletes everybody's first.
 # - What the disk holds, in MiB, before the install, after it, and with the site and its backups (real/disk.txt).
+# - With `sandboxes`: names for ports of sandboxes, fifty in one certificate (sandbox_names.py).
 # - With `move`: `oxarium-install domain` as somebody uses it who installed without a domain and has one now
 #   (move.py): refused while the names do not lead here, and with people at the old names meanwhile.
 # - At the end, also of a red run: what the services wrote (real/server.log), without a password, key or token.
@@ -364,6 +365,10 @@ edge=$(vm 'ip -4 route get 10.0.2.2' | sed -n 's/.* src \([0-9.]*\).*/\1/p')
 signin=$(python3 -I -B "$here/real.py" signin-host state.json)
 check_cert "an app" "$app" 300 "$site_ready"
 check_cert "the workspace's sign-in host" "$signin" 300 "$site_ready"
+if has sandboxes; then
+  echo "== ports of sandboxes, whose names have to stand in a certificate"
+  python3 -I -B "$here/sandbox_names.py" state.json "$results" pebble-root.pem 2>&1 | tee real/sandbox-names.txt
+fi
 
 checks() { # when: the app (internet, database, its own project's API), the platform's database, the firewall
   local said encoding stands

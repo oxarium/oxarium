@@ -348,6 +348,10 @@ The input `trouble` also names what is not right on the server, one word or more
 - `nftables`: instead of ufw, an `/etc/nftables.conf` whose chains drop what they do not name. After the install it is
   reloaded, which begins with `flush ruleset` and deletes the platform's rules too: they have to be back at once.
 
+- `sandboxes`: no trouble, but what a server without a certificate for all names does for ports of sandboxes
+  (`sandbox_names.py`; 2048 MB): the first one waits for a certificate with fifty names, each of which the CA asks for on port
+  80; the next fifty are ordered when ten are left; a certificate goes with the last sandbox that has a name out of it.
+
 And one word for what comes later on every server that was installed without a domain:
 
 - `move`: after all of the above `oxarium-install domain` gives the server a domain, in place, and then the names
