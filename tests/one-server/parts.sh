@@ -9,7 +9,8 @@
 # - oxa-data (the Data API): the same from the backend's data/Dockerfile, when its dry run has it;
 # - postgres: node's images/postgres at the node dry run's commit;
 # - builder and static (builds from Git): the node's dry run keeps the two images themselves, since 0.2. Here the builder
-#   also learns that this registry speaks plain HTTP.
+#   also learns that this registry speaks plain HTTP;
+# - sandbox, what a sandbox has when nobody names an image for it: the same, since 0.3.
 # They go to a registry on the runner's loopback, which the machine reaches as 10.0.2.2:5000.
 # A router or an `oxa` that keeps the release it had (a line of release/components/RELEASE_VERSION, by which the release
 # workflow takes it) is that published one, the routers by their own digest from GHCR: the server gets what people get, and an
@@ -177,6 +178,10 @@ if [ -f parts/node/oxarium-builder/image.tar ]; then
   docker build -q -t one-server/builder - >/dev/null <<<'FROM oxarium-builder:1
 ENV OXARIUM_BUILD_HTTP_REGISTRIES=10.0.2.2:5000'
 fi
+if [ -f parts/node/oxarium-sandbox/image.tar ]; then
+  docker load -q -i parts/node/oxarium-sandbox/image.tar
+  docker tag oxarium-sandbox:1 one-server/sandbox
+fi
 git clone -q --filter=blob:none --no-checkout https://github.com/oxarium/node.git images/node-src
 git -C images/node-src checkout -q "$(commit node)"
 docker buildx build -q --platform linux/amd64 --load -t one-server/postgres images/node-src/images/postgres >/dev/null
@@ -199,9 +204,15 @@ if [ -f parts/node/oxarium-builder/image.tar ]; then
   STATIC=$(image static)
   builds=(--builder-image "$BUILDER" --static-image "$STATIC")
 fi
+sandboxes=()
+if [ -f parts/node/oxarium-sandbox/image.tar ]; then
+  SANDBOX=$(image sandbox)
+  sandboxes=(--sandbox-image "$SANDBOX")
+fi
 printf 'router %s\nhttp-router %s\npostgres %s\n' "$ROUTER" "$HTTP_ROUTER" "$POSTGRES" | tee images.txt
 [ "${#data[@]}" -eq 0 ] || echo "oxa-data $DATA" | tee -a images.txt
 [ "${#builds[@]}" -eq 0 ] || printf 'builder %s\nstatic %s\n' "$BUILDER" "$STATIC" | tee -a images.txt
+[ "${#sandboxes[@]}" -eq 0 ] || echo "sandbox $SANDBOX" | tee -a images.txt
 
 # The console, the agent's containerd and the release, packed by the release workflow's own script
 # (release/package.sh): the package, install.sh and SHA256SUMS in dist/, served to the machine as
@@ -217,7 +228,7 @@ mapfile -t found < <(compgen -G 'parts/backend/*/oxa-analytics-*-linux-amd64' ||
   --backend "$(one 'parts/backend/oxarium-backend-linux-amd64/oxarium-backend-*-linux-amd64')" \
   --node "$(one 'parts/node/oxarium-node-linux-amd64/oxarium-node-*-linux-amd64')" \
   --dashboard parts/dashboard/out \
-  --router-image "$ROUTER" --http-router-image "$HTTP_ROUTER" --postgres-image "$POSTGRES" "${data[@]}" "${builds[@]}" \
+  --router-image "$ROUTER" --http-router-image "$HTTP_ROUTER" --postgres-image "$POSTGRES" "${data[@]}" "${builds[@]}" "${sandboxes[@]}" \
   --containerd "$(one 'parts/node/containerd-linux-amd64/containerd')" "${analytics[@]}"
 ls -l dist
 jq . parts.json
