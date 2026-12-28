@@ -68,9 +68,8 @@ def visits(name, root, key=None):
     """What is read at a name, and all names in the certificate shown there, which has to be good for it."""
     trusts = ssl.create_default_context(cafile=root)
     visit = http.client.HTTPSConnection(name, timeout=70)
-    raw = socket.create_connection((drive.EDGE, 443), timeout=20)
-    visit.sock = trusts.wrap_socket(raw, server_hostname=name)
-    raw.settimeout(70)
+    visit.sock = trusts.wrap_socket(socket.create_connection((drive.EDGE, 443), timeout=20), server_hostname=name)
+    visit.sock.settimeout(70)
     names = [value for kind, value in visit.sock.getpeercert()["subjectAltName"] if kind == "DNS"]
     visit.request("GET", "/", headers={"x-oxarium-sandbox-key": key} if key else {})
     answer = visit.getresponse()
