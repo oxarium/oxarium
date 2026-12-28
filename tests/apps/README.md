@@ -71,8 +71,10 @@ its database on the shared Postgres, while the server is nearly full (`backups.p
 - After that the app takes more and more, three times, until the server cannot start one more program. Either the kernel or the
   agent has to end it: it is there again within five minutes (up to twenty in 0.1.0 and 0.1.1), and a second app beside it is
   still the same process. So is everything else that runs there. The table says for how long nobody reached the first one.
-  Then it does so once more, beside a backup of its disk.
-  With `memory` the server does only this, six times and once beside a backup, up to the first time that something is wrong.
+  Then it does so once more, beside a backup of its disk. With `memory` the server does only this, six times and once beside
+  a backup, up to the first time that something is wrong.
+- Last of all, with a database too, a program beside Oxarium takes what the app leaves, also what the server keeps for itself.
+  Nobody is at a limit then. The agent has to see that the server stands still and to end that app, and nobody else.
   The console is asked once a second meanwhile (`/readyz`, which needs its database): the report has the longest time without an answer.
 
 On another one with 2 GB, when it is asked for (`git`), projects come from their Git repositories (`from_git.py`). At first the

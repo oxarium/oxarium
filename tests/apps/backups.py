@@ -50,6 +50,32 @@ MAY_END = (SHORT, f"a backup with {SHORT}", "the backup after that")
 INTERRUPTED = "a backup that is ended in the middle, and the next one"
 # Three times, as the kernel may be quicker than the agent. 0.1.0 and 0.1.1 took up to twenty minutes.
 ALL_TAKEN, TIMES, ONLY_THAT, BACK_S = "an app takes all the memory", 3, 6, 300
+# And what the server keeps for itself is taken by something beside Oxarium: no container is at a limit then.
+THE_REST = f"{ALL_TAKEN} for apps, and a program beside them the rest"
+# Runs on the machine. It takes a little at a time until everybody waits, and again when somebody has given something back.
+# Once there is much again somebody has given way, and it goes, at the latest after so many seconds.
+TAKES_S = 90
+TAKES_THE_REST = '''
+import sys, time
+
+def look():
+    about = {line.split(":")[0]: int(line.split()[1]) >> 10 for line in open("/proc/meminfo")}
+    waited = int(open("/proc/pressure/memory").readline().rsplit("=", 1)[1]) / 1e6
+    return about["MemAvailable"], about["MemAvailable"] - about["SReclaimable"], waited, time.time()
+
+held, before = [], look()
+first, last = before[0], before[3] + int(sys.argv[1])
+while before[3] < last:
+    time.sleep(0.05 if before[1] > 32 else 0.25)
+    now = available, left, waited, at = look()
+    if available > first + 500:
+        break
+    if left > 32:
+        held.append(b"x" * (8 << 20))
+    elif waited - before[2] < (at - before[3]) / 2:
+        held.append(b"x" * (1 << 20))
+    before = now
+'''
 # The first process of every container and service that goes on running, and what a container holds. A backup's come and go
 # (before 0.2.0 they were among the others), and the storage ends by itself while nobody needs it.
 RUNNING = '''
@@ -220,6 +246,20 @@ class App:
                 mib += 8
             time.sleep(5)
         raise RuntimeError("nobody has ended the app within half an hour")
+
+    def gives_way(self):
+        """Holds what it holds until it is ended for a program that takes the rest, and there again."""
+        began, over = self.ask()["began"], time.monotonic() + TAKES_S + 60
+        drive.on_machine("systemd-run", "--quiet", "--collect", "--slice", "user", "--unit", "takes-the-rest",
+                         "python3", "-I", "-B", "-c", TAKES_THE_REST, str(TAKES_S))
+        while True:
+            status, said = apps.Page().open(self.url, timeout=10)
+            if status == 200 and json.loads(said)["began"] != began:
+                return
+            # While it starts again it may wait for minutes.
+            if time.monotonic() > over + (0 if status == 200 else 1800):
+                raise RuntimeError(f"nobody has given way to a program that took the rest of the memory for {TAKES_S} s")
+            time.sleep(1)
 
     def write_some(self):
         """Always the same files."""
@@ -404,7 +444,7 @@ def measure(state_path, out_path, details_path, *more):
 
     neighbour = []
 
-    def all_taken(beside_a_backup=False):
+    def all_taken(beside_a_backup=False, by_a_program_beside_them=False):
         app.holds(holds - 200)
         if not neighbour:
             there = []
@@ -421,7 +461,10 @@ def measure(state_path, out_path, details_path, *more):
         visitor.patience = 5
         # The console says so when its database answers too.
         with Visitor(other.url) as visits, Visitor(f"{drive.CONSOLE}/readyz", 1, "ok") as console:
-            app.take_all(app.ask()["held_mib"] + left_mib() - LEAVES_MIB)
+            if by_a_program_beside_them:
+                app.gives_way()
+            else:
+                app.take_all(app.ask()["held_mib"] + left_mib() - LEAVES_MIB)
             everybody = (visitor, visits, console)
             drive.wait("the app, the one beside it and the console", lambda: all(one.answered() for one in everybody), 1800, 1)
         to, runs = time.time(), running()
@@ -442,6 +485,7 @@ def measure(state_path, out_path, details_path, *more):
     if not more or only_that:
         steps += [(f"{ALL_TAKEN}, {n}", all_taken) for n in range(1, 1 + (ONLY_THAT if only_that else TIMES))]
         steps += [(f"{ALL_TAKEN} beside a backup", lambda: all_taken(beside_a_backup=True))]
+    steps += [(THE_REST, lambda: all_taken(by_a_program_beside_them=True))]
     began, bad = {}, 0
     with Visitor(app.url) as visitor:
         for name, work in steps:
