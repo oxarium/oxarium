@@ -162,6 +162,27 @@ gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f catalogue=<branch 
   -f addons=true -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
 ```
 
+On others, when it is asked for (`sandboxes`, with the memory of each), code that nobody has read runs in sandboxes (`sandboxes.py`): for a
+project whose own code has the SDK (`sandbox-app/`), for somebody with `oxa`, and for an agent with its tools:
+
+- A sandbox knows nothing of its project. The key of the project's code counts once an admin has switched it on, and no longer when it
+  is switched off. A preview's code has a key of its own, sees only what it has made, and takes it along when it goes.
+- The examples of the SDK's guide: files go in and out, a picture is one, something is installed first, a page is written, served and
+  changed over several requests, and a visitor who goes away ends the command. A file of 100 MB goes there and back, and the console
+  takes no more memory for it. A command that says nothing for 75 seconds has its answer.
+- The words for how a command ends are those of the guide: too slow, too much memory, a full disk, no such program.
+- With the internet a sandbox reaches the internet, and nothing of the server, its networks, the project or another sandbox. The list of
+  what it is asked for comes from the server itself: every port that somebody listens on, at every address.
+- `oxa sandbox run` takes a directory in, brings files back and ends with the command's own exit code. An agent sees the picture that
+  came out.
+- What runs in one goes on while the agent and the console start again. After a restart of the machine none is started again, and the next
+  one runs. Nothing of any is left on the machine, in a log or in the console's database.
+
+```sh
+gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f apps=- -f together=false -f sandboxes="2048 4096" -f sdk=<branch> \
+  -f cli_run=… -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
+```
+
 On others, when it is asked for (`hungry`, with the memory of each), two apps take all the memory that they can get (`hungry.py`), while
 somebody uses the console, somebody looks at a third app's page and somebody comes in over SSH, twice a second each:
 
