@@ -364,7 +364,6 @@ def private(state, me, workspace, out_path, projects):
         project = new_project(me, workspace, "Several", projects)
         link = project.link(url=f"{forge.url}/{WHO}/several", auth="token", username=WHO, token=them["token"])
         addons.PASSWORDS.add(link["webhook_secret"])
-        calls("several", {"url": link["git"]["webhook"]["url"], "secret": link["webhook_secret"]})
 
         ended = over(project.begin())
         found = [(one["name"], one["kind"], one["root"]) for one in (ended["choice"] or {"apps": []})["apps"]]
@@ -391,6 +390,8 @@ def private(state, me, workspace, out_path, projects):
         chosen = round(time.monotonic() - began, 1)
         project.deploy(apps=["queue"])
         run(1, "docs", "queue", "web")
+        # Not earlier: Forgejo tells a hook of the push that came a moment before it too.
+        calls("several", {"url": link["git"]["webhook"]["url"], "secret": link["webhook_secret"]})
         began = time.monotonic()
         sha = code.push("What all of them share", **{"packages/words/index.js": lambda text: text.replace("1", "2")})
         apps.deployed(me, project.of(sha)["id"])
