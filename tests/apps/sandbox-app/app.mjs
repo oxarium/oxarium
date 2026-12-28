@@ -313,7 +313,12 @@ createServer(async (request, response) => {
 	let said;
 	try {
 		said = { ok: (await does[what](patient(waits), JSON.parse(body || '{}'))) ?? null };
-	} catch ({ name, code, message, status, errors, retryAfter }) {
+	} catch (error) {
+		// `could not reach …` alone tells nobody why.
+		let why = error;
+		while (why.cause) why = why.cause;
+		const { name, code, status, errors, retryAfter } = error;
+		const message = why === error ? error.message : `${error.message} (${why.message})`;
 		said = { error: { name, code, message, status, errors, retryAfter } };
 	}
 	clearInterval(blanks);
