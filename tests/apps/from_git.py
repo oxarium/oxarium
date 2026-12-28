@@ -379,10 +379,13 @@ def private(state, me, workspace, out_path, projects):
                 said = json.loads(apps.Page().open(services[name]["url"])[1])
                 if said != {"app": name, "version": version}:
                     raise RuntimeError(f"{name} says {said}")
-            if "queue" in names:
-                log = f"/v1/environments/{project.environment}/logs?service_id={services['queue']['service_id']}&limit=100"
-                printed = lambda: any(line["line"] == f"the queue has version {version}" for line in me.call("GET", log)["data"])  # noqa: E731
-                drive.wait("the work of the queue in its log", printed, 60, 1)
+
+        def worked(version):
+            """A line is in the console's logs a minute or two after it was printed."""
+            queue = next(one for one in project.services() if one["service_name"] == "queue")
+            log = f"/v1/environments/{project.environment}/logs?service_id={queue['service_id']}&limit=100"
+            printed = lambda: any(line["line"] == f"the queue has version {version}" for line in me.call("GET", log)["data"])  # noqa: E731
+            drive.wait(f"the work of the queue, version {version}, in its log", printed, 240, 1)
 
         began = time.monotonic()
         project.deploy(apps=["web", "docs"])
@@ -390,13 +393,16 @@ def private(state, me, workspace, out_path, projects):
         chosen = round(time.monotonic() - began, 1)
         project.deploy(apps=["queue"])
         run(1, "docs", "queue", "web")
+        worked(1)
         # Not earlier: Forgejo tells a hook of the push that came a moment before it too.
         calls("several", {"url": link["git"]["webhook"]["url"], "secret": link["webhook_secret"]})
         began = time.monotonic()
         sha = code.push("What all of them share", **{"packages/words/index.js": lambda text: text.replace("1", "2")})
         apps.deployed(me, project.of(sha)["id"])
         run(2, "docs", "queue", "web")
-        return {"two_live_s": chosen, "pushed_live_s": round(time.monotonic() - began, 1)}
+        pushed = round(time.monotonic() - began, 1)
+        worked(2)
+        return {"two_live_s": chosen, "pushed_live_s": pushed}
 
     ok = step("a private repository in the server's own Forgejo", forgejo)
     ok = ok and step("its address and a token: from there to its page, with a disk for its data", first)
