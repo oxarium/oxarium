@@ -29,6 +29,9 @@
 #   tests/apps/apps.sh WORKDIR REPO_ROOT hungry [MIB|own …]
 #                                                   two apps take all the memory that they can get, once for each MIB that is left
 #                                                   to the server, or with the agent's own limit (hungry.py)
+#   tests/apps/apps.sh WORKDIR REPO_ROOT sandboxes  code that nobody has read, run by a project's own code with the SDK, with
+#                                                   `oxa` and by an agent, over a restart of the server too (sandboxes.py). The
+#                                                   SDK is WORKDIR/sdk.tgz, `oxa` is among the parts
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR; for `size` also what vm.sh was started with
 #
 # The machine loads the images from the registries that the compose files name, as any server does. With a
@@ -104,6 +107,18 @@ in_chrome() {
   BROWSER_DIR="$work/browser" node "$here/$1.mjs" state.json apps/results.jsonl "apps/$1"
 }
 
+# A project's own code, built here and loaded by the machine from this run's registry by its digest (as in site.sh).
+own_code() { # FOLDER
+  local name=${1##*/} digest
+  docker build -q -t "127.0.0.1:5000/one-server/$name:run" "$1" >/dev/null
+  docker push -q "127.0.0.1:5000/one-server/$name:run" >/dev/null
+  digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "127.0.0.1:5000/one-server/$name:run" |
+    sed -n "s|^127.0.0.1:5000/one-server/$name@||p")
+  digest=${digest%%$'\n'*}
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for the project's image" >&2; exit 1; }
+  export CLIENT_IMAGE="10.0.2.2:5000/one-server/$name@$digest"
+}
+
 status=0
 if [ "$*" = store ]; then
   in_chrome store || status=1
@@ -113,17 +128,21 @@ elif [ "$*" = together ]; then
   python3 -I -B "$here/apps.py" after state.json apps/results.jsonl || status=1
   python3 -I -B "$here/rests.py" state.json apps/results.jsonl || status=1
 elif [ "$*" = addons ]; then
-  # The project's own code, built here and loaded by the machine from this run's registry by its digest (as in site.sh).
-  docker build -q -t 127.0.0.1:5000/one-server/client:run "$here/client" >/dev/null
-  docker push -q 127.0.0.1:5000/one-server/client:run >/dev/null
-  digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' 127.0.0.1:5000/one-server/client:run |
-    sed -n 's|^127.0.0.1:5000/one-server/client@||p')
-  digest=${digest%%$'\n'*}
-  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for the project's image" >&2; exit 1; }
-  export CLIENT_IMAGE="10.0.2.2:5000/one-server/client@$digest"
+  own_code "$here/client"
   python3 -I -B "$here/addons.py" run state.json apps/results.jsonl || status=1
   restart_machine
   python3 -I -B "$here/addons.py" after state.json apps/results.jsonl || status=1
+elif [ "$*" = sandboxes ]; then
+  cp -R "$here/sandbox-app" sandbox-app
+  cp sdk.tgz ca.pem sandbox-app/
+  own_code "$work/sandbox-app"
+  OXA=$(find "$work/parts/cli" -type f -name 'oxa-*-x86_64-unknown-linux-musl' | head -n 1)
+  [ -n "$OXA" ] || { echo "no oxa in parts/cli" >&2; exit 1; }
+  chmod +x "$OXA"
+  export OXA
+  python3 -I -B "$here/sandboxes.py" run state.json apps/results.jsonl || status=1
+  restart_machine
+  python3 -I -B "$here/sandboxes.py" after state.json apps/results.jsonl || status=1
 elif [ "$*" = git ]; then
   python3 -I -B "$here/from_git.py" run state.json apps/results.jsonl || status=1
   if [ -d notes ]; then

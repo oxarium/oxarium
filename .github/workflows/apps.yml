@@ -61,6 +61,15 @@ on:
       building:
         description: "Also servers with this much memory in MiB, with spaces between them, that build a project from Git beside two apps with visitors. 2048:0:1000 does it once for each: as much of the processors as the console gives a build, and 1000 thousandths of one (empty = none)"
         required: false
+      sandboxes:
+        description: "Also servers with this much memory in MiB, with spaces between them, on which a project's own code, `oxa` and an agent run code in sandboxes"
+        required: false
+      cli_run:
+        description: "For sandboxes: run id of oxarium/cli's release dry run (empty = as for backend)"
+        required: false
+      sdk:
+        description: "For sandboxes: branch, tag or commit of oxarium/sdk (empty = main)"
+        required: false
       hungry:
         description: "Also servers with this much memory in MiB, with spaces between them, on which two apps take all that they can get. 2048:384:own does it once for each: with 384 MiB for the server itself, and with what the agent keeps for it. Each may stand there more than once (empty = none)"
         required: false
@@ -89,7 +98,9 @@ jobs:
           MACHINES: ${{ inputs.machines }}
           HUNGRY: ${{ inputs.hungry }}
           FRAMEWORKS: ${{ inputs.frameworks }}
+          SANDBOXES: ${{ inputs.sandboxes }}
         run: |
+          [[ "$SANDBOXES" =~ ^([0-9]+\ *)*$ ]] || { echo "::error::sandboxes is like 2048 4096"; exit 1; }
           [[ "$CATALOGUE" =~ ^[A-Za-z0-9._/-]*$ ]] || { echo "::error::catalogue is a branch, a tag or a commit"; exit 1; }
           [[ "$APPS" =~ ^(-|[a-z0-9\ -]*)$ ]] || { echo "::error::apps are names of the catalogue"; exit 1; }
           [[ "$MACHINES" =~ ^([1-9]|1[0-6])$ ]] || { echo "::error::machines is a number from 1 to 16"; exit 1; }
@@ -155,6 +166,7 @@ jobs:
           SIZE: ${{ inputs.size }}
           BUILDING: ${{ inputs.building }}
           HUNGRY: ${{ inputs.hungry }}
+          SANDBOXES: ${{ inputs.sandboxes }}
         run: |
           from=published
           if [ -n "$CATALOGUE" ]; then
@@ -169,7 +181,7 @@ jobs:
             FRAMEWORKS+=" 2048:rails-7:rails-notes 4096:rails-notes--own 8192:rust-sqlx:strapi:tls:tls--django"
           fi
           # What people rent for WordPress has 2 GB.
-          jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" --argjson addons "$ADDONS" --argjson git "$GIT" --arg frameworks "$FRAMEWORKS" --argjson size "$SIZE" --arg building "$BUILDING" --arg hungry "$HUNGRY" '.
+          jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" --argjson addons "$ADDONS" --argjson git "$GIT" --arg frameworks "$FRAMEWORKS" --argjson size "$SIZE" --arg building "$BUILDING" --arg hungry "$HUNGRY" --arg sandboxes "$SANDBOXES" '.
             + (if $together then [{name: "together", apps: "together", memory: "2048"}] else [] end)
             + (if $backups == "true" or $backups == "both" then [{name: "backups", apps: "backups", memory: "2048"}] else [] end)
             + (if $backups == "database" or $backups == "both" then [{name: "backups-database", apps: "backups database", memory: "2048"}] else [] end)
@@ -179,6 +191,7 @@ jobs:
             + [$frameworks | splits(" +") | select(. != "") / ":" | {name: "frameworks-\(.[1])", apps: (["frameworks"] + .[1:] | join(" ")), memory: .[0]}]
             + (if $size then [{name: "size", apps: "size", memory: "1024"}] else [] end)
             + [$building | splits(" +") | select(. != "") / ":" | {name: "building-\(.[0])", apps: (["building"] + .[1:] | join(" ")), memory: .[0]}]
+            + [$sandboxes | splits(" +") | select(. != "") | {name: "sandboxes-\(.)", apps: "sandboxes", memory: .}]
             + [$hungry | splits(" +") | select(. != "") / ":" | {name: "hungry-\(.[0])", apps: (["hungry"] + .[1:] | join(" ")), memory: .[0]}]' <<<"$groups" |
             sed 's/^/machines=/' | tee -a "$GITHUB_OUTPUT"
 
@@ -210,7 +223,7 @@ jobs:
 
       - name: Check the inputs and name the work directory
         env:
-          RUNS: ${{ inputs.backend_run }} ${{ inputs.node_run }} ${{ inputs.router_run }} ${{ inputs.http_router_run }} ${{ inputs.dashboard_run }}
+          RUNS: ${{ inputs.backend_run }} ${{ inputs.node_run }} ${{ inputs.router_run }} ${{ inputs.http_router_run }} ${{ inputs.dashboard_run }} ${{ inputs.cli_run }}
         run: |
           for id in $RUNS; do [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::not a run id: $id"; exit 1; }; done
           [[ "$RELEASE_VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)?$ ]] || { echo "::error::release_version is not a version"; exit 1; }
@@ -227,8 +240,24 @@ jobs:
           RUN_ROUTER: ${{ inputs.router_run }}
           RUN_HTTP_ROUTER: ${{ inputs.http_router_run }}
           RUN_DASHBOARD: ${{ inputs.dashboard_run }}
-          RUN_CLI: none
+          RUN_CLI: ${{ matrix.machine.apps != 'sandboxes' && 'none' || inputs.cli_run }}
         run: tests/one-server/parts.sh "$WORK"
+
+      - name: The SDK
+        if: matrix.machine.apps == 'sandboxes'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: oxarium/sdk
+          ref: ${{ inputs.sdk }}
+          path: sdk
+          persist-credentials: false
+      - name: Its package, as npm has it
+        if: matrix.machine.apps == 'sandboxes'
+        working-directory: sdk
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          mv "$(npm pack --silent)" "$WORK/sdk.tgz"
 
       - name: Install Oxarium
         run: tests/one-server/gate.sh "$WORK" "$GITHUB_WORKSPACE"
