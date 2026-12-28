@@ -522,7 +522,13 @@ def measure(state_path, out_path, details_path, *more):
     if stayed != "0":
         parts[-1].setdefault("faults", []).append(f"the services say {stayed or '(no answer)'} times that something old could not be deleted")
     own = [s["groups"]["oxarium-node.service"] for s in samples if "oxarium-node.service" in s["groups"]]
-    most = {f"agent_{of}_mib": round(max(one[name] for one in own) / MIB, 1) for of, name in (("most", "now"), ("names", "names"), ("locked", "locked"))}
+    most = {f"agent_{of}_mib": round(max(one[name] for one in own) / MIB, 1) for of, name in (("most", "now"), ("names", "names"))}
+    # Asked of the process: the pages of its file count for whoever has read that first, which was the installer.
+    process = drive.on_machine("sh", "-c", "cat /proc/$(systemctl show -P MainPID oxarium-node)/smaps_rollup", timeout=60)
+    kept = re.search(r"^Locked:\s+(\d+) kB$", process, re.M)
+    most["agent_locked_mib"] = round(int(kept[1]) / 1024, 1) if kept else 0
+    if not most["agent_locked_mib"]:
+        parts[-1].setdefault("faults", []).append("the agent does not keep its own program in memory")
     with open(details_path, "w") as f:
         json.dump({"parts": parts, "before": samples[0], **most}, f, indent=1)
     with open(out_path, "a") as f:

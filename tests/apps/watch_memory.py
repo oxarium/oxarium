@@ -59,8 +59,6 @@ def sample():
             # What it keeps itself: the kernel can take back the files that were read, and their names.
             "own": int(now) - parts.get("file", 0) + parts.get("shmem", 0) - parts.get("slab_reclaimable", 0),
             "names": parts.get("slab_reclaimable", 0), "ended": table(f"{folder}/memory.events").get("oom_kill", 0),
-            # What stays in memory whatever happens: pages of the program itself, of one that asked for it.
-            "locked": parts.get("unevictable", 0),
             "cpu_us": table(f"{folder}/cpu.stat").get("usage_usec", 0), "stalled": stalled(f"{folder}/memory.pressure"),
             # What the kernel may not take from it, and pages that it has read again.
             "kept": read(f"{folder}/memory.min").strip(), "again": parts.get("workingset_refault_file", 0),
