@@ -302,6 +302,13 @@ await step('a project', async () => {
 		if (!(await press(/^(Create|New) project/))) return deadEnd('the projects page offers no new project') && false;
 	}
 	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Name').waitFor();
+	// A server that builds asks for a repository first. This app comes from a laptop.
+	const laptop = visible(dialog.getByText('Your computer', { exact: true }));
+	if ((await laptop.count()) > 0) {
+		await laptop.click();
+		current.clicks += 1;
+	}
 	await dialog.getByLabel('Name').fill('My app');
 	current.clicks += 1;
 	await press(/^Create project/, dialog);
