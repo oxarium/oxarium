@@ -84,7 +84,7 @@ on:
         type: boolean
         default: false
       trouble:
-        description: "What kind of server it is, as words: address (no domain, the console at its address), nip (a nip.io name of that), nat (it has only a private address behind the public one); and with `real`: dns-late (the names lead nowhere until the install is over), private-net (the provider's private network is where the platform's would be), iptables or nftables (its firewall is that instead of ufw), move (at the end the installed server gets a domain, and goes back)"
+        description: "What kind of server it is, as words: address (no domain, the console at its address), nip (a nip.io name of that), nat (it has only a private address behind the public one); and with `real`: dns-late (the names lead nowhere until the install is over), private-net (the provider's private network is where the platform's would be), iptables or nftables (its firewall is that instead of ufw), sandboxes (ports of sandboxes get their names; 2048 MB), move (at the end the installed server gets a domain, and goes back)"
         required: false
       published:
         description: "With `real` and no run ids: this published version, from GitHub and GHCR as for everybody (e.g. 0.1.0-rc.1). Beside run ids: what this build calls itself (empty = 0.0.0-one-server)"
@@ -148,7 +148,7 @@ jobs:
           RELEASE_VERSION=""
           if [ -n "${RUNS// /}" ]; then RELEASE_VERSION=$PUBLISHED PUBLISHED=""; fi
           [ -z "$PUBLISHED" ] || [ "$REAL" = true ] || { echo "::error::published goes with real, or with run ids"; exit 1; }
-          [[ "$TROUBLE" =~ ^((address|nip|nat|dns-late|private-net|iptables|nftables|move)( |$))*$ ]] || { echo "::error::trouble knows address, nip, nat, dns-late, private-net, iptables, nftables and move"; exit 1; }
+          [[ "$TROUBLE" =~ ^((address|nip|nat|dns-late|private-net|iptables|nftables|sandboxes|move)( |$))*$ ]] || { echo "::error::trouble knows address, nip, nat, dns-late, private-net, iptables, nftables, sandboxes and move"; exit 1; }
           [[ "$LAYER_MB" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "::error::layer_mb is not 1 to 9999"; exit 1; }
           [[ "$PROJECTS" =~ ^([2-9]|[1-9][0-9])?$ ]] || { echo "::error::projects is not 2 to 99"; exit 1; }
           [[ "$DB_CONNECTIONS" =~ ^([2-9]|1[0-4])?$ ]] || { echo "::error::db_connections is not 2 to 14"; exit 1; }
