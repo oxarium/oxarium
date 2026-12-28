@@ -419,15 +419,22 @@ def measure(state_path, out_path, details_path, *more):
             "console": {"unreached_s": console.unreached_s(since, to)}, "others": others,
         }
 
+    def again():
+        app.holds(holds)
+        time.sleep(75)
+
+    def shorter():
+        app.holds(holds)
+        app.holds(holds + max(0, left_for_apps_mib() - LEAVES_APPS_MIB))
+        time.sleep(75)
+
     only_that = more == ("memory",)
     steps = [("nothing is done", quiet)]
     if not only_that:
-        steps += [
-            ("the first backup", first), ("a check beside a backup", beside), ("a night as any other", app.back_up),
-            ("a restore", restore), (SHORT, no_memory), ("a backup with nearly no memory left", app.back_up),
-            ("the backup after that", after), (INTERRUPTED, interrupted),
-        ]
-    if not more or only_that:
+        steps += [("the first backup", first), ("a night as any other", app.back_up), ("a restore", restore)]
+        for n in range(1, 5):
+            steps += [(f"{SHORT} {n}", shorter), (f"a backup with {SHORT} {n}", app.back_up), (f"some memory again {n}", again)]
+    if only_that:
         steps += [(f"{ALL_TAKEN}, {n}", all_taken) for n in range(1, 1 + (ONLY_THAT if only_that else TIMES))]
         steps += [(f"{ALL_TAKEN} beside a backup", lambda: all_taken(beside_a_backup=True))]
     began, bad = {}, 0
