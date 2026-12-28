@@ -147,7 +147,7 @@ const does = {
 			return await does[what](sandboxes, { id, ...more });
 		} catch (error) {
 			const { state, stdout, stderr } = await sandboxes.get(id).command(server);
-			throw new Error(`${error.message}; its server (${state}): ${(stdout + stderr).slice(-600)}`);
+			throw new Error(`${error.message}; its server (${state}): ${(stdout + stderr).slice(-600)}`, { cause: error });
 		}
 	},
 
