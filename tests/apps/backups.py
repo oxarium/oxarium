@@ -133,12 +133,13 @@ class Visitor:
 
     def __init__(self, url, every=0.1, wanted=""):
         self.url, self.every, self.wanted, self.seen, self.over = url, every, wanted, [], threading.Event()
+        self.patience = 30
         self.thread = threading.Thread(target=self.look)
 
     def look(self):
         while not self.over.is_set():
             began = time.time()
-            status, said = apps.Page().open(self.url, timeout=30)
+            status, said = apps.Page().open(self.url, timeout=self.patience)
             self.seen.append((began, time.time() - began, status if self.wanted in said else 0))
             self.over.wait(self.every)
 
@@ -374,10 +375,14 @@ def measure(state_path, out_path, details_path, *more):
         [other] = neighbour
         was, ran, since = other.ask()["began"], running(), time.time()
         hungry = max(ran, key=lambda name: ran[name][1])
+        # What the app was working on when it was ended has no answer for as long as the router waits for one. Whoever sits
+        # there loads the page again.
+        visitor.patience = 5
         # The console says so when its database answers too.
         with Visitor(other.url) as visits, Visitor(f"{drive.CONSOLE}/readyz", 1, "ok") as console:
             app.take_all(app.ask()["held_mib"] + left_mib() - LEAVES_MIB)
-            drive.wait("the app beside it and the console", lambda: visits.answered() and console.answered(), 1800, 1)
+            everybody = (visitor, visits, console)
+            drive.wait("the app, the one beside it and the console", lambda: all(one.answered() for one in everybody), 1800, 1)
         to, runs = time.time(), running()
         others = sorted(name for name, (pid, _) in ran.items() if name != hungry and runs.get(name, (None,))[0] != pid)
         return {
