@@ -40,6 +40,15 @@ FORGES_NAME_SERVER = "10.0.2.3"  # QEMU's, which asks the runner and so knows it
 # As its documentation says: it calls no private address, and trusts no certificate that only its server knows.
 WEBHOOKS = "[webhook]\\nALLOWED_HOST_LIST = private\\nSKIP_TLS_VERIFY = true"
 WHO = "someone"
+# A branch that starts the code in another way, with a worker beside it.
+OF_A_BRANCH = """[services.web]
+kind = "web"
+start = "env APP_URL=as-the-branch-says flask run --host 0.0.0.0 --port $PORT"
+
+[services.clock]
+kind = "worker"
+start = "python -c 'import time; time.sleep(86400)'"
+"""
 
 
 class Forge:
@@ -344,6 +353,28 @@ def private(state, me, workspace, out_path, projects):
         project.keeps("The third version", words, "after it went back to its backup")
         return {"stood_still_ms": made["stood_still_ms"], "back_s": seconds}
 
+    def of_a_branch():
+        """What the `oxarium.toml` of a branch says counts for its preview. Production is built and started as before."""
+        project, code = them["project"], them["code"]
+        with open(os.path.join(code.folder, "oxarium.toml"), "w") as f:
+            f.write(OF_A_BRANCH)
+        code.push("A worker, and another start", "clock", app_py=titled("With a clock"))
+        code.git("reset", "-q", "--hard", "HEAD~1")
+        made = project.deploy(source={"type": "git", "branch": "clock"}, preview={"branch": "clock"})
+        preview = Project(me, project.project, made["environment_id"])
+        its = {service["service_name"]: service["url"] for service in preview.services()}
+        said = json.loads(apps.Page().open(its["web"])[1])
+        if set(its) != {"clock", "web"} or said != {"title": "With a clock", "notes": [], "address": "as-the-branch-says"}:
+            raise RuntimeError(f"the preview runs {sorted(its)}, and its page says {said}")
+        project.keeps("The third version", words, "beside a preview with an oxarium.toml")
+        ids = {id for id, _ in preview.runs()}
+        me.call("DELETE", f"/v1/environments/{preview.environment}")
+        drive.wait("nothing of the preview is left", lambda: not apps.left_over(ids), 2 * apps.GONE_S, 3)
+        pushed = live(project, code, "The fourth version", words)
+        if (runs := [service["service_name"] for service in project.services()]) != ["web"]:
+            raise RuntimeError(f"production runs {runs} after a preview with an oxarium.toml")
+        return pushed
+
     ok = step("a private repository in the server's own Forgejo", forgejo)
     ok = ok and step("its address and a token: from there to its page, with a disk for its data", first)
     ok = ok and step("one address to call: Forgejo has it, and nobody can use it without its secret", hook)
@@ -352,6 +383,7 @@ def private(state, me, workspace, out_path, projects):
         ok &= step("a push that does not start says why, and what was live comes back", unwell)
         ok &= step("a push to another branch starts nothing", another_branch)
         ok &= step("back to a backup of its disk", back)
+        ok &= step("the oxarium.toml of a branch counts for its preview, and not for production", of_a_branch)
     if addons.PASSWORDS:
         ok &= step("neither the token nor the secret is in the server's logs, or open in its database", addons.none_is_kept_open)
     return ok

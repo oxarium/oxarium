@@ -87,6 +87,7 @@ server's names are in no DNS, and its certificate is one that nobody else knows,
 - A push that cannot be built says why, and what is live stays. One that is built and does not start says how it ended, or on which
   port nothing listens, and what was live comes back. A push to another branch starts nothing, and neither does somebody without the
   secret. Neither the token nor the secret stands in a log, or open in the console's database.
+- The `oxarium.toml` of a branch counts for the preview of that branch, and production is built and started as before.
 - The project goes back to a backup of its disk. After a restart of the machine it is there with its data, and the next push is live.
   Nothing is left of it once it is deleted.
 
