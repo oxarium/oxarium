@@ -44,7 +44,7 @@ measured() { # what runs
   run measure state.json next/rounds.jsonl "$1" "${QUIET_SECONDS:-240}" || result "$1: memory and speed are measured, no request is refused" false
 }
 
-no_sandbox() { vm 'grep -qx "populated 0" /sys/fs/cgroup/oxarium/sandboxes/cgroup.events'; }
+no_sandbox() { vm 'sudo grep -qx "populated 0" /sys/fs/cgroup/oxarium/sandboxes/cgroup.events'; } # root's alone
 
 takes_all() { # since when, by the server's clock
   local said
