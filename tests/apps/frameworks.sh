@@ -25,7 +25,7 @@ grep -q "^$until_made" builder/try/app.sh || { echo "builder/try/app.sh is anoth
   sed "/^$until_made/,\$d" builder/try/app.sh
   cat <<'SAID'
 [ ! -d "$made/$name/.git" ] || mv "$made/$name/.git" "$(mktemp -d)"
-jq -n --arg path "$path" --arg text "$text" '{$path, $text, also: $ARGS.positional}' \
+jq -n --arg path "$path" --arg text "$text" --argjson grows "${grows:-0}" '{$path, $text, $grows, also: $ARGS.positional}' \
   --args "${also[@]}" > "$made/$name.json"
 SAID
 } > make.sh

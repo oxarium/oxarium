@@ -7,6 +7,7 @@ this file).
                                                          somebody looks at its page, and a restart. Then it is deleted
 
 PROJECTS is what frameworks.sh has made: NAME is a project's folder, NAME.json says which page it has and what stands there.
+With `grows`, how many MiB it needs in the end: it is ready before it has them.
 env: as apps.py. What a deployment has said that failed goes to frameworks-NAME.log beside OUT.jsonl.
 """
 import json
@@ -111,6 +112,8 @@ def one(me, workspace, forge, token, folder, name, out_path, projects):
         began = time.monotonic()
         made = deploys(project)
         live_s = round(time.monotonic() - began, 1)
+        if its["grows"]:
+            drive.wait(f"{name} with {its['grows']} MiB", lambda: has_mib() == its["grows"], 180)
         shows()
         owners = me.call("POST", f"/v1/databases/{database()['id']}/query", {"sql": OWNERS, "read_only": True})["rows"]
         if [str(owner) for owner, _ in owners] != ["migration"]:

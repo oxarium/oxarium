@@ -165,7 +165,7 @@ jobs:
           groups=$(python3 -I -B tests/apps/apps.py shards "$from/catalog.json" "$MACHINES" "${wanted[@]}")
           if [ "$FRAMEWORKS" = all ]; then
             FRAMEWORKS="2048:laravel-notes:symfony:django-notes:flask-migrate 2048:next-prisma:next-drizzle:tsx-prisma:prisma-dockerfile"
-            FRAMEWORKS+=" 2048:fastapi-tables:sequelize-sync:typeorm-uuid:go-migrate 8192:rust-sqlx:strapi"
+            FRAMEWORKS+=" 2048:fastapi-tables:sequelize-sync:typeorm-uuid:go-migrate:ready-early 8192:rust-sqlx:strapi"
           fi
           # What people rent for WordPress has 2 GB.
           jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" --argjson addons "$ADDONS" --argjson git "$GIT" --arg frameworks "$FRAMEWORKS" --argjson size "$SIZE" --arg building "$BUILDING" --arg hungry "$HUNGRY" '.

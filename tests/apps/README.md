@@ -106,7 +106,8 @@ today: Laravel, Symfony, Django, Flask, Next.js with Prisma and with Drizzle, Fa
   reads from them, and all of them belong to the same owner.
 - A second version is deployed while four people look at that page. Each of their visits has its page.
 - After a restart the page is there again.
-- Nobody sets a size: a version that runs out of memory gets more by itself, and the results say how much its service has then.
+- Nobody sets a size: a version that runs out of memory gets more by itself, and the results say how much its service has then. One of
+  them is ready before it has loaded what it keeps in memory, and gets more while it serves.
 
 ```sh
 gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f apps=- -f together=false -f frameworks=all \
