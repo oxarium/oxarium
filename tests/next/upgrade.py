@@ -82,8 +82,9 @@ def of_the_store(state):
 
 
 def pages(state):
-    """Every page that a visitor looks at. The site's reads its database, and so does Miniflux's."""
-    return [state["app"] + "/"] + ([] if NO_STORE else of_the_store(state))
+    """Every page that a visitor looks at. The site's reads its database, and so do Miniflux's: the first begins a session."""
+    own = [app["url"] for slug, app in state.get("apps", {}).items() if slug == "miniflux"]
+    return [state["app"] + "/"] + ([] if NO_STORE else [urllib.parse.urljoin(url, "/") for url in own] + of_the_store(state))
 
 
 # ---------------------------------------------------------------- a visitor
@@ -160,17 +161,24 @@ def visitor(state_path, out, when):
     over = threading.Event()
     for name in (signal.SIGTERM, signal.SIGINT):
         signal.signal(name, lambda *_: over.set())
-    me = Visitor(pages(load(state_path)))
+    me, router = Visitor(pages(load(state_path))), ROUTERS["oxarium-router"]
+    before = processes()["images"].get(router)
     seen, asked = me.until(over)
+    replaced = processes()["images"].get(router) != before
 
     def judged():
-        wrong = [s for s in seen if s[4]]
+        # "Connections that rest in your app's pool are closed" when the router to the databases is replaced (docs/usage.md).
+        # Miniflux keeps one of them. Its pages ask again on a new one, and its health page, which asks only once, says so.
+        rested = [s for s in seen if s[3].endswith("/healthcheck") and s[4] == "503 Database Connection Error"]
+        said_so = rested if replaced and len(rested) == 1 else []
+        wrong = [s for s in seen if s[4] and s not in said_so]
         took = sorted(s[1] for s in seen)
         longest = max(seen, key=lambda s: s[1])
         facts = {
             "asked": asked, "without_an_answer": asked - len(seen), "errors": len(wrong), "asked_again": me.again,
             "median_ms": round(took[len(took) // 2] * 1000), "longest_s": round(longest[1], 2),
             "longest_at": drive.clock(longest[0]), "over_1_s": sum(t > 1 for t in took), "pages": len(me.urls),
+            "router_to_the_databases_replaced": replaced, "health_page_found_its_connection_closed": len(rested),
         }
         if wrong or asked != len(seen):
             kinds = {}
