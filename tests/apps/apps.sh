@@ -26,6 +26,8 @@
 #   tests/apps/apps.sh WORKDIR REPO_ROOT hungry [MIB|own …]
 #                                                   two apps take all the memory that they can get, once for each MIB that is left
 #                                                   to the server, or with the agent's own limit (hungry.py)
+#   tests/apps/apps.sh WORKDIR REPO_ROOT realtime   the guide's examples of Realtime in pages of Chrome, over a restart of the
+#                                                   server too (realtime.py)
 #   env: DOMAIN, ADMIN_EMAIL, MAIL_DIR; for `size` also what vm.sh was started with
 #
 # The machine loads the images from the registries that the compose files name, as any server does. With a
@@ -93,12 +95,16 @@ other_hardware() { # MIB CPUS [GB]
   "$gate/card.sh" "$work" >/dev/null
 }
 
+# playwright-core: the version of the dashboard's own browser tests; it drives the Chrome that the runner has.
+with_chrome() { # [PACKAGE…]
+  [ -d browser/node_modules/playwright-core ] ||
+    npm install --prefix browser --no-save --no-audit --no-fund --ignore-scripts --loglevel=error playwright-core@1.66.0 "$@" >/dev/null
+  export BROWSER_DIR="$work/browser"
+}
 # Somebody in front of the console: store.mjs or compose.mjs, with a folder for its pictures.
 in_chrome() {
-  # playwright-core: the version of the dashboard's own browser tests; it drives the Chrome that the runner has.
-  [ -d browser/node_modules/playwright-core ] ||
-    npm install --prefix browser --no-save --no-audit --no-fund --ignore-scripts --loglevel=error playwright-core@1.66.0 >/dev/null
-  BROWSER_DIR="$work/browser" node "$here/$1.mjs" state.json apps/results.jsonl "apps/$1"
+  with_chrome
+  node "$here/$1.mjs" state.json apps/results.jsonl "apps/$1"
 }
 
 status=0
@@ -121,6 +127,12 @@ elif [ "$*" = addons ]; then
   python3 -I -B "$here/addons.py" run state.json apps/results.jsonl || status=1
   restart_machine
   python3 -I -B "$here/addons.py" after state.json apps/results.jsonl || status=1
+elif [ "$*" = realtime ]; then
+  # supabase-js: the version of the gate's own test (console.sh).
+  with_chrome @supabase/supabase-js@2.121.0
+  python3 -I -B "$here/realtime.py" run state.json apps/results.jsonl || status=1
+  restart_machine
+  python3 -I -B "$here/realtime.py" after state.json apps/results.jsonl || status=1
 elif [ "$*" = git ]; then
   python3 -I -B "$here/from_git.py" run state.json apps/results.jsonl || status=1
   if [ -d notes ]; then
