@@ -12,6 +12,9 @@
 #                                                   full, or only an app that takes all the memory (backups.py)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT git        projects from their Git repositories: a public one, and a private one in the
 #                                                   server's own Forgejo, over a restart of the server too (from_git.py)
+#   tests/apps/apps.sh WORKDIR REPO_ROOT frameworks NAME…
+#                                                   projects of the usual frameworks with a Postgres of their own, from Git, each of
+#                                                   them alone, one after the other (frameworks.sh makes them, frameworks.py)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT size       the server is started again with 4 GB, and with as little as before once more
 #                                                   (server_size.py)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT building [MILLIS …]
@@ -116,6 +119,10 @@ elif [ "$*" = git ]; then
     restart_machine
     python3 -I -B "$here/from_git.py" after state.json apps/results.jsonl || status=1
   fi
+elif [ "$1" = frameworks ]; then
+  # The samples of the builder that is tested.
+  "$here/frameworks.sh" projects "$(jq -er .node.commit parts.json)" "${@:2}"
+  python3 -I -B "$here/frameworks.py" state.json apps/results.jsonl projects "${@:2}" || status=1
 elif [ "$*" = size ]; then
   python3 -I -B "$here/server_size.py" small state.json apps/results.jsonl || status=1
   if other_hardware 4096 4 "$((${DISK_GB:-20} + 20))"; then

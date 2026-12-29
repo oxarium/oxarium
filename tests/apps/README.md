@@ -98,6 +98,21 @@ gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f apps=- -f together
   -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
 ```
 
+On others, when it is asked for (`frameworks`), projects of the usual frameworks come from their Git repositories, each with a Postgres
+of its own (`frameworks.py`). Each is made anew with its framework's own create command (`frameworks.sh`), so that it is what people have
+today: Laravel, Symfony, Django, Flask, Next.js with Prisma and with Drizzle, FastAPI, Sequelize, TypeORM, Go, Rust and Strapi.
+
+- Its tables are made by a command before the release, or by the app itself at its start, as it is usual there. Its page writes to them and
+  reads from them, and all of them belong to the same owner.
+- A second version is deployed while four people look at that page. Each of their visits has its page.
+- After a restart the page is there again.
+- Nobody sets a size: a version that runs out of memory gets more by itself, and the results say how much its service has then.
+
+```sh
+gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f apps=- -f together=false -f frameworks=all \
+  -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
+```
+
 On another one, when it is asked for (`size`), its owner makes the server larger, and then as small as before, as providers do it: the
 machine is shut down, and started with other hardware (`server_size.py`).
 
