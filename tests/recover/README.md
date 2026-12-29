@@ -41,6 +41,7 @@ answers with its row, without being switched on again.
    `backend.env` and `node.env`, the units, what listens). What the Data API needs is new to a release from before it
    and checked by itself: its image, `DATA_ADDR`, and the two listeners on the overlay address. So are the three
    variables that tell an app its environment's addresses since 0.1.0-rc.4: a project from before gets them.
+   So is the database router's port that has TLS, since 0.3.0: it is on the overlay address, and nowhere else.
    An app that started before 0.2.0 still has the address of the sign-in pages as its issuer: the console shows it as
    behind, and a restart gives it its project's.
 3. The key is read as somebody writes it down, a last backup is made, the machine is killed (no shutdown) and its
