@@ -104,6 +104,8 @@ since=$(vm 'date +%s')
 while_visited rollback vm 'sudo oxarium-install rollback'
 check "the console answers after the way back" healthy
 check "the older agent refuses no settings" takes_all "$since"
+vm "sudo grep -qs addon_of /opt/oxarium/releases/$FROM_VERSION/oxarium-backend" ||
+  check "the installer has said what becomes of the add-ons" grep -q "has no add-ons: the code that uses one (1 here)" next/rollback.log
 py older state.json "$results"
 if $NO_STORE && vm "sudo grep -qs 'has no app store' /opt/oxarium/releases/$version/selfhost/oxarium-install"; then
   check "the installer has said what becomes of the store's apps" grep -q "has no app store: apps from it (2 here)" next/rollback.log
@@ -117,6 +119,7 @@ measured "$FROM_VERSION, with the apps${with:+, again}"
 while_visited forward vm 'sudo oxarium-install rollback'
 NO_STORE=false KNOWN="$new"
 check "the console answers after the way forward" healthy
+py finds state.json "$results"
 py data state.json next/data.json "$results" "after the way forward"
 py open state.json "$results" "after the way forward"
 py work state.json "$results"
