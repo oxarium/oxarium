@@ -44,6 +44,8 @@ measured() { # what runs
   run measure state.json next/rounds.jsonl "$1" "${QUIET_SECONDS:-240}" || result "$1: memory and speed are measured, no request is refused" false
 }
 
+no_sandbox() { vm 'grep -qx "populated 0" /sys/fs/cgroup/oxarium/sandboxes/cgroup.events'; }
+
 takes_all() { # since when, by the server's clock
   local said
   said=$(vm "sudo journalctl --no-pager -o cat -u oxarium-node --since @$1") && [ -n "$said" ] &&
@@ -104,6 +106,8 @@ since=$(vm 'date +%s')
 while_visited rollback vm 'sudo oxarium-install rollback'
 check "the console answers after the way back" healthy
 check "the older agent refuses no settings" takes_all "$since"
+# An agent from before the sandboxes would let them run on, without the rules for their network.
+vm "sudo grep -qs sandbox.command /opt/oxarium/releases/$FROM_VERSION/oxarium-node" || check "no sandbox runs on" no_sandbox
 py older state.json "$results"
 if $NO_STORE && vm "sudo grep -qs 'has no app store' /opt/oxarium/releases/$version/selfhost/oxarium-install"; then
   check "the installer has said what becomes of the store's apps" grep -q "has no app store: apps from it (2 here)" next/rollback.log

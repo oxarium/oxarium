@@ -32,8 +32,8 @@ A published release is installed by the line of its page, with a site that write
 Then two apps from the store, one on the shared Postgres and one with a disk, and a restart. The first release goes further: these
 apps are on the server before the upgrade (after it, if that release has no store), and the visitor asks for their pages too. Then
 `oxarium-install rollback` with the same questions, and the same command once more to come forward, after which both apps are
-installed over themselves. Before the way back the new release makes a project with a database. The older agent may refuse the
-settings of none, and its console deletes both.
+installed over themselves. Before the way back the new release makes a project with a database and a sandbox. The older agent may
+refuse the settings of none, its console deletes the project, and no sandbox runs on under an agent that does not know them.
 Memory at rest and the speed of a page are measured on the same machine before and after each way. More than 3 MiB or 5 % worse
 stands in bold; it makes nothing red.
 
