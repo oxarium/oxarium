@@ -166,7 +166,7 @@ jobs:
           if [ "$FRAMEWORKS" = all ]; then
             FRAMEWORKS="2048:laravel-notes:symfony:django-notes:flask-migrate 2048:next-prisma:next-drizzle:tsx-prisma:prisma-dockerfile"
             FRAMEWORKS+=" 2048:fastapi-tables:sequelize-sync:typeorm-uuid:go-migrate:ready-early"
-            FRAMEWORKS+=" 2048:rails-7:rails-notes:rails-notes--own 8192:rust-sqlx:strapi:tls:tls--django"
+            FRAMEWORKS+=" 2048:rails-7:rails-notes 4096:rails-notes--own 8192:rust-sqlx:strapi:tls:tls--django"
           fi
           # What people rent for WordPress has 2 GB.
           jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" --argjson addons "$ADDONS" --argjson git "$GIT" --arg frameworks "$FRAMEWORKS" --argjson size "$SIZE" --arg building "$BUILDING" --arg hungry "$HUNGRY" '.
