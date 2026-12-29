@@ -216,4 +216,22 @@ gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f apps=- -f together
   -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
 ```
 
+On others, when it is asked for (`realtime`, with the memory of each), an app's pages hear of things the moment they happen
+(`realtime.py`). Three people are signed in to it, each in a browser of their own (`realtime.mjs`), with `supabase-js`:
+
+- The examples of the guide (`docs/realtime.md`) run as they stand there: who types and who is there, rows only for who may read
+  them, private channels, messages from the database, and one from a server.
+- Private channels only: the public ones end and are refused, and the others go on.
+- The agent and the console start again while two people talk, and nothing gets lost. The service itself is ended, and the pages are
+  back by themselves.
+- The database does not sleep while somebody is in a channel. It does after the last one has left, and the next one wakes it.
+- 300 pages are open and quiet. The table says what each costs, how long a message and a row take to all of them, and how long the
+  Data API's answers take beside them.
+- After a restart of the machine rows and messages are told again.
+
+```sh
+gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f apps=- -f together=false -f realtime="1024 2048" \
+  -f backend_run=… -f node_run=… -f router_run=… -f http_router_run=… -f dashboard_run=…
+```
+
 The last job puts all machines into one table. A failed app fails the run, and its machine keeps what the services wrote.

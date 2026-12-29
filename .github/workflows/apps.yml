@@ -73,6 +73,9 @@ on:
       hungry:
         description: "Also servers with this much memory in MiB, with spaces between them, on which two apps take all that they can get. 2048:384:own does it once for each: with 384 MiB for the server itself, and with what the agent keeps for it. Each may stand there more than once (empty = none)"
         required: false
+      realtime:
+        description: "Also servers with this much memory in MiB, with spaces between them, on which the pages of an app use Realtime (empty = none)"
+        required: false
 
 permissions:
   contents: read
@@ -99,8 +102,10 @@ jobs:
           HUNGRY: ${{ inputs.hungry }}
           FRAMEWORKS: ${{ inputs.frameworks }}
           SANDBOXES: ${{ inputs.sandboxes }}
+          REALTIME: ${{ inputs.realtime }}
         run: |
           [[ "$SANDBOXES" =~ ^([0-9]+\ *)*$ ]] || { echo "::error::sandboxes is like 2048 4096"; exit 1; }
+          [[ "$REALTIME" =~ ^([0-9]+\ *)*$ ]] || { echo "::error::realtime is like 1024 2048"; exit 1; }
           [[ "$CATALOGUE" =~ ^[A-Za-z0-9._/-]*$ ]] || { echo "::error::catalogue is a branch, a tag or a commit"; exit 1; }
           [[ "$APPS" =~ ^(-|[a-z0-9\ -]*)$ ]] || { echo "::error::apps are names of the catalogue"; exit 1; }
           [[ "$MACHINES" =~ ^([1-9]|1[0-6])$ ]] || { echo "::error::machines is a number from 1 to 16"; exit 1; }
@@ -167,6 +172,7 @@ jobs:
           BUILDING: ${{ inputs.building }}
           HUNGRY: ${{ inputs.hungry }}
           SANDBOXES: ${{ inputs.sandboxes }}
+          REALTIME: ${{ inputs.realtime }}
         run: |
           from=published
           if [ -n "$CATALOGUE" ]; then
@@ -181,7 +187,7 @@ jobs:
             FRAMEWORKS+=" 2048:rails-7:rails-notes 4096:rails-notes--own 8192:rust-sqlx:strapi:tls:tls--django"
           fi
           # What people rent for WordPress has 2 GB.
-          jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" --argjson addons "$ADDONS" --argjson git "$GIT" --arg frameworks "$FRAMEWORKS" --argjson size "$SIZE" --arg building "$BUILDING" --arg hungry "$HUNGRY" --arg sandboxes "$SANDBOXES" '.
+          jq -c --argjson together "$TOGETHER" --arg backups "$BACKUPS" --argjson addons "$ADDONS" --argjson git "$GIT" --arg frameworks "$FRAMEWORKS" --argjson size "$SIZE" --arg building "$BUILDING" --arg hungry "$HUNGRY" --arg sandboxes "$SANDBOXES" --arg realtime "$REALTIME" '.
             + (if $together then [{name: "together", apps: "together", memory: "2048"}] else [] end)
             + (if $backups == "true" or $backups == "both" then [{name: "backups", apps: "backups", memory: "2048"}] else [] end)
             + (if $backups == "database" or $backups == "both" then [{name: "backups-database", apps: "backups database", memory: "2048"}] else [] end)
@@ -192,6 +198,7 @@ jobs:
             + (if $size then [{name: "size", apps: "size", memory: "1024"}] else [] end)
             + [$building | splits(" +") | select(. != "") / ":" | {name: "building-\(.[0])", apps: (["building"] + .[1:] | join(" ")), memory: .[0]}]
             + [$sandboxes | splits(" +") | select(. != "") | {name: "sandboxes-\(.)", apps: "sandboxes", memory: .}]
+            + [$realtime | splits(" +") | select(. != "") | {name: "realtime-\(.)", apps: "realtime", memory: .}]
             + [$hungry | splits(" +") | select(. != "") / ":" | {name: "hungry-\(.[0])", apps: (["hungry"] + .[1:] | join(" ")), memory: .[0]}]' <<<"$groups" |
             sed 's/^/machines=/' | tee -a "$GITHUB_OUTPUT"
 
