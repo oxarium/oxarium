@@ -13,7 +13,7 @@
     upgrade.py apps STATE.json OUT.jsonl                two apps of the store, and a mark on the disk of the one and in the
                                                         database of the other
     upgrade.py open STATE.json OUT.jsonl WHEN           every page once, and the marks
-    upgrade.py newer STATE.json OUT.jsonl               the release that runs makes a project with a database
+    upgrade.py newer STATE.json OUT.jsonl               the release that runs makes a project with a database and a sandbox
     upgrade.py older STATE.json OUT.jsonl               the one before it still has that database, and deletes both
     upgrade.py work STATE.json OUT.jsonl                the apps are installed over themselves, and the marks are still there
     upgrade.py pages OUT.jsonl WALK.json [BEFORE.json]  what a walk through the console met (pages.mjs)
@@ -439,9 +439,11 @@ def newer(state_path, out):
         database = drive.wait("the database", lambda: (found := me.call("GET", path))["status"] == "ready" and found, 600)
         state["later"] = {"project": project, "path": path, "database": database["id"], "ref": database["ref"]}
         save(state, state_path)
+        sandbox = me.call("POST", f"/v1/environments/{environment}/sandboxes", {"memory_mb": 128})["id"]
+        drive.wait("a sandbox", lambda: me.call("GET", f"/v1/sandboxes/{sandbox}")["state"] == "running", 300)
         return {}
 
-    return step(out, "the new release makes a database", look)
+    return step(out, "the new release makes a database and a sandbox", look)
 
 
 def older(state_path, out):
