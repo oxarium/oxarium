@@ -475,16 +475,26 @@ def newer(state_path, out):
         apps.deployed(me, addon["latest_deployment"]["id"])
         me.call("POST", f"/v1/environments/{state['environment']}/restart", {})
         drive.wait("the site's code with its Redis", lambda: reaches_redis(me, state), 300, 2)
+        # The older console has no name for what this agent asks for.
+        me.call("PATCH", f"/v1/projects/{state['project']}/deploy-settings", {"production_deploys": "approval"})
+        agent = {"name": "an agent", "scopes": ["deployments:read", "deployments:write"], "expires_in_days": 1}
+        token = me.call("POST", f"/v1/workspaces/{state['workspace']}/tokens", agent)["token"]
+        asked = drive.Client(token=token).call("POST", f"/v1/environments/{state['environment']}/addons", {"slug": "valkey"})
+        if asked.get("action") != "addon.add":
+            raise RuntimeError(f"nobody is asked: {asked}")
+        me.call("PATCH", f"/v1/projects/{state['project']}/deploy-settings", {"production_deploys": "auto"})
         return {}
 
     return step(out, "the new release makes a database and a sandbox", look) & step(out, "and adds Redis to the site", add)
 
 
 def older(state_path, out):
-    later = load(state_path)["later"]
+    state = load(state_path)
+    later = state["later"]
 
     def look():
-        me = apps.owner(load(state_path))  # who deletes has signed in just now
+        me = apps.owner(state)  # who deletes has signed in just now
+        me.call("GET", f"/v1/workspaces/{state['workspace']}/approvals")
         status = me.call("GET", later["path"])["status"]
         if status not in ("ready", "sleeping"):
             raise RuntimeError(f"it is {status}")
@@ -493,7 +503,7 @@ def older(state_path, out):
         me.call("DELETE", f"/v1/projects/{later['project']['id']}", {"confirm_name": later["project"]["name"]})
         return {"was": status}
 
-    return step(out, "the older release has the newer one's database, and deletes it", look)
+    return step(out, "the older release has the newer one's database, and deletes it; its approvals open", look)
 
 
 def gone(me, path):
