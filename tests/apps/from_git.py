@@ -3,7 +3,8 @@
 builds what is there, and a push does it again. The part `git` of apps.sh (README.md beside this file).
 
     from_git.py run STATE.json OUT.jsonl      a public repository; then a private one in the server's own Forgejo, from the store:
-                                              linked with a token, pushed to, and taken back to a backup of its disk
+                                              linked with a token, pushed to, and taken back to a backup of its disk;
+                                              and one of three apps, of which two are chosen
     from_git.py after STATE.json OUT.jsonl    after a restart of the machine: the project is there with its data, and a push is live.
                                               Then it is deleted, and nothing of it is left
 
@@ -76,6 +77,25 @@ class Forge:
             raise RuntimeError(f"Forgejo answers {path} with {status} {said[:300]}")
         return json.loads(said)
 
+    def repository(self, name, folder):
+        """A private one for the project in this folder, which nobody has pushed yet."""
+        self.call("/user/repos", {"name": name, "private": True, "default_branch": "main"})
+        code = Code(folder, self)
+        code.git("init", "-q", "-b", "main")
+        code.git("remote", "add", "origin", f"{self.url}/{WHO}/{name}.git")
+        return code
+
+    def token(self):
+        """One that may read its repositories and nothing else."""
+        made = self.call(f"/users/{WHO}/tokens", {"name": "Oxarium", "scopes": ["read:repository"]})["sha1"]
+        addons.PASSWORDS.add(made)
+        return made
+
+    def calls(self, name, hook):
+        """What its owner pastes into the settings of a repository: the address that every push is told to."""
+        config = {"url": hook["url"], "content_type": "json", "secret": hook["secret"]}
+        self.call(f"/repos/{WHO}/{name}/hooks", {"type": "forgejo", "active": True, "events": ["push"], "config": config})
+
 
 class Code:
     """The project's folder, where its owner writes. It is pushed to `forge`."""
@@ -120,8 +140,17 @@ class Project(addons.Shop):
     def linked(self):
         return self.me.call("GET", f"/v1/projects/{self.project['id']}/repository")
 
+    def link_own(self, forge, name, token):
+        """The private one in the server's own Forgejo. What it wants to be told of a push, and with which secret."""
+        link = self.link(url=f"{forge.url}/{WHO}/{name}", auth="token", username=WHO, token=token)
+        addons.PASSWORDS.add(link["webhook_secret"])
+        return {"url": link["git"]["webhook"]["url"], "secret": link["webhook_secret"]}
+
+    def begin(self, **more):
+        return self.me.call("POST", f"/v1/environments/{self.environment}/deployments", {"source": {"type": "git"}, **more})
+
     def deploy(self, **more):
-        made = self.me.call("POST", f"/v1/environments/{self.environment}/deployments", {"source": {"type": "git"}, **more})
+        made = self.begin(**more)
         apps.deployed(self.me, made["id"])
         return self.me.call("GET", f"/v1/deployments/{made['id']}")
 
@@ -156,6 +185,15 @@ class Project(addons.Shop):
         status, said = apps.Page().open(self.url(), {"text": word})
         if status != 200:
             raise RuntimeError(f"it takes no word: {status} {said[:300]}")
+
+
+def over(me, deployment, seconds=600):
+    """The deployment once it has ended, whichever way."""
+    def there():
+        now = me.call("GET", f"/v1/deployments/{deployment['id']}")
+        return now["status"] in ("failed", "ready") and now
+
+    return drive.wait("its end", there, seconds, 1)
 
 
 def new_project(me, workspace, name, projects):
@@ -198,6 +236,27 @@ def names_lead_here(*names):
     subprocess.run(["sudo", "tee", "-a", "/etc/hosts"], input=lines, text=True, check=True, stdout=subprocess.DEVNULL)
 
 
+def own_forgejo(me, workspace, projects, password):
+    """The server's own, from the store, with its one person. Its page, and how long it took."""
+    # Its containers ask the name server that is in the settings when they start.
+    drive.on_machine("sh", "-c", f"echo OXARIUM_NODE_INSTANCE_DNS={FORGES_NAME_SERVER} >> /etc/oxarium/node.env && systemctl restart oxarium-node")
+    apps.catalogue_is_there(me)
+    seen = apps.install(me, workspace, {"slug": "forgejo"}, "Forgejo", projects)
+    forge = Forge(apps.address(me, projects[-1]), password)
+    forge.register()
+    return forge, {name: seen[name] for name in ("ready_s", "open_s")}
+
+
+def may_call(me, forge, project, hook):
+    """Forgejo may call the server that it runs on: its owner has given the names to a DNS, and has written it down in Forgejo's settings."""
+    names_lead_here(urllib.parse.urlsplit(hook["url"]).hostname, forge.host)
+    its = addons.Shop(me, project)
+    service = next(s["service_id"] for s in its.services() if s["service_name"] == "forgejo")
+    its.run(f"printf '\\n{WEBHOOKS}\\n' >> /data/gitea/conf/app.ini", service)
+    its.restart()
+    apps.answers(forge.url)
+
+
 def run(state_path, out_path):
     state = json.load(open(state_path))
     me, workspace, projects, began = apps.owner(state), state["workspace"], [], time.time()
@@ -225,30 +284,19 @@ def private(state, me, workspace, out_path, projects):
         return apps.step(out_path, what, fn)
 
     def forgejo():
-        # Its containers ask the name server that is in the settings when they start.
-        drive.on_machine("sh", "-c", f"echo OXARIUM_NODE_INSTANCE_DNS={FORGES_NAME_SERVER} >> /etc/oxarium/node.env && systemctl restart oxarium-node")
-        apps.catalogue_is_there(me)
-        seen = apps.install(me, workspace, {"slug": "forgejo"}, "Forgejo", projects)
-        kept["forge"], kept["forge_project"] = apps.address(me, projects[-1]), projects[-1]
-        them["forge"] = forge = Forge(kept["forge"], kept["password"])
-        forge.register()
-        forge.call("/user/repos", {"name": "notes", "private": True, "default_branch": "main"})
+        them["forge"], took = own_forgejo(me, workspace, projects, kept["password"])
+        kept["forge"], kept["forge_project"] = them["forge"].url, projects[-1]
         shutil.copytree(os.path.join(HERE, "notes"), kept["folder"])
-        them["code"] = code = Code(kept["folder"], forge)
-        code.git("init", "-q", "-b", "main")
-        code.git("remote", "add", "origin", f"{forge.url}/{WHO}/notes.git")
-        them["first"] = code.push("Some words in a file")
-        return {name: seen[name] for name in ("ready_s", "open_s")}
+        them["code"] = them["forge"].repository("notes", kept["folder"])
+        them["first"] = them["code"].push("Some words in a file")
+        them["token"] = them["forge"].token()
+        return took
 
     def first():
-        forge, began = them["forge"], time.monotonic()
-        token = forge.call(f"/users/{WHO}/tokens", {"name": "Oxarium", "scopes": ["read:repository"]})["sha1"]
-        addons.PASSWORDS.add(token)
+        began = time.monotonic()
         them["project"] = project = new_project(me, workspace, "Notes", projects)
         kept["project"] = project.project
-        link = project.link(url=f"{forge.url}/{WHO}/notes", auth="token", username=WHO, token=token)
-        them["hook"] = {"url": link["git"]["webhook"]["url"], "secret": link["webhook_secret"]}
-        addons.PASSWORDS.add(link["webhook_secret"])
+        them["hook"] = project.link_own(them["forge"], "notes", them["token"])
         made = project.deploy()
         project.keeps("The first version", [], "at first")
         seconds = round(time.monotonic() - began, 1)
@@ -256,6 +304,8 @@ def private(state, me, workspace, out_path, projects):
             raise RuntimeError(f"it has deployed {made['git']}, and not {them['first']}")
         if (branch := project.linked()["production_branch"]) != "main":
             raise RuntimeError(f"it calls the repository's own branch {branch}")
+        if made["choice"] or made["source"].get("compose_file"):
+            raise RuntimeError(f"there is one app in it, and a file for developing that nobody asked for: {made['choice']} {made['source']}")
         disks = [(one["service_name"], one["path"], one["made"]) for one in made["needs"]["disks"]]
         if disks != [("web", "/data", True)]:
             raise RuntimeError(f"its data lies in a file, and it has made these disks: {made['needs']['disks']}")
@@ -266,15 +316,8 @@ def private(state, me, workspace, out_path, projects):
 
     def hook():
         """What its owner pastes into Forgejo, once."""
-        forge = them["forge"]
-        names_lead_here(urllib.parse.urlsplit(them["hook"]["url"]).hostname, forge.host)
-        its = addons.Shop(me, kept["forge_project"])
-        service = next(s["service_id"] for s in its.services() if s["service_name"] == "forgejo")
-        its.run(f"printf '\\n{WEBHOOKS}\\n' >> /data/gitea/conf/app.ini", service)
-        its.restart()
-        apps.answers(forge.url)
-        config = {"url": them["hook"]["url"], "content_type": "json", "secret": them["hook"]["secret"]}
-        forge.call(f"/repos/{WHO}/notes/hooks", {"type": "forgejo", "active": True, "events": ["push"], "config": config})
+        may_call(me, them["forge"], kept["forge_project"], them["hook"])
+        them["forge"].calls("notes", them["hook"])
         status, _ = apps.Page().open(them["hook"]["url"], b'{"ref": "refs/heads/main"}', Content_Type="application/json")
         if status != 401:
             raise RuntimeError(f"somebody without the secret gets {status}")
@@ -282,17 +325,10 @@ def private(state, me, workspace, out_path, projects):
     def pushed():
         return live(them["project"], them["code"], "The second version", words)
 
-    def over(deployment):
-        def there():
-            now = me.call("GET", f"/v1/deployments/{deployment['id']}")
-            return now["status"] in ("failed", "ready") and now
-
-        return drive.wait("its end", there, 600, 1)
-
     def broken():
         project, code, before = them["project"], them["code"], them["project"].runs()
         sha = code.push("A package that nobody has", requirements_txt=lambda text: text + "no-such-package-of-oxarium==1\n")
-        ended = over(project.of(sha))
+        ended = over(me, project.of(sha))
         project.keeps("The second version", words, "after a push that cannot be built")
         again = project.runs() != before
         # What comes after this goes on from here, whatever was wrong until now.
@@ -318,7 +354,7 @@ def private(state, me, workspace, out_path, projects):
         ):
             with open(file, "w") as f:
                 f.write(f"web: {start}\n")
-            ended = over(project.of(code.push(message)))
+            ended = over(me, project.of(code.push(message)))
             said.append(f"{ended['status']}: {ended['status_message']} {ended['status_detail']}")
             if (ended["status"], ended["status_message"]) != ("failed", "unhealthy") or why not in said[-1]:
                 raise RuntimeError(f"{message}: it is {said[-1]}")
@@ -381,6 +417,71 @@ def private(state, me, workspace, out_path, projects):
             raise RuntimeError(f"production runs {runs} after a preview with an oxarium.toml")
         return pushed
 
+    def several():
+        """Nothing in the repository says which of its apps run: two are chosen, the third follows, and a push builds all of them."""
+        forge, folder = them["forge"], kept["folder"] + "-several"
+        apps.remove(me, projects[0])  # the public one has done its part, and these need its room
+        shutil.copytree(os.path.join(HERE, "several"), folder)
+        code = forge.repository("several", folder)
+        code.push("Three apps")
+        project = new_project(me, workspace, "Several", projects)
+        tells = project.link_own(forge, "several", them["token"])
+
+        ended = over(me, project.begin())
+        found = [(one["name"], one["kind"], one["root"]) for one in (ended["choice"] or {"apps": []})["apps"]]
+        if found != [("docs", "web", "apps/docs"), ("queue", "worker", "apps/queue"), ("web", "web", "apps/web")]:
+            raise RuntimeError(f"it is {ended['status']}: {ended['status_detail']}, and there is to choose from {found}")
+
+        def run(version, *names):
+            services = {one["service_name"]: one for one in project.services()}
+            if sorted(services) != sorted(names):
+                raise RuntimeError(f"its services are {sorted(services)}, and not {sorted(names)}")
+            for name in ("docs", "web"):
+                apps.answers(services[name]["url"])
+                said = json.loads(apps.Page().open(services[name]["url"])[1])
+                if said != {"app": name, "version": version}:
+                    raise RuntimeError(f"{name} says {said}")
+
+        def worked(version):
+            """A line is in the console's logs a minute or two after it was printed."""
+            queue = next(one for one in project.services() if one["service_name"] == "queue")
+            log = f"/v1/environments/{project.environment}/logs?service_id={queue['service_id']}&limit=100"
+            printed = lambda: any(line["line"] == f"the queue has version {version}" for line in me.call("GET", log)["data"])  # noqa: E731
+            drive.wait(f"the work of the queue, version {version}, in its log", printed, 240, 1)
+
+        began = time.monotonic()
+        project.deploy(apps=["web", "docs"])
+        run(1, "docs", "web")
+        chosen = round(time.monotonic() - began, 1)
+        project.deploy(apps=["queue"])
+        run(1, "docs", "queue", "web")
+        worked(1)
+        # Not earlier: Forgejo tells a hook of the push that came a moment before it too.
+        forge.calls("several", tells)
+        began = time.monotonic()
+        sha = code.push("What all of them share", **{"packages/words/index.js": lambda text: text.replace("1", "2")})
+        apps.deployed(me, project.of(sha)["id"])
+        run(2, "docs", "queue", "web")
+        pushed = round(time.monotonic() - began, 1)
+        worked(2)
+
+        # One of them is not wanted any more. It runs, and one step takes it away.
+        docs = next(one for one in project.services() if one["service_name"] == "docs")
+        ran = {instance["id"] for instance in docs["instances"]}
+        if not ran or not apps.left_over(ran):
+            raise RuntimeError(f"docs has the containers {sorted(ran)}, and nothing of them is on the machine")
+        asked = {"confirm_name": "docs", "everywhere": True}
+        apps.confirmed(me, lambda: me.call("DELETE", f"/v1/services/{docs['service_id']}", asked))
+        drive.wait("the address of what was deleted leads nowhere", lambda: apps.Page().open(docs["url"])[0] == 404, 30, 0.5)
+        drive.wait("nothing of what was deleted is left", lambda: not apps.left_over(ran), 2 * apps.GONE_S, 3)
+        sha = code.push("Without the documents", **{"packages/words/index.js": lambda text: text.replace("2", "3")})
+        apps.deployed(me, project.of(sha)["id"])
+        services = {one["service_name"]: one for one in project.services()}
+        said = json.loads(apps.Page().open(services["web"]["url"])[1])
+        if sorted(services) != ["queue", "web"] or said != {"app": "web", "version": 3}:
+            raise RuntimeError(f"after docs was deleted, {sorted(services)} run, and web says {said}")
+        return {"two_live_s": chosen, "pushed_live_s": pushed}
+
     ok = step("a private repository in the server's own Forgejo", forgejo)
     ok = ok and step("its address and a token: from there to its page, with a disk for its data", first)
     ok = ok and step("one address to call: Forgejo has it, and nobody can use it without its secret", hook)
@@ -390,6 +491,7 @@ def private(state, me, workspace, out_path, projects):
         ok &= step("a push to another branch starts nothing", another_branch)
         ok &= step("back to a backup of its disk", back)
         ok &= step("the oxarium.toml of a branch counts for its preview, and not for production", of_a_branch)
+        ok &= step("three apps in one repository: two are chosen, the third follows, a push builds them all, and one goes again", several)
     if addons.PASSWORDS:
         ok &= step("neither the token nor the secret is in the server's logs, or open in its database", addons.none_is_kept_open)
     return ok

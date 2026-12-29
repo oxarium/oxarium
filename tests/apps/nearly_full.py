@@ -18,6 +18,7 @@ import time
 FILES, DIRECTORIES, SIZES = 200_000, 2_000, (200, 1_000, 6_000, 35_000)
 MIB = 1 << 20
 held, state = [], {"began": time.time(), "to_write": FILES, "held_mib": 0, "digest": None}
+orders, holding = [], threading.Lock()
 
 
 def path(n):
@@ -56,13 +57,19 @@ def keep_busy():
 
 
 def hold(mib):
-    """Every page of it has something in it. Not all at once: an app does not take a gigabyte within a second either."""
-    del held[mib:]
-    while len(held) < mib:
-        held.append(bytearray(os.urandom(4096)) * 256)
+    """Every page of it has something in it. Not all at once: an app does not take a gigabyte within a second either.
+    The newest order counts: one that has waited at the router for the app's start may still be at work when the next comes."""
+    orders.append(mib)
+    mine = len(orders)
+    with holding:
+        if mine < len(orders):
+            return
+        del held[mib:]
+        while len(held) < mib and mine == len(orders):
+            held.append(bytearray(os.urandom(4096)) * 256)
+            state["held_mib"] = len(held)
+            time.sleep(0.005)
         state["held_mib"] = len(held)
-        time.sleep(0.005)
-    state["held_mib"] = len(held)
 
 
 def digest():

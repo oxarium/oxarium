@@ -15,6 +15,12 @@
 #   tests/apps/apps.sh WORKDIR REPO_ROOT frameworks NAME…
 #                                                   projects of the usual frameworks with a Postgres of their own, from Git, each of
 #                                                   them alone, one after the other (frameworks.sh makes them, frameworks.py)
+#   tests/apps/apps.sh WORKDIR REPO_ROOT git compose
+#                                                   a repository whose compose file builds its services: the voting app in Chrome
+#                                                   (compose.mjs), and one whose build needs more memory than it gets at first
+#   tests/apps/apps.sh WORKDIR REPO_ROOT git template
+#                                                   the same with questions, tables and a restart: FastAPI's template
+#                                                   (from_compose.py)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT size       the server is started again with 4 GB, and with as little as before once more
 #                                                   (server_size.py)
 #   tests/apps/apps.sh WORKDIR REPO_ROOT building [MILLIS …]
@@ -90,12 +96,17 @@ other_hardware() { # MIB CPUS [GB]
   "$gate/card.sh" "$work" >/dev/null
 }
 
-status=0
-if [ "$*" = store ]; then
+# Somebody in front of the console: store.mjs or compose.mjs, with a folder for its pictures.
+in_chrome() {
   # playwright-core: the version of the dashboard's own browser tests; it drives the Chrome that the runner has.
   [ -d browser/node_modules/playwright-core ] ||
     npm install --prefix browser --no-save --no-audit --no-fund --ignore-scripts --loglevel=error playwright-core@1.66.0 >/dev/null
-  BROWSER_DIR="$work/browser" node "$here/store.mjs" state.json apps/results.jsonl apps/store || status=1
+  BROWSER_DIR="$work/browser" node "$here/$1.mjs" state.json apps/results.jsonl "apps/$1"
+}
+
+status=0
+if [ "$*" = store ]; then
+  in_chrome store || status=1
 elif [ "$*" = together ]; then
   python3 -I -B "$here/apps.py" together state.json apps/results.jsonl || status=1
   restart_machine
@@ -123,6 +134,15 @@ elif [ "$1" = frameworks ]; then
   # The samples of the builder that is tested.
   "$here/frameworks.sh" projects "$(jq -er .node.commit parts.json)" "${@:2}"
   python3 -I -B "$here/frameworks.py" state.json apps/results.jsonl projects "${@:2}" || status=1
+elif [ "$*" = "git compose" ]; then
+  in_chrome compose || status=1
+  python3 -I -B "$here/from_compose.py" small state.json apps/results.jsonl || status=1
+elif [ "$*" = "git template" ]; then
+  python3 -I -B "$here/from_compose.py" run state.json apps/results.jsonl || status=1
+  if [ -d template ]; then
+    restart_machine
+    python3 -I -B "$here/from_compose.py" after state.json apps/results.jsonl || status=1
+  fi
 elif [ "$*" = size ]; then
   python3 -I -B "$here/server_size.py" small state.json apps/results.jsonl || status=1
   if other_hardware 4096 4 "$((${DISK_GB:-20} + 20))"; then

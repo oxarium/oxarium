@@ -149,6 +149,14 @@ print(json.dumps(out))
 inside = {}  # what was seen last of an app that takes long
 
 
+def end_of_log(me, deployment):
+    """The end of a failed deployment's log, for whoever repairs it."""
+    with contextlib.suppress(Exception):
+        time.sleep(5)  # its last lines come a moment later than its end
+        lines = me.call("GET", f"/v1/deployments/{deployment}/logs?direction=backward&limit=80")["data"]
+        print(*(f"    {one['line'][:300]}" for one in sorted(lines, key=lambda one: one["ts"])), sep="\n", flush=True)
+
+
 def deployed(me, deployment, seconds=READY_S):
     """Seconds until the deployment runs."""
     began = looked = time.monotonic()
@@ -164,6 +172,7 @@ def deployed(me, deployment, seconds=READY_S):
                 inside.update(seen)
         d = me.call("GET", f"/v1/deployments/{deployment}")
         if d["status"] in ("failed", "canceled", "superseded"):
+            end_of_log(me, deployment)
             raise RuntimeError(f"deployment {d['status']}: {d.get('status_message')} {d.get('status_detail') or ''}".strip())
         return d["status"] == "ready"
 

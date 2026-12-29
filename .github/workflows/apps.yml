@@ -48,7 +48,7 @@ on:
         type: boolean
         default: false
       git:
-        description: "Also one server with 2 GB that builds projects from their Git repositories, a private one in its own Forgejo too, and one with 1 GB that is too small for it"
+        description: "Also one server with 2 GB that builds projects from their Git repositories, a private one in its own Forgejo too, two that build what their compose files list, and one with 1 GB that is too small for it"
         type: boolean
         default: false
       frameworks:
@@ -130,7 +130,7 @@ jobs:
           python3 -m pip install --quiet --break-system-packages -r branch/requirements.txt
           read -ra wanted <<<"${APPS#-}"
           # Of a few apps, those that can be added to a project are not among the ones left out.
-          if [ "$ALONE" = true ] && [ -n "$APPS" ]; then
+          if [ "$ALONE" = true ] && [ -n "${APPS#-}" ]; then
             mapfile -t wanted < <({ printf '%s\n' "${wanted[@]}"; grep -l '"gives"' branch/apps/*/oxarium.json | cut -d/ -f3; } | sed '/^$/d' | sort -u)
           fi
           python3 -I -B tests/apps/apps.py catalogue branch catalogue "${wanted[@]}"
@@ -175,7 +175,7 @@ jobs:
             + (if $backups == "database" or $backups == "both" then [{name: "backups-database", apps: "backups database", memory: "2048"}] else [] end)
             + (if $backups == "memory" then [{name: "backups-memory", apps: "backups memory", memory: "2048"}] else [] end)
             + (if $addons then [{name: "addons", apps: "addons", memory: "4096"}] else [] end)
-            + (if $git then [{name: "git", apps: "git", memory: "2048"}, {name: "git-small", apps: "git", memory: "1024"}] else [] end)
+            + (if $git then [{name: "git", apps: "git", memory: "2048"}, {name: "git-compose", apps: "git compose", memory: "2048"}, {name: "git-template", apps: "git template", memory: "4096"}, {name: "git-small", apps: "git", memory: "1024"}] else [] end)
             + [$frameworks | splits(" +") | select(. != "") / ":" | {name: "frameworks-\(.[1])", apps: (["frameworks"] + .[1:] | join(" ")), memory: .[0]}]
             + (if $size then [{name: "size", apps: "size", memory: "1024"}] else [] end)
             + [$building | splits(" +") | select(. != "") / ":" | {name: "building-\(.[0])", apps: (["building"] + .[1:] | join(" ")), memory: .[0]}]
