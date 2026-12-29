@@ -13,6 +13,8 @@
     upgrade.py apps STATE.json OUT.jsonl                two apps of the store, and a mark on the disk of the one and in the
                                                         database of the other
     upgrade.py open STATE.json OUT.jsonl WHEN           every page once, and the marks
+    upgrade.py newer STATE.json OUT.jsonl               the release that runs makes a project with a database
+    upgrade.py older STATE.json OUT.jsonl               the one before it still has that database, and deletes both
     upgrade.py work STATE.json OUT.jsonl                the apps are installed over themselves, and the marks are still there
     upgrade.py pages OUT.jsonl WALK.json [BEFORE.json]  what a walk through the console met (pages.mjs)
     upgrade.py measure STATE.json ROUNDS.jsonl WHAT SECONDS   memory at rest, then the speed of a page
@@ -425,6 +427,46 @@ def look_at_all(state_path, out, when):
     return ok
 
 
+def newer(state_path, out):
+    state = load(state_path)
+
+    def look():
+        me = owner(state)
+        project = me.call("POST", f"/v1/workspaces/{state['workspace']}/projects", {"name": "Later"})
+        environment = apps.environment_of(me, project)
+        me.call("POST", f"/v1/environments/{environment}/database")
+        path = f"/v1/environments/{environment}/database"
+        database = drive.wait("the database", lambda: (found := me.call("GET", path))["status"] == "ready" and found, 600)
+        state["later"] = {"project": project, "path": path, "database": database["id"], "ref": database["ref"]}
+        save(state, state_path)
+        return {}
+
+    return step(out, "the new release makes a database", look)
+
+
+def older(state_path, out):
+    later = load(state_path)["later"]
+
+    def look():
+        me = apps.owner(load(state_path))  # who deletes has signed in just now
+        status = me.call("GET", later["path"])["status"]
+        if status not in ("ready", "sleeping"):
+            raise RuntimeError(f"it is {status}")
+        me.call("DELETE", f"/v1/databases/{later['database']}", {"confirm_name": later["ref"]})
+        drive.wait("its end", lambda: gone(me, later["path"]), 300)
+        me.call("DELETE", f"/v1/projects/{later['project']['id']}", {"confirm_name": later["project"]["name"]})
+        return {"was": status}
+
+    return step(out, "the older release has the newer one's database, and deletes it", look)
+
+
+def gone(me, path):
+    try:
+        return me.call("GET", path)["status"] == "deleted"
+    except drive.Refused as refused:
+        return refused.status == 404
+
+
 def work(state_path, out):
     state, ok = load(state_path), True
     me = apps.owner(state)
@@ -543,7 +585,7 @@ def measure(state_path, rounds_path, what, seconds):
 
 COMMANDS = {
     "session": (session, 1), "visitor": (visitor, 3), "settled": (settled, 3), "apps": (install_apps, 2), "open": (look_at_all, 3),
-    "work": (work, 2), "measure": (measure, 4),
+    "newer": (newer, 2), "older": (older, 2), "work": (work, 2), "measure": (measure, 4),
 }
 
 
