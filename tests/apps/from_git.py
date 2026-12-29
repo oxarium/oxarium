@@ -363,7 +363,13 @@ def private(state, me, workspace, out_path, projects):
         made = project.deploy(source={"type": "git", "branch": "clock"}, preview={"branch": "clock"})
         preview = Project(me, project.project, made["environment_id"])
         its = {service["service_name"]: service["url"] for service in preview.services()}
-        said = json.loads(apps.Page().open(its["web"])[1])
+
+        def page():
+            status, said = apps.Page().open(its["web"])
+            return json.loads(said) if status == 200 else None
+
+        # Its address is new: the router hears of it a few milliseconds after the deployment is ready.
+        said = drive.wait("the page of the preview", page, 5, 0.1)
         if set(its) != {"clock", "web"} or said != {"title": "With a clock", "notes": [], "address": "as-the-branch-says"}:
             raise RuntimeError(f"the preview runs {sorted(its)}, and its page says {said}")
         project.keeps("The third version", words, "beside a preview with an oxarium.toml")
