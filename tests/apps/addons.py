@@ -95,7 +95,9 @@ class Shop:
         def over():
             services = self.services()
             now = {i["id"] for s in services for i in s["instances"]}
-            return now and not now & before and all(s["status"] == "running" and not s["config_stale"] for s in services)
+            # Where the memory is full, a new one sleeps until somebody asks for its page.
+            there = all(s["status"] in ("running", "sleeping") and not s["config_stale"] for s in services)
+            return now and not now & before and there
 
         drive.wait("the restart of the project's code", over, 300, 1)
 
