@@ -211,7 +211,7 @@ class App:
         self.me, self.path, self.url, self.busy = me, f"/v1/projects/{project['id']}/app", url, []
 
     def ask(self, what=""):
-        for _ in range(60):
+        for _ in range(90):  # after many ends it waits for up to a minute before it begins once more
             status, said = apps.Page().open(f"{self.url.rstrip('/')}/{what}", timeout=60)
             if status == 200:
                 return json.loads(said)
