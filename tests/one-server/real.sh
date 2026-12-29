@@ -37,10 +37,13 @@
 #   database is UTF8 with C.UTF-8; all of it again after a restart of the machine. With nftables also after
 #   a reload of its rules, which deletes everybody's first.
 # - What the disk holds, in MiB, before the install, after it, and with the site and its backups (real/disk.txt).
-# - With `sandboxes`: names for ports of sandboxes, fifty in one certificate (sandbox_names.py).
+# - With `sandboxes`: names for ports of sandboxes, fifty in one certificate (sandbox_names.py). The CA asks for all of
+#   them at once, three times each. QEMU's own network lets one connection wait and drops the others, which come again
+#   after 1, 3, 7 and 15 s, and that is the end of the CA's patience: so for that it takes the second network card.
 # - With `move`: `oxarium-install domain` as somebody uses it who installed without a domain and has one now
 #   (move.py): refused while the names do not lead here, and with people at the old names meanwhile.
-# - At the end, also of a red run: what the services wrote (real/server.log), without a password, key or token.
+# - At the end, also of a red run: what the services wrote (real/server.log), without a password, key or token, and the
+#   last of what the CA wrote (real/ca.log).
 # Results in real/ (real.json, summary.md, the installer's output; no secrets).
 set -euo pipefail
 work=${1:?usage: real.sh WORKDIR REPO_ROOT}
@@ -60,6 +63,7 @@ keep_log() { # once: what the services wrote goes into the artifact, without a s
   if $kept; then return 0; fi
   kept=true
   server_log real/server.log
+  docker logs --tail 3000 one-server-pebble > real/ca.log 2>&1 || true
   python3 -I -B "$here/check.py" secrets real/server.log "$results" || true
 }
 own_resolver() { # with `move`: the runner asks its own DNS again. names.py ends with the job, and GitHub never hears how a job
@@ -367,7 +371,10 @@ check_cert "an app" "$app" 300 "$site_ready"
 check_cert "the workspace's sign-in host" "$signin" 300 "$site_ready"
 if has sandboxes; then
   echo "== ports of sandboxes, whose names have to stand in a certificate"
+  way=$("$here/card.sh" "$work")
+  curl -fsS -d "{\"ip\":\"$way\"}" http://127.0.0.1:8055/set-default-ipv4
   python3 -I -B "$here/sandbox_names.py" state.json "$results" pebble-root.pem 2>&1 | tee real/sandbox-names.txt
+  curl -fsS -d '{"ip":"127.0.0.1"}' http://127.0.0.1:8055/set-default-ipv4
 fi
 
 checks() { # when: the app (internet, database, its own project's API), the platform's database, the firewall
@@ -479,6 +486,8 @@ for _ in $(seq 1 60); do
   now=$(vm 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null || true)
   [ -n "$now" ] && [ "$now" != "$boot" ] && break
 done
+# The second network card's address went with the restart, and PUBLIC_ADDRESS leads through it by now.
+if has sandboxes && [ -n "${PUBLIC_ADDRESS:-}" ]; then "$here/card.sh" "$work" >/dev/null; fi
 for _ in $(seq 1 60); do
   curl -fsS --cacert ca.pem --resolve "$CONSOLE:443:$EDGE" "https://$CONSOLE/healthz" >/dev/null 2>&1 && break
   sleep 2
