@@ -160,6 +160,10 @@ jobs:
           read -r quiet normal load after <<< "$PHASE_SECONDS"
           # How people reach the server: a domain of its own, its address, or a nip.io name of that.
           has() { [[ " $TROUBLE " == *" $1 "* ]]; }
+          if has sandboxes && [ "$MEMORY_MB" -lt 2048 ]; then
+            echo "::error::sandboxes wants memory_mb=2048: a smaller server has room for one of them, and the test needs two"
+            exit 1
+          fi
           public="" nat="" domain=one-server.test console=""
           if has address || has nip; then public=203.0.113.15; fi
           if has nat; then public=203.0.113.5 nat=1; fi
