@@ -188,6 +188,9 @@ pool.on('error', (err) => console.error('idle connection ended:', err.code, err.
 pool = ConnectionPool(conninfo, check=ConnectionPool.check_connection)
 ```
 
+`LISTEN` and a session's `pg_advisory_lock` work through `DATABASE_URL` since 0.1.3. Whoever uses one keeps a connection to Postgres until it
+gives it back, so let one process listen for the others.
+
 ## Backups and restore
 
 Every database is backed up daily and its WAL is archived every few minutes. You can restore it to any
