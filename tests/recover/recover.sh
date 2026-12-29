@@ -358,14 +358,21 @@ VIEW
 }
 # A step of the installer that does not work, and that the rest can do without, is a warning: the command ends well.
 no_warning() { ! grep -F WARNING "$out/$1.log"; }
-# As it is after the upgrade, without what is new to a release from before 0.1.1: the units that wait for a click in the
-# console (tests/next/new-version.sh looks at those).
+# As it is after the upgrade, without what is new to an older release: the units that wait for a click in the console, since
+# 0.1.1 (tests/next/new-version.sh looks at those), and the database router's port that has TLS, since 0.3.0 (tls_port).
 machine_after() {
-  if grep -q '^unit oxarium-upgrade\.' "$out/machine-before.txt"; then
-    cat "$out/machine-after.txt"
-  else
-    grep -v '^unit oxarium-upgrade\.' "$out/machine-after.txt"
-  fi
+  local new='^$'
+  grep -q '^unit oxarium-upgrade\.' "$out/machine-before.txt" || new="$new|^unit oxarium-upgrade\."
+  grep -q '^listens .*:5433$' "$out/machine-before.txt" || new="$new|^listens .*:5433\$"
+  grep -vE "$new" "$out/machine-after.txt"
+}
+# It is there for the apps of this server: on the overlay address, and nowhere else.
+tls_port() {
+  vm 'sudo sh -s' <<'PORT'
+listens=$(ss -Hltn | awk '{print $4}')
+overlay=$(echo "$listens" | sed -n 's/:8444$//p')
+[ -n "$overlay" ] && [ "$(echo "$listens" | grep ':5433$')" = "$overlay:5433" ]
+PORT
 }
 
 # --- the upgrade to this build -----------------------------------------------------------------
@@ -448,6 +455,9 @@ upgrade() {
   if since_rc4; then
     jq -e '.addresses | length == 3' "$out/view-after.json" >/dev/null && ok=true || ok=false
     result "the project's apps are told their addresses from now on" "$ok" "$(jq -c '{addresses}' "$out/view-after.json")"
+  fi
+  if [ -z "${TO_VERSION:-}" ] || grep -q ':5433$' "$out/machine-after.txt"; then
+    check "the database router's port that has TLS is on the overlay address, and nowhere else" tls_port
   fi
   if jq -ne --slurpfile a "$out/view-before.json" --slurpfile b "$out/view-after.json" \
     '$a[0].project.id and ($a[0] | del(.addresses)) == ($b[0] | del(.addresses))' >/dev/null &&
