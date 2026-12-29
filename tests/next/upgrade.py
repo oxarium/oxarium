@@ -13,8 +13,10 @@
     upgrade.py apps STATE.json OUT.jsonl                two apps of the store, and a mark on the disk of the one and in the
                                                         database of the other
     upgrade.py open STATE.json OUT.jsonl WHEN           every page once, and the marks
-    upgrade.py newer STATE.json OUT.jsonl               the release that runs makes a project with a database and a sandbox
+    upgrade.py newer STATE.json OUT.jsonl               the release that runs makes a project with a database and a sandbox, and
+                                                        adds Redis to the site
     upgrade.py older STATE.json OUT.jsonl               the one before it still has that database, and deletes both
+    upgrade.py finds STATE.json OUT.jsonl               the site's code finds its Redis without a new start
     upgrade.py work STATE.json OUT.jsonl                the apps are installed over themselves, and the marks are still there
     upgrade.py pages OUT.jsonl WALK.json [BEFORE.json]  what a walk through the console met (pages.mjs)
     upgrade.py measure STATE.json ROUNDS.jsonl WHAT SECONDS   memory at rest, then the speed of a page
@@ -427,11 +429,36 @@ def look_at_all(state_path, out, when):
     return ok
 
 
+# What the code of a project does with an add-on: it goes where the variable leads.
+REACHES = """import os, socket, urllib.parse
+at = urllib.parse.urlsplit(os.environ["REDIS_URL"])
+to = socket.create_connection((at.hostname, at.port or 6379), 5)
+to.sendall(b"PING\\r\\n")
+print(to.recv(64))"""
+
+
+def reaches_redis(me, state):
+    services = me.call("GET", f"/v1/environments/{state['environment']}/services")["data"]
+    web = next(s for s in services if s["service_name"] == "web")
+    try:
+        return bool(command(me, {"environment": state["environment"], "service": web["service_id"]}, ["python3", "-c", REACHES]))
+    except RuntimeError as error:
+        print(f"not yet: {error}", flush=True)
+        return False
+
+
+def finds(state_path, out):
+    state = load(state_path)
+    me = apps.owner(state)
+    return step(out, "the site's code finds its add-on again after the way forward",
+                lambda: drive.wait("its Redis", lambda: reaches_redis(me, state), 60, 2) and {})
+
+
 def newer(state_path, out):
     state = load(state_path)
+    me = apps.owner(state)
 
     def look():
-        me = owner(state)
         project = me.call("POST", f"/v1/workspaces/{state['workspace']}/projects", {"name": "Later"})
         environment = apps.environment_of(me, project)
         me.call("POST", f"/v1/environments/{environment}/database")
@@ -443,7 +470,14 @@ def newer(state_path, out):
         drive.wait("a sandbox", lambda: me.call("GET", f"/v1/sandboxes/{sandbox}")["state"] == "running", 300)
         return {}
 
-    return step(out, "the new release makes a database and a sandbox", look)
+    def add():
+        addon = me.call("POST", f"/v1/environments/{state['environment']}/addons", {"slug": "redis"})
+        apps.deployed(me, addon["latest_deployment"]["id"])
+        me.call("POST", f"/v1/environments/{state['environment']}/restart", {})
+        drive.wait("the site's code with its Redis", lambda: reaches_redis(me, state), 300, 2)
+        return {}
+
+    return step(out, "the new release makes a database and a sandbox", look) & step(out, "and adds Redis to the site", add)
 
 
 def older(state_path, out):
@@ -587,7 +621,7 @@ def measure(state_path, rounds_path, what, seconds):
 
 COMMANDS = {
     "session": (session, 1), "visitor": (visitor, 3), "settled": (settled, 3), "apps": (install_apps, 2), "open": (look_at_all, 3),
-    "newer": (newer, 2), "older": (older, 2), "work": (work, 2), "measure": (measure, 4),
+    "newer": (newer, 2), "older": (older, 2), "finds": (finds, 2), "work": (work, 2), "measure": (measure, 4),
 }
 
 
