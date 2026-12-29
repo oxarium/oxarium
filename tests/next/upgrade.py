@@ -468,6 +468,11 @@ def newer(state_path, out):
         save(state, state_path)
         sandbox = me.call("POST", f"/v1/environments/{environment}/sandboxes", {"memory_mb": 128})["id"]
         drive.wait("a sandbox", lambda: me.call("GET", f"/v1/sandboxes/{sandbox}")["state"] == "running", 300)
+        # A right and a group of settings that the older console may have no name for.
+        runs = {"name": "runs sandboxes", "scopes": ["projects:read", "sandboxes:run"], "expires_in_days": 1}
+        state["later"]["token"] = me.call("POST", f"/v1/workspaces/{state['workspace']}/tokens", runs)["token"]
+        save(state, state_path)
+        me.call("PUT", "/v1/instance/settings/sandboxes", {"memory_mb": 256})
         return {}
 
     def add():
@@ -495,6 +500,11 @@ def older(state_path, out):
     def look():
         me = apps.owner(state)  # who deletes has signed in just now
         me.call("GET", f"/v1/workspaces/{state['workspace']}/approvals")
+        names = [token["name"] for token in me.call("GET", f"/v1/workspaces/{state['workspace']}/tokens")["data"]]
+        if "runs sandboxes" not in names:
+            raise RuntimeError(f"its token is not among {names}")
+        drive.Client(token=later["token"]).call("GET", f"/v1/workspaces/{state['workspace']}/projects")
+        me.call("GET", "/v1/instance/settings")
         status = me.call("GET", later["path"])["status"]
         if status not in ("ready", "sleeping"):
             raise RuntimeError(f"it is {status}")
@@ -503,7 +513,8 @@ def older(state_path, out):
         me.call("DELETE", f"/v1/projects/{later['project']['id']}", {"confirm_name": later["project"]["name"]})
         return {"was": status}
 
-    return step(out, "the older release has the newer one's database, and deletes it; its approvals open", look)
+    what = "the older release has the newer one's database, and deletes it; its approvals, tokens and settings open"
+    return step(out, what, look)
 
 
 def gone(me, path):

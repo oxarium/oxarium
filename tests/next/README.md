@@ -29,14 +29,15 @@ A published release is installed by the line of its page, with a site that write
   when the walk before did not have it. Of the store's apps each walk opens every fourth, and the next walk others: a page has the
   app's images looked up, and nobody may have all of them looked up in two minutes.
 
-Then two apps from the store, one on the shared Postgres and one with a disk, and a restart. The first release goes further: these
-apps are on the server before the upgrade (after it, if that release has no store), and the visitor asks for their pages too. Then
-`oxarium-install rollback` with the same questions, and the same command once more to come forward, after which both apps are
-installed over themselves. Before the way back the new release makes a project with a database and a sandbox, and adds Redis to
-the site. The older agent may refuse the settings of none, its console deletes that project, and no sandbox runs on under an agent
-that does not know them. After the way forward the site's code finds its Redis again without a new start.
-Memory at rest and the speed of a page are measured on the same machine before and after each way. More than 3 MiB or 5 % worse
-stands in bold; it makes nothing red.
+Then two apps from the store, one on the shared Postgres and one with a disk, and a restart. The first release goes further:
+these apps are on the server before the upgrade (after it, if that release has no store), and the visitor asks for their pages
+too. Then `oxarium-install rollback` with the same questions, and the same command once more to come forward, after which both
+apps are installed over themselves. Before the way back the new release makes a project with a database and a sandbox, and adds
+Redis to the site. The older agent may refuse the settings of none, its console deletes that project, and no sandbox runs on
+under an agent that does not know them. A token that may run sandboxes and the setting for all of them are there too: the older
+console opens its tokens and its settings all the same. After the way forward the site's code finds its Redis again without a
+new start. Memory at rest and the speed of a page are measured on the same machine before and after each way. More than 3 MiB or
+5 % worse stands in bold; it makes nothing red.
 
 A server of a release before 0.1.0-rc.4 has no database without a bucket. `start.sh` gives those releases to the gate `recover`.
 
