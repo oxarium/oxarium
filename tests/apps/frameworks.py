@@ -25,9 +25,9 @@ import from_git  # noqa: E402 - a project whose code comes from a repository
 
 VISITORS = 4  # each asks again as soon as it has read
 PAUSE_S = 0.3
-# Whoever makes them, they belong to one: so that the next version may change them too.
+# Whoever makes them, they belong to one: so that the next version may change them too. Rails has some beside its own.
 OWNERS = """SELECT pg_get_userbyid(c.relowner), count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
- WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('public', 'drizzle') GROUP BY 1 ORDER BY 1"""
+ WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('public', 'drizzle', 'cache', 'queue', 'cable') GROUP BY 1 ORDER BY 1"""
 
 
 class Visitors:
@@ -77,6 +77,8 @@ def one(me, workspace, forge, token, folder, name, out_path, projects):
     them, log = {}, os.path.join(os.path.dirname(out_path), f"frameworks-{name}.log")
     pages = [line.split(" ", 2) for line in its["also"] if not line.startswith("POST:")]
     pages = [(its["path"], "200", its["text"])] + [(page + [""])[:3] for page in pages]
+    # Whoever looks at it goes where it leads, and has to find something there.
+    pages = [(path, "200", "") if status.startswith("3") else (path, status, words) for path, status, words in pages]
 
     def deploys(project):
         try:

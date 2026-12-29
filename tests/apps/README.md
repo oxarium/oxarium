@@ -100,7 +100,7 @@ gh workflow run apps.yml -R oxarium/oxarium --ref <branch> -f apps=- -f together
 
 On others, when it is asked for (`frameworks`), projects of the usual frameworks come from their Git repositories, each with a Postgres
 of its own (`frameworks.py`). Each is made anew with its framework's own create command (`frameworks.sh`), so that it is what people have
-today: Laravel, Symfony, Django, Flask, Next.js with Prisma and with Drizzle, FastAPI, Sequelize, TypeORM, Go, Rust and Strapi.
+today: Laravel, Symfony, Django, Flask, Next.js with Prisma and with Drizzle, FastAPI, Sequelize, TypeORM, Go, Rails, Rust and Strapi.
 
 - Its tables are made by a command before the release, or by the app itself at its start, as it is usual there. Its page writes to them and
   reads from them, and all of them belong to the same owner.
