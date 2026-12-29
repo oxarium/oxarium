@@ -44,6 +44,12 @@ measured() { # what runs
   run measure state.json next/rounds.jsonl "$1" "${QUIET_SECONDS:-240}" || result "$1: memory and speed are measured, no request is refused" false
 }
 
+takes_all() { # since when, by the server's clock
+  local said
+  said=$(vm "sudo journalctl --no-pager -o cat -u oxarium-node --since @$1") && [ -n "$said" ] &&
+    ! grep -E 'instance (spec )?rejected' <<< "$said"
+}
+
 walk() { # when, and the walk that it is compared with
   BROWSER_DIR="$work/browser" node "$here/pages.mjs" state.json "next/pages-$1.json" "next/pages-$1" ||
     result "a walk through the console, $1" false
@@ -92,8 +98,13 @@ fi
 # A release from before the app store starts none of the store's containers and gives them no visitors, and its list of
 # all databases is an error. The installer says the first before it goes there; both are over with the way forward.
 has_store "$FROM_VERSION" || NO_STORE=true KNOWN="$new,500 /v1/admin/databases"
+# An agent refuses settings that hold a word it does not know, and what the new release makes has such words.
+py newer state.json "$results"
+since=$(vm 'date +%s')
 while_visited rollback vm 'sudo oxarium-install rollback'
 check "the console answers after the way back" healthy
+check "the older agent refuses no settings" takes_all "$since"
+py older state.json "$results"
 if $NO_STORE && vm "sudo grep -qs 'has no app store' /opt/oxarium/releases/$version/selfhost/oxarium-install"; then
   check "the installer has said what becomes of the store's apps" grep -q "has no app store: apps from it (2 here)" next/rollback.log
 fi
